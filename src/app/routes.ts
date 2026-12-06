@@ -1,0 +1,27 @@
+import ElementScreen from '../features/element/ElementScreen.vue';
+import ReviewScreen from '../features/review/ReviewScreen.vue';
+import type { RouteRecordRaw } from 'vue-router';
+import HomeScreen from '../features/home/HomeScreen.vue';
+import InventoryScreen from '../features/inventory/InventoryScreen.vue';
+import ReportsScreen from '../features/reports/ReportsScreen.vue';
+import DiagramsScreen from '../features/diagrams/DiagramsScreen.vue';
+import AdminScreen from '../features/admin/AdminScreen.vue';
+import NotFoundScreen from '../features/common/NotFoundScreen.vue';
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    /** Open only when the features allow Administration and the source says the user may (Req 4.1). */
+    requiresAdmin?: boolean;
+  }
+}
+
+export const ROUTES: RouteRecordRaw[] = [
+  { path: '/element', name: 'element', component: ElementScreen },
+  { path: '/review', name: 'review', component: ReviewScreen },
+  { path: '/', name: 'home', component: HomeScreen },
+  { path: '/inventory', name: 'inventory', component: InventoryScreen },
+  { path: '/reports', name: 'reports', component: ReportsScreen },
+  { path: '/diagrams', name: 'diagrams', component: DiagramsScreen },
+  { path: '/admin', name: 'admin', component: AdminScreen, meta: { requiresAdmin: true } },
+  { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundScreen },
+];

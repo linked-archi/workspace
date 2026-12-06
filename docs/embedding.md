@@ -1,0 +1,236 @@
+# Embedding the workspace
+
+How a host page or application puts the workspace in: the element, its configuration, attributes and events, routing,
+theming and the Content Security Policy it needs. The requirements behind each are Req 1–2 and 16 in
+`.agents/specs/workspace/requirements.md`.
+
+The host can choose the local RDF source, a configured platform model, or a custom `ModelSource`.
+
+## In a page with no build step
+
+Serve the package's `dist/` folder and load one module:
+
+```html
+<la-workspace id="ea" routing="hash"></la-workspace>
+<script type="module">
+  import '/assets/la-workspace/la-workspace.js';
+  const workspace = document.getElementById('ea');
+  workspace.config = {
+    source: myModelSource,                 // a ModelSource, see below
+    getToken: () => myAuth.accessToken(),  // called before each request that needs one
+  };
+  workspace.addEventListener('la-navigate', event => console.log(event.detail.path));
+</script>
+```
+
+Loading `la-workspace.js` registers the element. It brings its own Vue: the page needs neither Vue nor a bundler.
+Inline scripts are shown here only for brevity. Under a strict CSP, put the script in a file, as
+`host-test/host.js` does.
+
+## In a Vue application
+
+```ts
+import { createApp } from 'vue';
+import LaWorkspacePlugin from '@linked.archi/workspace/vue';
+createApp(App).use(LaWorkspacePlugin).mount('#app');
+```
+
+```vue
+<LaWorkspace :config="config" routing="history" base="/ea/" @navigate="onNavigate" />
+```
+
+`<LaWorkspace>` wraps the element: the same isolation, the same props as the attributes plus `config`, and the
+events without their `la-` prefix (`ready`, `navigate`, `select`, `dirty`, `change-submitted`, `error`).
+
+## Configuration
+
+The element's `config` property (`WorkspaceConfig`):
+
+| Setting | Value | Default |
+|---|---|---|
+| `source` | A `ModelSource` object, `{ kind: 'local', sourceId? }`, or the platform configuration below. | none. The workspace says *No model source is configured*. |
+| `getToken` | `() => Promise<string \| null>` | returns `null` |
+| `routing` | `{ mode: 'history', base: '/ea/' }`, `{ mode: 'hash' }`, `{ mode: 'memory', initial: '/inventory' }` | **memory** |
+| `metamodels` | bundled identifiers or IRIs | the source's |
+| `assetBase` | URL of the folder holding the WebAssembly file, bundled metamodels and `la-gram-session/` (W02, W06) | the folder `la-workspace.js` is served from |
+| `locale` | a language tag | the page's `lang`, else `en` |
+| `features` | `{ reports, diagrams, admin, import, export }`, each `true` or `false` | all `true` |
+| `privacy` | `{ showContactDetails: boolean }` | `false` |
+
+Set `privacy.showContactDetails` to `true` to show recognized contact values on fact sheets. The default keeps
+them out of the subscription display, property forms, and fact-sheet and review RDF previews. Contact values
+are read-only. RDF saves and downloads preserve the source dataset. Apply access rules at the model source
+when the host needs to restrict access to that dataset.
+
+`features.export` controls the Inventory buttons for CSV and Excel. Each download contains the current result
+rows and visible columns, in their grid order. The same flag controls Reports downloads for CSV, SVG and PNG.
+Report images use the displayed result from the current draft.
+
+To support **Edit in la-gram**, serve `la-gram-session/` under the workspace asset base on the host page's
+origin. The frame exchanges draft RDF and metamodels over a private message port. The supplied host serves
+the frame document with `frame-ancestors 'self'` and lets la-gram render its inline styles. Its parent
+document uses the workspace's strict CSP.
+
+Setting `config` again mounts the workspace with the new configuration after the staged editor is closed and
+the workspace draft is clean. A `config`
+set before the script has loaded is picked up when the element is defined. If your host offers independent local
+sources, give each a stable ID, for example `{ kind: 'local', sourceId: 'architecture-sandbox' }`. An unnamed
+local source still offers recovery from its existing checkpoints.
+
+Saved inventory views and report definitions use the source ID and model IRI to scope private
+browser storage. Anonymous custom sources retain these settings for the page lifetime.
+
+## Platform source
+
+Serve the editing API through the host's origin. Use the tenant and opaque model ID from platform
+provisioning. The workspace opens `main` by default, or starts on the branch named by `branch`.
+
+```js
+workspace.config = {
+  getToken: () => myAuth.accessToken(),
+  source: {
+    kind: 'platform',
+    url: '/api/v1/',
+    tenantId: 'architecture',
+    modelId: 'shop',
+    branch: 'main',
+    access: 'propose',
+    assetBase: '/pinned-metamodel/',
+    assetManifestUrl: '/pinned-metamodel/files.json',
+  },
+};
+```
+
+Default access is `read`. Use `propose` for an editor or `publish` for the curator opening a review by ID.
+The server checks bearer permissions on each operation. Set an optional, non-secret and account-specific
+`sourceId` to enable draft recovery across page reloads. Otherwise a hosted draft is scoped to the adapter's
+lifetime in the current page. A version attribute can open a historical revision read-only.
+
+The host publishes `files.json` as `{ "files": { "relative/path.ttl": "<sha256>" } }` and serves each file
+under `<source.assetBase>/assets/`. The digest of the manifest is computed from its ASCII paths in sorted
+order. Each record is the path, a tab, the lowercase hexadecimal SHA-256 of that file, and a newline.
+Include the entire pinned tree. The workspace checks the manifest against the version's bundle digest and
+verifies each RDF document before loading it. The top-level `assetBase` continues to locate the workspace
+runtime and the embedded modeller. The platform source requires a complete Linked.Archi dataset for local
+editing and runs inventory from the opened RDF.
+
+The toolbar switches branches and refreshes the current version when the draft is clean. Review submits a
+draft as a proposal and shows its ID. It can inspect a ready candidate, preview a merge from a different
+branch, and let a curator publish. A stale base or unresolved conflict prevents publication.
+
+## Attributes
+
+They take precedence over the same settings in `config`.
+
+| Attribute | Value | Example |
+|---|---|---|
+| `model` | the IRI of the model to open | `model="https://example.org/ea/model"` |
+| `version` | a version identifier of the source | `version="v7"` |
+| `routing` | `history`, `hash` or `memory` | `routing="hash"` |
+| `base` | the base path for history routing; alone, it means history routing | `base="/ea/"` |
+| `locale` | a language tag | `locale="de"` |
+
+## Events
+
+All bubble and are `composed`, so a listener on the element or any ancestor receives them.
+
+| Event | `detail` |
+|---|---|
+| `la-ready` | `{ model, version }`: the model the workspace opened, or nulls when the source has none |
+| `la-navigate` | `{ path }`: the workspace's route |
+| `la-select` | `{ iri }`: the selected element (from W03) |
+| `la-dirty` | `{ dirty, changes }`: when the draft gains its first change or loses its last (from W04) |
+| `la-change-submitted` | `{ changeSet, reviewId }` after the platform stages a proposal |
+| `la-error` | `{ code, message }`, with `code` one of `config-invalid`, `source-unavailable`, `source-failed`, `routing-taken`, `internal` |
+
+## Routing
+
+| Mode | The workspace's screens | Use it when |
+|---|---|---|
+| **memory** (default) | not in the address bar; the host's URL is left alone | the workspace is one part of a page |
+| `hash` | after `#`: `/portal/#/inventory` | the page is static, and the workspace may have the fragment |
+| `history` | under a base path: `/ea/inventory` | the server sends the page for every path under the base |
+
+Only one workspace on a page routes through the address bar. Another that asks for `hash` or `history` routes in
+memory and dispatches `la-error` with `routing-taken`.
+
+## Theming
+
+The workspace's look is set by CSS custom properties on the element. Set them in the host's stylesheet, on the
+element itself, not on an ancestor:
+
+```css
+la-workspace {
+  --law-accent: #0a7c6e;
+  --law-font-sans: 'Inter', system-ui, sans-serif;
+}
+```
+
+| Property | Default | Used for |
+|---|---|---|
+| `--law-topbar-bg` | `#101f2e` | the top bar |
+| `--law-topbar-text`, `--law-topbar-text-strong` | `#c9d4de`, `#ffffff` | top-bar text, and the current screen |
+| `--law-topbar-line` | `#2c4258` | top-bar chips |
+| `--law-accent`, `--law-accent-soft` | `#00baa3`, `#e6f7f3` | the current screen's marker, highlights |
+| `--law-link` | `#1f7e94` | links |
+| `--law-text`, `--law-text-muted` | `#1b2c3d`, `#52677b` | text |
+| `--law-bg`, `--law-surface`, `--law-surface-soft` | `#f5f7fb`, `#ffffff`, `#eef1f7` | backgrounds |
+| `--law-border` | `#e2e8f0` | rules and borders |
+| `--law-danger`, `--law-warning` | `#d55342`, `#efc945` | violations, warnings |
+| `--law-focus` | `#00baa3` | the focus outline |
+| `--law-radius` | `4px` | corners |
+| `--law-font-sans`, `--law-font-mono` | IBM Plex Sans / Mono, then system fonts | text, identifiers |
+| `--law-font-size` | `13px` | body text |
+
+The workspace loads no fonts. IBM Plex is used when the host provides it, and system fonts otherwise. Nothing else
+of the host's styles reaches inside, and none of the workspace's styles reach out.
+
+## Content Security Policy
+
+The workspace runs under a policy with no `unsafe-inline` and no `unsafe-eval`. This is the policy the host test page
+is served with (`scripts/serve.mjs`):
+
+```
+default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: https:;
+connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+```
+
+- **`wasm-unsafe-eval`** lets the RDF store and the validation worker compile their WebAssembly.
+- **Workers** load from the workspace bundle's origin. Serve the emitted worker and WASM files with the rest
+  of `dist/`. A policy with an explicit `worker-src` allows these with `worker-src 'self'`.
+- **`connect-src`** must also name the platform or SPARQL endpoint a source talks to.
+- **Styles** are one constructed stylesheet in the shadow root, so `style-src` needs nothing for them.
+- **Report PNGs** render the standalone SVG through an in-memory data image. Keep `data:` in `img-src`
+  when enabling these downloads.
+
+## Writing a model source
+
+A host with its own backend gives an object implementing `ModelSource` (`src/sources/model-source.ts`):
+`capabilities()`, `listModels()` and `open()`, which returns an `OpenModel`. The capabilities decide what the
+workspace offers:
+
+- with `write: 'none'` it is read only;
+- with `administer: false` there is no Administration.
+
+Return catalogue metadata from `listModels()` and a fresh session from each successful `open()` or optional
+`importFile()`. The workspace calls `close()` when it replaces or disconnects the session, including sessions
+that finish opening after disconnect.
+
+The local source accepts `InventoryQuery.relations`. Each clause supplies a relationship `typeIri` and a
+`target` with `kind: 'element'` or `kind: 'type'` and an `iri`. The clauses match outgoing relationships with
+OR and combine with the text and type filters with AND. The relation control is available on the editable
+model session where the workspace can read the source RDF.
+
+The local source also accepts `InventoryQuery.properties`. Each condition specifies a SHACL field `path` and
+`test`. Tests `any` and `none` check presence and absence. Test `is` expects an RDF value descriptor and
+`contains` expects text. All conditions must hold, and a field must apply to the element's type. The property
+picker is available where the local session loads the model's shapes.
+
+Give the adapter a stable, non-secret `sourceId` unique to that source within the embedding site's origin
+to retain drafts and private inventory views after a reload. Draft recovery requires the same model IRI,
+base and metamodel asset pins. Private inventory views follow the model IRI across versions. Without a
+`sourceId`, the draft and private inventory views stay in memory for the lifetime of the adapter object on
+the page.
+
+The stub source, `createStubSource()` from `@linked.archi/workspace/testing`, is a small example. It is meant for
+tests and demonstrations, not as a template for data handling. The interface is a draft until W05.

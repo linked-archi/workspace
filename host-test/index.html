@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Host test page</title>
+  <link rel="stylesheet" href="./host.css">
+  <script type="module" src="./host.js"></script>
+</head>
+<body>
+  <!-- A host with no Vue and no build step, and styles of its own that must neither leak into the
+       workspace nor be changed by it (Req 1.9). Served with a strict CSP by scripts/serve.mjs. -->
+  <h1 id="host-title">An in-house portal</h1>
+  <p>Two workspaces on one page: the first routes through the address bar, the second in memory.</p>
+  <button id="host-button" type="button">A host button</button>
+
+  <la-workspace id="first" routing="hash"></la-workspace>
+  <la-workspace id="second"></la-workspace>
+
+  <button id="remove-second" type="button">Remove the second workspace</button>
+  <pre id="log" aria-label="Events from the workspaces"></pre>
+</body>
+</html>

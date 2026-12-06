@@ -1,0 +1,56 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import TopBar from './TopBar.vue';
+import FileBar from './FileBar.vue';
+import { useWorkspace } from './context';
+import { useSessionStore } from '../stores/session';
+
+const { t, config } = useWorkspace();
+const session = useSessionStore();
+const router = useRouter();
+const main = ref<HTMLElement | null>(null);
+
+watch([() => session.revision, () => router.currentRoute.value.name, () => router.currentRoute.value.query.tab],
+  ([, screen, tab], _previous, onCleanup) => {
+    if (screen !== 'review' && !(screen === 'element' && tab === 'validation')) return;
+    if (!session.editor?.writable || session.validation) return;
+    // Keep visible findings current while allowing a sequence of draft edits to settle (Req 10.1).
+    const timer = setTimeout(() => { if (!session.validation) void session.validate(); }, 120);
+    onCleanup(() => clearTimeout(timer));
+  }, { immediate: true });
+
+// After a navigation, move focus to the new screen's heading, so keyboard and screen-reader users
+// land on what changed (Req 15.1). Not on the first screen: opening the workspace must not take focus.
+let first = true;
+router.afterEach(async (_to, _from, failure) => {
+  if (failure) return;
+  if (first) {
+    first = false;
+    return;
+  }
+  await nextTick();
+  const heading = main.value?.querySelector<HTMLElement>('[data-law-route-heading]')
+    ?? main.value?.querySelector<HTMLElement>('h1');
+  heading?.focus();
+});
+
+function skipToContent(): void {
+  main.value?.focus();
+}
+</script>
+
+<template>
+  <div class="law-root" :lang="config.locale">
+    <button type="button" class="law-skip" @click="skipToContent">{{ t('skip') }}</button>
+    <TopBar />
+    <FileBar />
+    <main ref="main" class="law-main" tabindex="-1">
+      <section v-if="session.status === 'error'" class="law-screen">
+        <h1 tabindex="-1">{{ t('error.title') }}</h1>
+        <p class="law-alert" role="alert">{{ session.error?.message }}</p>
+      </section>
+      <RouterView v-else />
+    </main>
+  </div>
+</template>

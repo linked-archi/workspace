@@ -1,0 +1,1166 @@
+import { defineStore } from 'pinia';
+import { computed, ref, shallowRef } from 'vue';
+import { toWorkspaceError, WorkspaceError } from '../errors';
+import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformReview, PlatformReviewInspection } from '../sources/model-source';
+import type { EditableModel, EditableSnapshot } from '../model/editor-session';
+import type { SessionOpen, SessionSnapshot } from '@linked.archi/la-gram-session';
+import { stagedEditDiff, stagedEditInput } from '../model/staged-edit';
+import { readCapabilityReport } from '../model/capability-report';
+import { readDependencyMatrix } from '../model/dependency-matrix';
+import { readInterfaceFlow } from '../model/interface-flow';
+import { REPORT_ROW_LIMIT } from '../model/report-answer';
+import { isContactAddress, isContactField, withoutContactDetails } from '../model/contact-details';
+import {
+  applyInventoryBulkEdit as applyBulkValues, archivedValue, inventoryBulkArchiveFields as commonBulkArchiveFields,
+  inventoryBulkFields as commonBulkFields, inventoryBulkTagFields as commonBulkTagFields,
+  previewInventoryBulkEdit as prepareBulkEdit,
+  type InventoryBulkOperation, type InventoryBulkPreview,
+} from '../model/inventory-bulk';
+import type { SpreadsheetColumns, SpreadsheetPreview } from '../model/inventory-spreadsheet';
+import { createViewFromPlan, describeViewDraft, reportConceptIris, viewKinds, viewPlanFor, type ViewDraft } from '../model/view-draft';
+import { quadKey, type RdfDiff } from '@linked.archi/kernel/rdf-engine/observable-store.js';
+import { addNestedResource, nestedField as readNestedField, removeNestedValue, setNestedValues, type NestedTrail } from '../model/nested-forms';
+import type { SparqlResult, ValidationReport, ValidationResult, ValidationSeverity } from '@linked.archi/kernel/rdf-engine/interfaces.js';
+import { type PropertyShape, type RdfValue } from '@linked.archi/kernel/property-shapes';
+import { formatInfo, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
+import { assetUrl } from '@linked.archi/kernel/metamodel-manager/bundled-assets.js';
+import type { ElementTypeInfo } from '@linked.archi/kernel/metamodel-manager/interfaces.js';
+import { IRI } from '@linked.archi/kernel/model-manager/vocabulary.js';
+import { buildQuery, viewpointOfAnswer, type ModelQuestion } from '@linked.archi/kernel/model-manager/questions.js';
+import type { ViewKind } from '@linked.archi/kernel/model-manager/interfaces.js';
+import { readElementHeader } from '../sources/element-header';
+import { hasDatedLifecycleFields, readElementLifecycle } from '../sources/element-lifecycle';
+import { readLifecycleRoadmap } from '../sources/lifecycle-roadmap';
+import { compatiblePortfolioAxes, readPortfolio, readPortfolioProfile } from '../sources/portfolio-report';
+import { readElementSubscriptions } from '../sources/element-subscriptions';
+import { readElementHierarchy, readElementRelations, readRelationChoices, readReparentOptions } from '../sources/element-relations';
+import { relationshipGraph, mostSpecificType } from '@linked.archi/kernel/model-manager/relationship-graph.js';
+import { typeClosure } from '@linked.archi/kernel/model-manager/model-queries.js';
+import { derivationDetails } from '@linked.archi/kernel/model-manager/derivations.js';
+import { digest, LocalModelSource, rowsFor } from '../sources/local-source';
+import { inventoryRelationTypes } from '../sources/inventory-relations';
+import { inventoryFieldOptions, inventoryFieldsByType, inventoryPropertyValueLabel, inventoryPropertyValues } from '../sources/inventory-properties';
+import { inventoryLifecycleStages, matchingLifecycleElements, type InventoryLifecycleStage } from '../sources/inventory-lifecycle';
+import { elementOrigins, inventoryOrigins, matchingOriginElements, type InventoryOrigin } from '../sources/inventory-origins';
+import { inventoryStatuses as statusOptions, matchingStatusElements, type InventoryStatus } from '../sources/inventory-status';
+import { inventoryTagGroups, matchingTaggedElements, type InventoryTagGroup } from '../sources/inventory-tags';
+import { inventoryTypeCounts, inventoryTypeFacets, inventoryTypeMatcher, type InventoryTypeFacetGroup } from '../sources/inventory-types';
+import { draftStorageForSource } from './draft-storage';
+import { defaultInventoryView } from './inventory-columns';
+import { copyInventoryViewSettings, DuplicateInventoryViewNameError, savedInventoryViewsForModel, type SavedInventoryView } from './saved-inventory-views';
+import { savedReportsForModel, type SavedReportScope } from './saved-reports';
+
+export type SessionStatus='idle'|'opening'|'open'|'error';
+type SavedInventoryViewsStatus = 'unavailable' | 'loading' | 'ready' | 'error';
+type SavedInventoryViewsError = '' | 'name' | 'duplicate' | 'storage' | 'findings';
+interface DraftTarget {
+  readonly opened: OpenModel;
+  readonly model: EditableModel;
+  readonly revision: number;
+  readonly base: string;
+  readonly assets: string;
+}
+export const useSessionStore=defineStore('session',()=>{
+  const status=ref<SessionStatus>('idle'),capabilities=shallowRef<SourceCapabilities|null>(null),models=shallowRef<readonly ModelSummary[]>([]),openModel=shallowRef<OpenModel|null>(null);
+  const metamodels=shallowRef<readonly string[]>([]),elementCount=ref<number|null>(null),draftChanges=ref(0),error=shallowRef<WorkspaceError|null>(null);
+  const sourceRows=shallowRef<readonly ElementRow[]>([]);
+  const hosted = computed(() => openModel.value?.platform !== undefined);
+  const branches = shallowRef<readonly PlatformBranch[]>([]);
+  const activeBranchId = computed(() => openModel.value?.platform?.branch.id ?? '');
+  const platformReview = shallowRef<PlatformReview>();
+  const platformReviewDiff = shallowRef<{ added: readonly string[]; removed: readonly string[] }>();
+  const submittedChange = shallowRef<{ changeSet: string; reviewId: string }>();
+  const revision=ref(0),busy=ref(false),actionError=ref(''),notice=ref(''),search=ref(''),selected=ref('');
+  const selectedTypes = ref<string[]>([]);
+  const relationFilters = ref<InventoryRelationFilter[]>([]);
+  const propertyFilters = ref<InventoryPropertyFilter[]>([]);
+  const selectedLifecycleStages = ref<string[]>([]);
+  const selectedOrigins = ref<string[]>([]);
+  const selectedTags = ref<string[]>([]);
+  const selectedStatuses = ref<string[]>([]);
+  const inventoryView = ref(defaultInventoryView());
+  const findingsOnly = ref(false);
+  const selectedFindingSeverities = ref<ValidationSeverity[]>([]);
+  const recovery=shallowRef<EditableSnapshot>(),validation=shallowRef<ValidationReport>();
+  const validationRun = shallowRef<{ model: EditableModel; revision: number; done: Promise<ValidationReport | undefined> }>();
+  const bulkPreviews = new WeakMap<InventoryBulkPreview, {
+    model: EditableModel; revision: number; iris: string[]; path: string; value: RdfValue; operation: InventoryBulkOperation;
+  }>();
+  const spreadsheetPreviews = new WeakMap<SpreadsheetPreview, {
+    target: DraftTarget; diff: RdfDiff; blocked: boolean;
+  }>();
+  const viewDrafts = new WeakMap<ViewDraft, DraftTarget>();
+  const stagedEdit = shallowRef<{ input: SessionOpen; target: DraftTarget }>();
+  const stagedEditOpen = computed(() => !!stagedEdit.value);
+  const editor=computed(()=>openModel.value?.editor),canWrite=computed(()=>capabilities.value?.write!=='none' && capabilities.value!==null && !openModel.value?.readOnly && (editor.value?.writable??true));
+  const canSaveInventoryCatalog = computed(() => !!editor.value && canWrite.value);
+  const savedInventoryViews = shallowRef<readonly SavedInventoryView[]>([]);
+  const activeInventoryViewId = ref('');
+  const activeInventoryView = computed(() => {
+    const saved = savedInventoryViews.value.find(view => view.id === activeInventoryViewId.value);
+    if (!saved) return undefined;
+    return {
+      id: saved.id, name: saved.name,
+      modified: JSON.stringify(inventoryViewSettings()) !== JSON.stringify(copyInventoryViewSettings(saved)),
+    };
+  });
+  const savedInventoryViewsStatus = ref<SavedInventoryViewsStatus>('unavailable');
+  const savedInventoryViewsDurable = ref(false);
+  const savedInventoryViewsError = ref<SavedInventoryViewsError>('');
+  const savedInventoryViewsBusy = ref(false);
+  const savedReportScope = shallowRef<SavedReportScope>();
+  const validating = computed(() => !!editor.value && validationRun.value?.model === editor.value);
+  const contents=computed(()=>{revision.value;return editor.value?.contents();});
+  const allRows = computed(() => {
+    revision.value;
+    return editor.value ? rowsFor(editor.value, {}) : sourceRows.value;
+  });
+  const inventoryTotal = computed(() => allRows.value.length);
+  function findRows(query: string): readonly ElementRow[] {
+    const text = query.trim().toLocaleLowerCase();
+    if (!text) return allRows.value;
+    if (editor.value) {
+      revision.value;
+      return rowsFor(editor.value, { text });
+    }
+    return sourceRows.value.filter(row => [row.label, row.iri, row.notation].some(value => value?.toLocaleLowerCase().includes(text)));
+  }
+  const findingsByElement = computed(() => {
+    const byElement = new Map<string, Set<ValidationSeverity>>();
+    for (const { focusNode, severity } of validation.value?.results ?? []) {
+      const severities = byElement.get(focusNode.value) ?? new Set<ValidationSeverity>();
+      severities.add(severity);
+      byElement.set(focusNode.value, severities);
+    }
+    return byElement;
+  });
+  const relationTypes = computed(() => {
+    revision.value;
+    return editor.value ? inventoryRelationTypes(editor.value) : [];
+  });
+  const textRelationPropertyRows = computed(() => {
+    const model = editor.value;
+    if (model && (relationFilters.value.length || propertyFilters.value.length)) {
+      revision.value;
+      return rowsFor(model, { text: search.value.trim(), relations: relationFilters.value, properties: propertyFilters.value });
+    }
+    return findRows(search.value);
+  });
+  const findingsRows = computed(() => {
+    if (!findingsOnly.value) return textRelationPropertyRows.value;
+    const selectedSeverities = selectedFindingSeverities.value;
+    const findings = findingsByElement.value;
+    return textRelationPropertyRows.value.filter(row => {
+      const severities = findings.get(row.iri);
+      return severities && (!selectedSeverities.length || selectedSeverities.some(severity => severities.has(severity)));
+    });
+  });
+  const lifecycleMatches = computed(() => {
+    revision.value;
+    if (!selectedLifecycleStages.value.length) return undefined;
+    return editor.value ? matchingLifecycleElements(editor.value, selectedLifecycleStages.value) : new Set<string>();
+  });
+  const originMatches = computed(() => {
+    revision.value;
+    if (!selectedOrigins.value.length) return undefined;
+    return editor.value ? matchingOriginElements(editor.value, selectedOrigins.value) : new Set<string>();
+  });
+  const tagMatches = computed(() => {
+    revision.value;
+    if (!selectedTags.value.length) return undefined;
+    return editor.value ? matchingTaggedElements(editor.value, selectedTags.value) : new Set<string>();
+  });
+  const statusMatches = computed(() => {
+    revision.value;
+    if (!selectedStatuses.value.length) return undefined;
+    return editor.value ? matchingStatusElements(editor.value, selectedStatuses.value) : new Set<string>();
+  });
+  function filterFacetRows(result: readonly ElementRow[], ...matches: (ReadonlySet<string> | undefined)[]) {
+    const active = matches.filter(set => set !== undefined);
+    return active.length ? result.filter(row => active.every(set => set.has(row.iri))) : result;
+  }
+  const searchRows = computed(() => filterFacetRows(
+    findingsRows.value, lifecycleMatches.value, originMatches.value, tagMatches.value, statusMatches.value,
+  ));
+  function filterInventoryTypes(result: readonly ElementRow[]) {
+    const types = selectedTypes.value;
+    return types.length ? result.filter(inventoryTypeMatcher(editor.value, types)) : result;
+  }
+  const rows = computed(() => filterInventoryTypes(searchRows.value));
+  const lifecycleStages = computed<InventoryLifecycleStage[]>(() => {
+    const model = editor.value;
+    const scope = filterFacetRows(findingsRows.value, originMatches.value, tagMatches.value, statusMatches.value);
+    return model ? inventoryLifecycleStages(model, filterInventoryTypes(scope), selectedLifecycleStages.value)
+      : selectedLifecycleStages.value.map(iri => ({ iri, label: iri, count: 0 }));
+  });
+  const inventorySources = computed<InventoryOrigin[]>(() => {
+    const model = editor.value;
+    const scope = filterFacetRows(findingsRows.value, lifecycleMatches.value, tagMatches.value, statusMatches.value);
+    return model ? inventoryOrigins(model, filterInventoryTypes(scope), selectedOrigins.value)
+      : selectedOrigins.value.map(iri => ({ iri, label: iri, count: 0 }));
+  });
+  const tagGroups = computed<InventoryTagGroup[]>(() => {
+    const model = editor.value;
+    const scope = filterFacetRows(findingsRows.value, lifecycleMatches.value, originMatches.value, statusMatches.value);
+    if (model) return inventoryTagGroups(model, filterInventoryTypes(scope), selectedTags.value);
+    const tags = selectedTags.value.map(iri => ({ iri, label: iri, count: 0 }));
+    return tags.length ? [{ iri: '', label: '', tags }] : [];
+  });
+  const inventoryStatuses = computed<InventoryStatus[]>(() => {
+    const model = editor.value;
+    const scope = filterFacetRows(findingsRows.value, lifecycleMatches.value, originMatches.value, tagMatches.value);
+    return model ? statusOptions(model, filterInventoryTypes(scope), selectedStatuses.value)
+      : selectedStatuses.value.map(iri => ({ iri, label: iri, count: 0 }));
+  });
+  const inventoryFindingSeverities = computed(() => {
+    const counts: Record<ValidationSeverity, number> = { Violation: 0, Warning: 0, Info: 0 };
+    const findings = findingsByElement.value;
+    // Count each severity once per element, within the other active facets (Req 6.1).
+    const scope = filterFacetRows(
+      textRelationPropertyRows.value, lifecycleMatches.value, originMatches.value, tagMatches.value, statusMatches.value,
+    );
+    for (const { iri } of filterInventoryTypes(scope)) {
+      for (const severity of findings.get(iri) ?? []) counts[severity]++;
+    }
+    return (['Violation', 'Warning', 'Info'] as const).map(severity => ({ severity, count: counts[severity] }));
+  });
+  function setInventoryFindings(enabled: boolean, severities: readonly ValidationSeverity[] = []) {
+    findingsOnly.value = enabled;
+    if (selectedFindingSeverities.value.length || severities.length) {
+      selectedFindingSeverities.value = enabled ? [...severities] : [];
+    }
+  }
+  function clearInventoryFilters() {
+    search.value = '';
+    selectedTypes.value = [];
+    relationFilters.value = [];
+    propertyFilters.value = [];
+    selectedLifecycleStages.value = [];
+    selectedOrigins.value = [];
+    selectedTags.value = [];
+    selectedStatuses.value = [];
+    setInventoryFindings(false);
+  }
+  const inventoryColumnFieldsByType = computed(() => {
+    const model = editor.value;
+    return model ? inventoryFieldsByType(model, rows.value) : new Map<string, ReadonlyMap<string, PropertyShape>>();
+  });
+  const inventoryFields = computed(() => inventoryFieldOptions(inventoryColumnFieldsByType.value));
+  const inventoryPropertyFilterRows = computed(() => filterInventoryTypes(allRows.value));
+  const inventoryFilterFields = computed(() => {
+    const model = editor.value;
+    return model ? inventoryFieldOptions(inventoryFieldsByType(model, inventoryPropertyFilterRows.value),
+      field => field.maxCount !== 0) : [];
+  });
+  function inventoryFilterValues(path: string) {
+    const model = editor.value;
+    return model ? inventoryPropertyValues(model, inventoryPropertyFilterRows.value, path) : [];
+  }
+  function inventoryFilterValueLabel(value: RdfValue) {
+    revision.value;
+    return editor.value ? inventoryPropertyValueLabel(editor.value, value) : value.value;
+  }
+  function inventoryValue(row: ElementRow, path: string): string {
+    revision.value;
+    return inventoryColumnFieldsByType.value.get(row.type)?.has(path)
+      ? editor.value?.inventoryValue(row.iri, path) ?? ''
+      : '';
+  }
+  function inventoryEditField(row: Pick<ElementRow, 'iri'>, columnId: string): PropertyShape | undefined {
+    const model = editor.value;
+    if (columnId === 'type' || columnId === 'iri' || !canWrite.value || !model?.canEditElement(row.iri)) return;
+    const path = columnId === 'name' ? IRI.prefLabel : columnId;
+    return model.fields(row.iri).find(field => field.path === path && field.shapes.length && !field.unsupported.length);
+  }
+  function inventoryValues(iri: string, path: string): RdfValue[] {
+    revision.value;
+    return editor.value?.values(iri, path) ?? [];
+  }
+  function inventoryBulkFields(rows: readonly Pick<ElementRow, 'iri'>[]): PropertyShape[] {
+    revision.value;
+    const model = editor.value;
+    return model && canWrite.value ? commonBulkFields(model, rows.map(row => row.iri)) : [];
+  }
+  function inventoryBulkTagFields(rows: readonly Pick<ElementRow, 'iri'>[]) {
+    revision.value;
+    const model = editor.value;
+    return model && canWrite.value ? commonBulkTagFields(model, rows.map(row => row.iri)) : [];
+  }
+  function inventoryBulkArchiveFields(rows: readonly Pick<ElementRow, 'iri'>[]): PropertyShape[] {
+    revision.value;
+    const model = editor.value;
+    return model && canWrite.value ? commonBulkArchiveFields(model, rows.map(row => row.iri)) : [];
+  }
+  function previewInventoryBulkEdit(
+    rows: readonly Pick<ElementRow, 'iri'>[], path: string, value: RdfValue, operation: InventoryBulkOperation = 'replace',
+  ): InventoryBulkPreview {
+    const model = editor.value;
+    if (!model || !canWrite.value || busy.value) throw new Error('This model is unavailable for editing.');
+    const iris = rows.map(row => row.iri);
+    const preview = prepareBulkEdit(model, iris, path, value, operation);
+    bulkPreviews.set(preview, { model, revision: model.dataRevision, iris, path, value: { ...value }, operation });
+    return preview;
+  }
+  function previewInventoryArchive(rows: readonly Pick<ElementRow, 'iri'>[], path: string): InventoryBulkPreview {
+    return previewInventoryBulkEdit(rows, path, archivedValue, 'archive');
+  }
+  const types=computed(()=>{revision.value;return editor.value?.types()??[];});
+  const paletteTypes = computed(() => {
+    const descriptions = new Map<string, ElementTypeInfo>();
+    revision.value;
+    for (const group of editor.value?.palette.elementGroups ?? []) {
+      for (const type of group.elements) descriptions.set(type.iri, type);
+    }
+    return descriptions;
+  });
+  const typeLabels = computed(() => {
+    const labels = new Map([...paletteTypes.value].map(([iri, type]) => [iri, type.label]));
+    const content = contents.value;
+    for (const element of [...(content?.elements ?? []), ...(content?.unclassified ?? [])]) {
+      if (!labels.has(element.typeIri)) labels.set(element.typeIri, element.typeLabel);
+    }
+    return labels;
+  });
+  function groupPrimaryTypes(counts: ReadonlyMap<string, number>) {
+    const remaining = new Set(allRows.value.map(row => row.type));
+    const entry = (iri: string) => ({ iri, label: typeLabels.value.get(iri) ?? labelOf(iri), count: counts.get(iri) ?? 0 });
+    const groups = (editor.value?.palette.elementGroups ?? []).map(group => ({
+      label: group.category,
+      types: group.elements.filter(type => remaining.delete(type.iri)).map(type => entry(type.iri)),
+    })).filter(group => group.types.length);
+    if (remaining.size) groups.push({ label: '', types: [...remaining].map(entry) });
+    return groups;
+  }
+  const typeFacets = computed<InventoryTypeFacetGroup[]>(() => {
+    const model = editor.value;
+    if (model) return inventoryTypeFacets(model, searchRows.value);
+    return groupPrimaryTypes(primaryTypeCounts(searchRows.value)).map(group => ({
+      ...group, types: group.types.map(type => ({ ...type, children: [], otherParents: [] })),
+    }));
+  });
+  function primaryTypeCounts(rows: readonly ElementRow[]) {
+    const counts = new Map<string, number>();
+    for (const row of rows) counts.set(row.type, (counts.get(row.type) ?? 0) + 1);
+    return counts;
+  }
+  const modelTypeGroups = computed(() => {
+    const model = editor.value;
+    const all = allRows.value;
+    const counts = model ? inventoryTypeCounts(model, all) : primaryTypeCounts(all);
+    return groupPrimaryTypes(counts).map(group => ({
+      ...group, count: all.filter(inventoryTypeMatcher(model, group.types.map(type => type.iri))).length,
+    }));
+  });
+  const selectedSourceRow = computed(() => editor.value ? undefined : sourceRows.value.find(row => row.iri === selected.value));
+
+  function typeAppearance(iri: string) {
+    const type = paletteTypes.value.get(iri);
+    const symbol = type?.iconSymbol ?? type?.prefVisNotation;
+    const glyph = symbol?.bundledPath ? assetUrl(symbol.bundledPath, { baseUrl: editor.value?.options.assetBase }) : symbol?.url;
+    return { glyph, fillColor: type?.style?.fillColor };
+  }
+
+  function jumpResults(text: string, limit = 12) {
+    if (!text.trim()) return [];
+    return findRows(text).slice(0, limit).map(row => ({
+      ...row, typeLabel: typeLabels.value.get(row.type) ?? labelOf(row.type), glyph: typeAppearance(row.type).glyph,
+    }));
+  }
+  const views=computed(()=>contents.value?.views??[]);
+  const elementViews = computed(() => {
+    revision.value;
+    if (!editor.value || !selected.value) return [];
+    const membership = new Set(editor.value.views.viewsContaining(selected.value));
+    return views.value.filter(view => membership.has(view.iri));
+  });
+  const elementSources = computed(() => {
+    revision.value;
+    return editor.value && selected.value ? elementOrigins(editor.value, selected.value) : [];
+  });
+  function elementHeader(type: string, language?: string) {
+    revision.value;
+    if (editor.value && selected.value && type) return readElementHeader(editor.value, selected.value, type, language);
+  }
+  function elementLifecycle(type: string) {
+    revision.value;
+    if (editor.value && selected.value && type) return readElementLifecycle(editor.value, selected.value, type);
+  }
+  const lifecycleRoadmapAvailable = computed(() => {
+    revision.value;
+    return !!editor.value && hasDatedLifecycleFields(editor.value);
+  });
+  const lifecycleRoadmap = computed(() => {
+    revision.value;
+    return lifecycleRoadmapAvailable.value && editor.value ? readLifecycleRoadmap(editor.value) : [];
+  });
+  const portfolioProfile = computed(() => {
+    revision.value;
+    return editor.value && readPortfolioProfile(editor.value);
+  });
+  const portfolioAxes = computed(() => portfolioProfile.value?.axes ?? []);
+  function verticalPortfolioAxes(path: string) {
+    const profile = portfolioProfile.value;
+    return profile ? compatiblePortfolioAxes(profile, path) : [];
+  }
+  function portfolio(x: string, y: string) {
+    const profile = portfolioProfile.value;
+    return profile && editor.value ? readPortfolio(editor.value, profile, x, y) : { rows: [], omitted: 0 };
+  }
+  function elementSubscriptions(type: string, showContactDetails: boolean) {
+    revision.value;
+    if (editor.value && selected.value && type) return readElementSubscriptions(editor.value, selected.value, type, showContactDetails);
+  }
+  function elementRdf(showContactDetails: boolean) {
+    revision.value;
+    return editor.value && selected.value ? editor.value.elementRdf(selected.value, showContactDetails) : '';
+  }
+  const elementRelations = computed(() => {
+    revision.value;
+    const model = editor.value;
+    return model && selected.value ? readElementRelations(model, selected.value) : [];
+  });
+  const elementHierarchy = computed(() => {
+    revision.value;
+    const model = editor.value;
+    if (model && selected.value) return readElementHierarchy(model, selected.value);
+  });
+  const relationChoices = computed(() => {
+    revision.value;
+    const model = editor.value;
+    if (model?.canEditElement(selected.value)) return readRelationChoices(model, selected.value);
+  });
+  const elementDerivation = computed(() => {
+    revision.value;
+    if (editor.value && selected.value) return derivationDetails(editor.value.store, selected.value);
+  });
+  function elementGraph(depth: number) {
+    revision.value;
+    const model = editor.value;
+    if (!model || !selected.value) return;
+    const graph = relationshipGraph(model.store, { rootIri: selected.value, depth }, {}, mostSpecificType(typeClosure(model.store)));
+    return {
+      nodes: graph.nodes.map(node => ({ ...node, label: model.labelOf(node.iri), typeLabel: node.typeIri && model.labelOf(node.typeIri) })),
+      edges: graph.edges.map(edge => ({ ...edge, typeLabel: edge.typeIri && model.labelOf(edge.typeIri),
+        label: edge.label && model.labelOf(edge.iri) })),
+    };
+  }
+  const fields=computed(()=>{revision.value;return selected.value?editor.value?.fields(selected.value)??[]:[];});
+  const elementLabel = computed(() => editor.value?.labelOf(IRI.Element));
+  const fieldGroups = computed(() => {
+    const groups = new Map<string, { iri: string; label: string; fields: typeof fields.value }>();
+    for (const field of fields.value) {
+      const iri = field.groupIri ?? '';
+      const group = groups.get(iri) ?? { iri, label: field.group, fields: [] };
+      group.fields.push(field);
+      groups.set(iri, group);
+    }
+    return [...groups.values()];
+  });
+  const dirty=computed(()=>draftChanges.value>0),canUndo=computed(()=>{revision.value;return !!editor.value?.history.length;}),canRedo=computed(()=>{revision.value;return !!editor.value?.future.length;});
+  let source:ModelSource|undefined,stopped=false,unsubscribe:(()=>void)|undefined;
+  let openRequest = 0;
+  let stopping: Promise<void> | undefined;
+  const pending = new Set<OpenModel>();
+  const closing = new WeakMap<OpenModel, Promise<void>>();
+  let draftStorage: ReturnType<typeof draftStorageForSource> | undefined;
+  let savedViewsStorage: ReturnType<typeof savedInventoryViewsForModel> | undefined;
+  let key='';let assetPin='';let markStarted:()=>void=()=>undefined;const started=new Promise<void>(r=>markStarted=r);
+  function fail(failure:unknown){if(!stopped){error.value=toWorkspaceError(failure,'source-failed');status.value='error';}markStarted();}
+  function updateValidation(report?: ValidationReport) {
+    validation.value = report;
+    if (!report) setInventoryFindings(false);
+  }
+  function refresh(){
+    revision.value++;
+    if(editor.value){
+      elementCount.value=contents.value?.elements.length??0;
+      const changes=editor.value.changes();
+      draftChanges.value=changes.added.length+changes.removed.length;
+    }
+    // Saving moves the draft base. The report remains current until the editor's RDF or shapes change.
+    updateValidation(editor.value?.report);
+  }
+  let persistence=Promise.resolve();
+  function recoveryKey(opened: OpenModel, pins: readonly string[], assets: string): string {
+    if (opened.platform) return JSON.stringify([opened.ref.iri, opened.platform.branch.id, opened.base.id,
+      opened.platform.assetBundle.sha256, pins, assets]);
+    return `${opened.ref.iri}|${opened.base.id}|${pins.join(',')}|${assets}`;
+  }
+  function persist(){
+    const opened = openModel.value;
+    const model = opened?.editor;
+    const storage = draftStorage;
+    if (!opened || !model?.writable || !key || !storage) return persistence;
+    const previousKey = key;
+    const nextKey = recoveryKey(opened, metamodels.value, assetPin);
+    key = nextKey;
+    const snapshot = model.dirty ? model.checkpoint() : null;
+    // On save, retire the old checkpoint before the next edit queues another write.
+    // A clean rekey leaves any draft already recorded against the new base available.
+    if (!snapshot && previousKey === nextKey && recovery.value) return persistence;
+    persistence = persistence.then(async () => {
+      if (snapshot || previousKey === nextKey) await storage(nextKey, snapshot);
+      if (previousKey !== nextKey) await storage(previousKey, null);
+    }).catch(e => { actionError.value = `Draft recovery unavailable: ${String(e)}`; });
+    return persistence;
+  }
+  function changed(){refresh();void persist();}
+  function isCurrent(request: number): boolean {
+    return !stopped && request === openRequest;
+  }
+
+  function release(opened: OpenModel): Promise<void> {
+    let work = closing.get(opened);
+    if (!work) {
+      work = Promise.resolve().then(() => opened.close());
+      closing.set(opened, work);
+    }
+    return work;
+  }
+
+  function setSavedInventoryViewScope(owner?: ModelSource, modelIri?: string) {
+    const storage = owner && modelIri ? savedInventoryViewsForModel(owner, modelIri) : undefined;
+    savedViewsStorage = storage;
+    savedInventoryViews.value = [];
+    activeInventoryViewId.value = '';
+    savedInventoryViewsBusy.value = false;
+    savedInventoryViewsError.value = '';
+    savedInventoryViewsDurable.value = false;
+    savedInventoryViewsStatus.value = storage ? 'loading' : 'unavailable';
+    if (!storage) return;
+    void storage.list().then(views => {
+      if (savedViewsStorage !== storage) return;
+      savedInventoryViews.value = views;
+      savedInventoryViewsDurable.value = storage.durable;
+      savedInventoryViewsStatus.value = 'ready';
+    }).catch(() => {
+      if (savedViewsStorage !== storage) return;
+      savedInventoryViewsError.value = 'storage';
+      savedInventoryViewsStatus.value = 'error';
+    });
+  }
+
+  async function attach(opened: OpenModel, request: number, owner: ModelSource) {
+    if (!isCurrent(request)) {
+      if (opened !== openModel.value) await release(opened);
+      return;
+    }
+    if (opened === openModel.value) return;
+
+    const storage = draftStorageForSource(owner);
+    pending.add(opened);
+    try {
+      const [pins, initial, assets, offeredBranches] = await Promise.all([
+        opened.metamodels(),
+        opened.editor ? undefined : opened.query({}),
+        opened.editor ? digest(JSON.stringify(Object.entries(opened.editor.assetDigests).sort())) : '',
+        opened.platform?.branches(),
+      ]);
+      if (!isCurrent(request)) return;
+      const nextKey = recoveryKey(opened, pins, assets);
+      const savedDraft = opened.editor?.writable && !opened.readOnly ? await storage(nextKey).catch(() => undefined) : undefined;
+      if (!isCurrent(request)) return;
+      const previous = openModel.value;
+      if (previous?.editor?.dirty) throw new Error('Save or discard the current draft before opening another file.');
+
+      // Publish the candidate only after its source calls succeed. The current editor remains usable meanwhile.
+      unsubscribe?.();
+      pending.delete(opened);
+      openModel.value = opened;
+      branches.value = offeredBranches ?? [];
+      platformReview.value = undefined;
+      platformReviewDiff.value = undefined;
+      metamodels.value = pins;
+      sourceRows.value = initial?.items ?? [];
+      elementCount.value = initial?.total ?? null;
+      selected.value = '';
+      clearInventoryFilters();
+      inventoryView.value = defaultInventoryView();
+      setSavedInventoryViewScope(owner, opened.ref.iri);
+      savedReportScope.value = opened.editor
+        ? { assets, reports: savedReportsForModel(owner, opened.ref.iri) }
+        : undefined;
+      assetPin = assets;
+      key = nextKey;
+      draftStorage = storage;
+      recovery.value = savedDraft;
+      unsubscribe = opened.editor?.subscribe(changed);
+      refresh();
+      if (previous) await release(previous);
+    } finally {
+      if (pending.delete(opened)) await release(opened);
+    }
+  }
+
+  async function start(given: ModelSource, wanted: {model?:string; version?:string} = {}) {
+    if (stopped) return;
+    const request = ++openRequest;
+    source = given;
+    status.value = 'opening';
+    try {
+      const offered = await given.capabilities();
+      if (!isCurrent(request)) return;
+      const version = wanted.version ? { id: wanted.version } : undefined;
+      let available: readonly ModelSummary[];
+      if (given instanceof LocalModelSource) {
+        const { opened, summary } = await given.openCurrent(wanted.model ? { iri: wanted.model } : undefined, version);
+        await attach(opened, request, given);
+        available = [summary];
+      } else {
+        available = await given.listModels();
+        if (!isCurrent(request)) return;
+        const summary = wanted.model ? available.find(model => model.ref.iri === wanted.model) : available[0];
+        if (wanted.model && !summary) throw new WorkspaceError('source-failed', `The source has no model ${wanted.model}.`);
+        if (summary) await attach(await given.open(summary.ref, version), request, given);
+      }
+      if (!isCurrent(request)) return;
+      capabilities.value = offered;
+      models.value = available;
+      status.value = 'open';
+    } catch (error) {
+      if (isCurrent(request)) fail(error);
+    } finally {
+      if (isCurrent(request)) markStarted();
+    }
+  }
+
+  async function act(fn:()=>unknown|Promise<unknown>){actionError.value='';busy.value=true;try{await fn();}catch(e){actionError.value=e instanceof Error?e.message:String(e);}finally{busy.value=false;}}
+  async function importFile(file: File) {
+    if (stopped || busy.value || status.value !== 'open') return;
+    await act(async () => {
+      if (dirty.value) throw new Error('Save or discard the current draft before opening another file.');
+      const currentSource = source;
+      if (!currentSource?.importFile) throw new Error('This source does not open local files.');
+      const request = ++openRequest;
+      const text = await file.text();
+      if (!isCurrent(request)) return;
+      const opened = currentSource instanceof LocalModelSource
+        ? await currentSource.importFile(text, file.name, file)
+        : await currentSource.importFile(text, file.name);
+      await attach(opened, request, currentSource);
+    });
+  }
+  async function updateSavedInventoryViews(operation: (storage: NonNullable<typeof savedViewsStorage>) => Promise<SavedInventoryView[]>): Promise<boolean> {
+    const storage = savedViewsStorage;
+    if (!storage || savedInventoryViewsStatus.value !== 'ready' || savedInventoryViewsBusy.value) return false;
+    savedInventoryViewsBusy.value = true;
+    savedInventoryViewsError.value = '';
+    try {
+      const views = await operation(storage);
+      if (savedViewsStorage !== storage) return false;
+      savedInventoryViews.value = views;
+      savedInventoryViewsDurable.value = storage.durable;
+      return true;
+    } catch (error) {
+      if (savedViewsStorage === storage) {
+        savedInventoryViewsError.value = error instanceof DuplicateInventoryViewNameError ? 'duplicate' : 'storage';
+      }
+      return false;
+    } finally {
+      if (savedViewsStorage === storage) savedInventoryViewsBusy.value = false;
+    }
+  }
+  function inventoryViewSettings() {
+    return copyInventoryViewSettings({
+      search: search.value, types: selectedTypes.value, relations: relationFilters.value,
+      properties: propertyFilters.value,
+      lifecycleStages: selectedLifecycleStages.value,
+      sourceOrigins: selectedOrigins.value,
+      tags: selectedTags.value,
+      statuses: selectedStatuses.value,
+      findingsOnly: findingsOnly.value, findingSeverities: selectedFindingSeverities.value, columns: inventoryView.value,
+    });
+  }
+  async function saveInventoryView(name: string): Promise<boolean> {
+    const label = name.trim();
+    if (!label) {
+      savedInventoryViewsError.value = 'name';
+      return false;
+    }
+    const id = crypto.randomUUID();
+    const settings = inventoryViewSettings();
+    const saved = await updateSavedInventoryViews(storage => storage.save({ id, name: label, ...settings }));
+    if (saved) activeInventoryViewId.value = id;
+    return saved;
+  }
+  function removeInventoryView(id: string): Promise<boolean> {
+    return updateSavedInventoryViews(storage => storage.remove(id));
+  }
+  async function applyInventoryView(id: string): Promise<boolean> {
+    const saved = savedInventoryViews.value.find(view => view.id === id);
+    const storage = savedViewsStorage;
+    if (!saved || !storage || savedInventoryViewsBusy.value) return false;
+    savedInventoryViewsBusy.value = true;
+    savedInventoryViewsError.value = '';
+    try {
+      if (saved.findingsOnly && !validation.value) {
+        await validate();
+        if (savedViewsStorage !== storage) return false;
+        if (!validation.value) {
+          savedInventoryViewsError.value = 'findings';
+          return false;
+        }
+      }
+      const settings = copyInventoryViewSettings(saved);
+      search.value = settings.search;
+      selectedTypes.value = [...settings.types];
+      relationFilters.value = [...settings.relations];
+      propertyFilters.value = [...(settings.properties ?? [])];
+      selectedLifecycleStages.value = [...(settings.lifecycleStages ?? [])];
+      selectedOrigins.value = [...(settings.sourceOrigins ?? [])];
+      selectedTags.value = [...(settings.tags ?? [])];
+      selectedStatuses.value = [...(settings.statuses ?? [])];
+      setInventoryFindings(settings.findingsOnly, settings.findingSeverities);
+      inventoryView.value = settings.columns;
+      activeInventoryViewId.value = id;
+      return true;
+    } finally {
+      if (savedViewsStorage === storage) savedInventoryViewsBusy.value = false;
+    }
+  }
+  async function saveInventoryCatalog(name: string): Promise<boolean> {
+    const model = editor.value;
+    if (!model || !canSaveInventoryCatalog.value || busy.value) return false;
+    let saved = false;
+    await act(() => {
+      model.createInventoryCatalog(name, rows.value.map(row => row.iri));
+      saved = true;
+    });
+    return saved;
+  }
+  function prepareInventoryView(iris: readonly string[]): ViewDraft | undefined {
+    const target = currentDraftTarget();
+    if (!target || !iris.length) return;
+    const plan = viewPlanFor(target.model, iris, true);
+    const included = new Set(plan.elements);
+    if (iris.some(iri => !included.has(iri))) throw new Error('Select editable elements to create a view.');
+    const draft = describeViewDraft(target.model, plan);
+    viewDrafts.set(draft, target);
+    return draft;
+  }
+  function prepareReportView(result: SparqlResult, question: ModelQuestion, bindings: Record<string, string>): ViewDraft | undefined {
+    const target = currentDraftTarget();
+    if (!target) return;
+    const iris = reportConceptIris(result);
+    if (!iris.length) return;
+    const plan = viewPlanFor(target.model, iris);
+    if (!plan.elements.length) return;
+    const draft = describeViewDraft(target.model, plan, viewpointOfAnswer(question, bindings));
+    viewDrafts.set(draft, target);
+    return draft;
+  }
+  async function createDraftView(draft: ViewDraft, kind: ViewKind, name: string, viewpoint: string): Promise<string | undefined> {
+    if (busy.value) return;
+    let iri: string | undefined;
+    await act(() => {
+      const target = viewDrafts.get(draft);
+      if (!target || !matchesDraftTarget(target)) {
+        throw new Error('The model changed. Choose the selection or run the report again.');
+      }
+      if (!viewKinds.includes(kind) || (viewpoint && !draft.viewpoints.some(item => item.iri === viewpoint && item.kinds.includes(kind)))) {
+        throw new Error('Choose a viewpoint available for this kind of view.');
+      }
+      iri = createViewFromPlan(target.model, draft.members, kind, name, viewpoint || undefined);
+      viewDrafts.delete(draft);
+    });
+    return iri;
+  }
+  function select(iri:string){selected.value=iri;}
+  async function create(type:string,label:string){await act(()=>{if(!label.trim())throw new Error('Enter a name for the element.');selected.value=editor.value!.create(type,label);});}
+  async function rename(iri:string,label:string,language?:string){await act(()=>editor.value!.rename(iri,label,language));}
+  async function setValues(path: string, values: RdfValue[], trail?: NestedTrail) {
+    await act(() => trail?.length
+      ? setNestedValues(editor.value!, selected.value, trail, path, values)
+      : editor.value!.setValues(selected.value, path, values));
+  }
+  async function setInventoryValues(row: Pick<ElementRow, 'iri'>, columnId: string, values: RdfValue[]): Promise<boolean> {
+    const model = editor.value;
+    if (!model || busy.value) return false;
+    let applied = false;
+    await act(() => {
+      const field = inventoryEditField(row, columnId);
+      if (!field) throw new Error('This cell has no supported editor.');
+      model.setValues(row.iri, field.path, values);
+      applied = true;
+    });
+    return applied;
+  }
+  async function applyInventoryBulkEdit(preview: InventoryBulkPreview): Promise<boolean> {
+    if (busy.value) return false;
+    let applied = false;
+    await act(() => {
+      const saved = bulkPreviews.get(preview);
+      if (!saved || editor.value !== saved.model || saved.model.dataRevision !== saved.revision || !canWrite.value) {
+        throw new Error('The model changed. Preview the selected rows again.');
+      }
+      const current = prepareBulkEdit(saved.model, saved.iris, saved.path, saved.value, saved.operation);
+      if (!current.changes.length) return;
+      applyBulkValues(saved.model, current, saved.operation);
+      bulkPreviews.delete(preview);
+      applied = true;
+    });
+    return applied;
+  }
+  function currentDraftTarget(): DraftTarget | undefined {
+    const opened = openModel.value;
+    const model = opened?.editor;
+    if (stopped || !opened || !model || !canWrite.value) return;
+    return { opened, model, revision: model.dataRevision, base: opened.base.id, assets: JSON.stringify(model.assetDigests) };
+  }
+  function matchesDraftTarget(target: DraftTarget): boolean {
+    return !stopped && canWrite.value && openModel.value === target.opened && target.opened.base.id === target.base
+      && target.model.dataRevision === target.revision && JSON.stringify(target.model.assetDigests) === target.assets;
+  }
+  function prepareStagedEdit(viewIri: string): SessionOpen | undefined {
+    const target = currentDraftTarget();
+    if (!target || busy.value || stagedEdit.value || !target.model.views.getView(viewIri)) return;
+    const input = stagedEditInput(target.model, viewIri);
+    stagedEdit.value = { input, target };
+    return input;
+  }
+  function closeStagedEdit(input: SessionOpen): void {
+    if (stagedEdit.value?.input === input) stagedEdit.value = undefined;
+  }
+  async function applyStagedEdit(input: SessionOpen, snapshot: SessionSnapshot): Promise<boolean> {
+    if (busy.value) return false;
+    let applied = false;
+    await act(() => {
+      const target = stagedEdit.value?.input === input ? stagedEdit.value.target : undefined;
+      if (!target || !matchesDraftTarget(target)) {
+        throw new Error('The workspace draft changed. You can download the session RDF in la-gram.');
+      }
+      const diff = stagedEditDiff(input, snapshot);
+      if (diff.added.length || diff.removed.length) {
+        // Replay the authored diff with its original provenance.
+        target.model.edit('Edit in la-gram', () => target.model.store.applyDiff(diff));
+      }
+      closeStagedEdit(input);
+      applied = true;
+    });
+    return applied;
+  }
+  function requireSpreadsheetTarget(target: DraftTarget): void {
+    if (!matchesDraftTarget(target)) throw new Error('The model changed. Preview the spreadsheet again.');
+  }
+  async function previewSpreadsheet(file: File, columns: SpreadsheetColumns): Promise<SpreadsheetPreview | undefined> {
+    const target = currentDraftTarget();
+    if (!target || busy.value) return;
+    const { model } = target;
+    let preview: SpreadsheetPreview | undefined;
+    await act(async () => {
+      const [{ readInventorySpreadsheet }, { prepareSpreadsheetEdits, addedSpreadsheetFindings }] = await Promise.all([
+        import('../sources/inventory-spreadsheet'), import('../model/inventory-spreadsheet'),
+      ]);
+      const sheet = await readInventorySpreadsheet(file);
+      requireSpreadsheetTarget(target);
+      const { changes, diff } = prepareSpreadsheetEdits(model, sheet, columns);
+      let findings: ValidationResult[] = [];
+      if (changes.length) {
+        const { before, after } = await model.validateProposal(diff);
+        findings = addedSpreadsheetFindings(before.results, after.results);
+      }
+      requireSpreadsheetTarget(target);
+      preview = Object.freeze({ name: file.name, changes, findings });
+      spreadsheetPreviews.set(preview, { target, diff, blocked: findings.some(finding => finding.severity === 'Violation') });
+    });
+    return preview;
+  }
+  async function applySpreadsheet(preview: SpreadsheetPreview): Promise<boolean> {
+    if (busy.value) return false;
+    let applied = false;
+    await act(() => {
+      const saved = spreadsheetPreviews.get(preview);
+      if (!saved) throw new Error('Preview the spreadsheet again.');
+      requireSpreadsheetTarget(saved.target);
+      if (saved.blocked) throw new Error('Correct the spreadsheet findings before applying.');
+      if (!saved.diff.added.length) return;
+      const model = saved.target.model;
+      model.edit('Import spreadsheet', () => model.store.batch(() => {
+        model.store.removeQuads(saved.diff.removed);
+        model.store.addQuads(saved.diff.added);
+      }));
+      spreadsheetPreviews.delete(preview);
+      applied = true;
+    });
+    return applied;
+  }
+  async function changeType(type:string){await act(()=>editor.value!.changeType(selected.value,type));}
+  function typeChangeConflicts(type: string) {
+    revision.value;
+    return editor.value?.typeChangeConflicts(selected.value, type) ?? [];
+  }
+  async function remove(iri:string){await act(()=>{editor.value!.delete(iri);selected.value='';});}
+  async function relate(target:string,type:string){await act(()=>editor.value!.relate(selected.value,target,type));}
+  async function relateNew(targetType: string, type: string, label: string) {
+    await act(() => editor.value!.relateNewElement(selected.value, type, targetType, label));
+  }
+  function reparentOptions(iri: string) {
+    revision.value;
+    if (editor.value && iri) return readReparentOptions(editor.value, iri)?.candidates ?? [];
+    return [];
+  }
+  async function reparent(iri: string, parent: string) {
+    await act(() => {
+      const model = editor.value!;
+      const choices = readReparentOptions(model, iri);
+      if (!choices?.candidates.some(candidate => candidate.iri === parent)) throw new Error('Choose a possible parent.');
+      const { relation } = choices;
+      model.reconnectRelationship(iri, relation.parentAtSource ? parent : relation.child, relation.parentAtSource ? relation.child : parent);
+    });
+  }
+  function relationshipFields(iri: string) {
+    revision.value;
+    return editor.value?.relationshipFields(iri) ?? [];
+  }
+  async function setRelationshipValues(iri: string, path: string, values: RdfValue[]) {
+    await act(() => editor.value!.setRelationshipValues(iri, path, values));
+  }
+  async function unrelate(iri:string){await act(()=>editor.value!.unrelate(iri));}
+  function values(path: string, trail?: NestedTrail) {
+    revision.value;
+    return editor.value?.values(trail?.at(-1)?.childIri ?? selected.value, path) ?? [];
+  }
+  function propertyStatements(path: string, trail?: NestedTrail, showContactDetails = false, iri = selected.value) {
+    revision.value;
+    return editor.value?.propertyStatements(trail?.at(-1)?.childIri ?? iri, path, showContactDetails) ?? [];
+  }
+  function nestedField(path: string, trail?: NestedTrail, showContactDetails = false) {
+    revision.value;
+    if (editor.value) return readNestedField(editor.value, selected.value, trail ?? [], path, showContactDetails);
+  }
+  async function addNested(path: string, trail: NestedTrail = []) {
+    await act(() => addNestedResource(editor.value!, selected.value, trail, path));
+  }
+  async function removeNested(path: string, iri: string, trail: NestedTrail = []) {
+    await act(() => removeNestedValue(editor.value!, selected.value, trail, path, iri));
+  }
+  function classReferences(classIri: string) {
+    return editor.value?.classReferences(classIri, contents.value?.elements) ?? [];
+  }
+  async function undo(){await act(()=>editor.value?.undo());}async function redo(){await act(()=>editor.value?.redo());}
+  async function discard(){await act(async()=>{editor.value?.discard();recovery.value=undefined;await persist();});}
+  async function recover(){await act(()=>{if(recovery.value)editor.value!.recover(recovery.value);recovery.value=undefined;});}
+  function download(content:string|Blob,name:string,type='text/plain'){const url=URL.createObjectURL(new Blob([content],{type}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  function downloadOriginal() {
+    const original = editor.value?.originalFile;
+    if (original) download(original.bytes ?? original.text, original.name, formatInfo(original.format).mediaType);
+  }
+  async function save(format?:ModelFormat){await act(async()=>{
+    const model = openModel.value, e = editor.value;
+    if (!model || !e || !canWrite.value) throw new Error('The open model is read-only.');
+    const chosen=format??e.format;const text=e.serialize(chosen),id=`urn:uuid:${crypto.randomUUID()}`,trig=e.changeSet(id);
+    const info = formatInfo(chosen);
+    const base = model.base;
+    const result=await model.submit({id,model:model.ref,base,origin:'workspace',intent:'save',trig,sha256:await digest(trig)});
+    if(result.status!=='saved')throw new Error(result.status==='refused'?result.reason:'The source version changed; reload or resolve the conflict.');
+    download(text,e.name.replace(/\.[^.]+$/,'')+'.'+info.extension,info.mediaType);
+    notice.value='Model downloaded. Open this file in la-gram to continue editing.';await persistence;
+  });}
+  async function reopenBranch(ref: ModelRef) {
+    const owner = source;
+    if (!owner || stopped) return;
+    const request = ++openRequest;
+    await attach(await owner.open(ref), request, owner);
+  }
+  async function switchBranch(id: string) {
+    const model = openModel.value;
+    if (!model?.platform || dirty.value || busy.value || stagedEditOpen.value || !branches.value.some(branch => branch.id === id)) return;
+    await act(() => reopenBranch({ iri: model.ref.iri, branchId: id }));
+  }
+  async function refreshVersion() {
+    const model = openModel.value;
+    if (!model?.platform || dirty.value || busy.value || stagedEditOpen.value) return;
+    await act(() => reopenBranch(model.ref));
+  }
+  function showPlatformReview(inspected: PlatformReviewInspection, model: OpenModel) {
+    if (stopped || openModel.value !== model) return;
+    platformReview.value = inspected.review;
+    const current = model.editor;
+    platformReviewDiff.value = current && inspected.added && inspected.removed ? {
+      added: withoutContactDetails(current, inspected.added).map(quadKey),
+      removed: withoutContactDetails(current, inspected.removed).map(quadKey),
+    } : undefined;
+  }
+  async function submitHosted() {
+    const model = openModel.value;
+    const current = model?.editor;
+    if (!model?.platform || !current || capabilities.value?.write !== 'propose' || !canWrite.value ||
+        !dirty.value || busy.value || stagedEditOpen.value) return;
+    await act(async () => {
+      const id = `urn:uuid:${crypto.randomUUID()}`;
+      const trig = current.changeSet(id);
+      const result = await model.submit({ id, model: model.ref, base: model.base, origin: 'workspace',
+        intent: 'propose', trig, sha256: await digest(trig) });
+      if (stopped || openModel.value !== model) return;
+      if (result.status === 'conflict') throw new Error(`The branch is now at ${result.newer.id}. The draft is still open.`);
+      if (result.status !== 'proposed') throw new Error(result.status === 'refused' ? result.reason : 'Proposal submission failed.');
+      submittedChange.value = { changeSet: id, reviewId: result.reviewId };
+      notice.value = `Review ${result.reviewId} was submitted.`;
+      const inspected = await model.platform!.review(result.reviewId);
+      showPlatformReview(inspected, model);
+      if (!stopped && openModel.value === model && inspected.review.state === 'ready' && current.changeSet(id) === trig) {
+        current.discard();
+        await persist();
+      }
+    });
+  }
+  async function loadPlatformReview(id: string) {
+    const model = openModel.value;
+    if (!model?.platform || busy.value || stagedEditOpen.value) return;
+    await act(async () => {
+      platformReview.value = undefined;
+      platformReviewDiff.value = undefined;
+      showPlatformReview(await model.platform!.review(id.trim()), model);
+    });
+  }
+  async function previewPlatformMerge(sourceId: string) {
+    const model = openModel.value;
+    const platform = model?.platform;
+    const sourceBranch = branches.value.find(branch => branch.id === sourceId && branch.id !== platform?.branch.id);
+    if (!model || !platform || !sourceBranch || !canWrite.value || dirty.value || busy.value || stagedEditOpen.value) return;
+    await act(async () => {
+      platformReview.value = undefined;
+      platformReviewDiff.value = undefined;
+      showPlatformReview(await platform.previewMerge(sourceBranch), model);
+    });
+  }
+  async function publishHosted() {
+    const model = openModel.value;
+    const platform = model?.platform;
+    const review = platformReview.value;
+    if (!model || !platform || review?.state !== 'ready' || review.branchId !== platform.branch.id ||
+        !platformReviewDiff.value || !capabilities.value?.publish || dirty.value || busy.value || stagedEditOpen.value) return;
+    await act(async () => {
+      const version = await platform.publish(review);
+      if (stopped || openModel.value !== model) return;
+      notice.value = `Published version ${version.id}.`;
+      await reopenBranch(model.ref);
+    });
+  }
+  async function validate() {
+    const model = editor.value;
+    if (!model?.writable) return;
+    const revision = model.dataRevision;
+    if (validationRun.value?.model === model && validationRun.value.revision === revision) return validationRun.value.done;
+    actionError.value = '';
+    const done = model.validate().catch(error => {
+      if (editor.value === model) actionError.value = error instanceof Error ? error.message : String(error);
+      return undefined;
+    }).finally(() => {
+      if (editor.value === model) updateValidation(model.report);
+      if (validationRun.value?.done === done) validationRun.value = undefined;
+    });
+    validationRun.value = { model, revision, done };
+    return done;
+  }
+  function downloadChanges(){if(editor.value)download(editor.value.changeSet(`urn:uuid:${crypto.randomUUID()}`),'changes.trig','application/trig');}
+  async function exportCsv(filename: 'inventory.csv' | 'report.csv' | 'data-quality.csv' | 'lifecycle-roadmap.csv' | 'portfolio.csv',
+    table: readonly (readonly string[])[]) {
+    await act(async () => {
+      const { tableCsv } = await import('../sources/inventory-export');
+      download(tableCsv(table), filename, 'text/csv;charset=utf-8');
+    });
+  }
+  async function exportReportImage(name: string, format: 'svg' | 'png', render: () => string | Promise<Blob>) {
+    const current = openModel.value;
+    if (!current || busy.value) return;
+    await act(async () => {
+      const result = await render();
+      if (!stopped && openModel.value === current) {
+        download(result, name + '.' + format, format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'image/png');
+      }
+    });
+  }
+  async function exportInventory(format: 'csv' | 'xlsx', table: readonly (readonly string[])[]) {
+    if (format === 'csv') return exportCsv('inventory.csv', table);
+    await act(async () => {
+      const { inventoryExcel } = await import('../sources/inventory-export');
+      const file = inventoryExcel(table);
+      download(file, 'inventory.xlsx', file.type);
+    });
+  }
+  function labelOf(iri:string){revision.value;return editor.value?.labelOf(iri)??iri;}
+  const metamodelInventory = computed(() => {
+    revision.value;
+    return metamodels.value.map(iri => {
+      const result = editor.value?.metamodelLoad(iri);
+      const asset = result?.asset;
+      const incomplete = asset?.assets.some(document =>
+        document.outcome === 'not-bundled' || document.outcome === 'unavailable' || document.outcome === 'error');
+      const status: 'unavailable' | 'incomplete' | 'loaded' | 'declared' =
+        result?.error ? 'unavailable' : incomplete ? 'incomplete' : asset ? 'loaded' : 'declared';
+      const label = asset ? labelOf(asset.metamodelIri) : iri;
+      return { iri, label: label === asset?.metamodelIri ? asset.info.name || label : label, asset, error: result?.error, status };
+    });
+  });
+  function placements(view:string){revision.value;return editor.value?.views.getNodes(view)??[];}
+  function viewLinks(view: string) {
+    revision.value;
+    return editor.value?.views.getLinks(view) ?? [];
+  }
+  function viewMembers(view: string) {
+    revision.value;
+    return editor.value?.views.getMembers(view) ?? [];
+  }
+  function rdf(showContactDetails: boolean) { revision.value; return editor.value?.inspectionRdf(showContactDetails) ?? ''; }
+  function review(showContactDetails: boolean) {
+    revision.value;
+    return dirty.value ? editor.value?.review(showContactDetails) : undefined;
+  }
+  function privateFinding(result: ValidationResult, showContactDetails: boolean) {
+    const iri = result.focusNode.value;
+    const path = result.resultPath.value;
+    return !showContactDetails && !!editor.value
+      && (isContactAddress(iri) || isContactAddress(labelOf(iri)) || (!!path && isContactField(editor.value, iri, path)));
+  }
+  function questions(){revision.value;return editor.value?.questions()??[];}
+  function reportBindings(question: ModelQuestion, settings: Readonly<Record<string, string>>) {
+    const values: Record<string, string | undefined> = {
+      focus: selected.value, view: editor.value?.session.activeViewIri, ...settings,
+    };
+    return Object.fromEntries(question.parameters
+      .filter(param => param.name !== 'model')
+      .map(param => [param.name, Object.hasOwn(values, param.name) ? values[param.name] ?? '' : '']));
+  }
+  function runQuestion(iri: string, bindings: Readonly<Record<string, string>> = {}) {
+    const model = editor.value;
+    const question = questions().find(q => q.iri === iri);
+    if (!question || !model) throw new Error('Question not found.');
+    return model.query(buildQuery(question, { model: model.iri, ...reportBindings(question, bindings) }, { limit: REPORT_ROW_LIMIT }));
+  }
+  function visualReport(question: ModelQuestion, answer: SparqlResult) {
+    const opened = openModel.value;
+    if (opened?.editor) return readCapabilityReport(opened.editor, opened.base.id, question, answer)
+      ?? readDependencyMatrix(opened.editor, question, answer)
+      ?? readInterfaceFlow(opened.editor, question, answer);
+  }
+  function stop(): Promise<void> {
+    if (stopping) return stopping;
+    stopped = true;
+    stagedEdit.value = undefined;
+    markStarted();
+    unsubscribe?.();
+    unsubscribe = undefined;
+    const checkpoint = persist();
+    const owned = [...pending];
+    if (openModel.value) owned.push(openModel.value);
+    pending.clear();
+    openModel.value = null;
+    setSavedInventoryViewScope();
+    savedReportScope.value = undefined;
+    stopping = Promise.all([checkpoint, ...owned.map(release)]).then(() => undefined);
+    return stopping;
+  }
+  return {status,capabilities,models,openModel,metamodels,elementCount,draftChanges,error,canWrite,editor,revision,busy,actionError,notice,search,selectedTypes,relationFilters,relationTypes,selectedLifecycleStages,lifecycleStages,selectedOrigins,inventorySources,selectedTags,tagGroups,selectedStatuses,inventoryStatuses,findingsOnly,selectedFindingSeverities,inventoryFindingSeverities,setInventoryFindings,selected,selectedSourceRow,recovery,validation,validating,contents,rows,inventoryFields,inventoryValue,inventoryEditField,inventoryValues,inventoryBulkFields,inventoryBulkTagFields,inventoryBulkArchiveFields,inventoryView,types,typeLabels,typeFacets,modelTypeGroups,views,fields,elementLabel,fieldGroups,dirty,canUndo,canRedo,
+    propertyFilters, inventoryFilterFields, inventoryFilterValues, inventoryFilterValueLabel, clearInventoryFilters,
+    inventoryTotal, activeInventoryView,
+    canSaveInventoryCatalog,savedInventoryViews,savedInventoryViewsStatus,savedInventoryViewsDurable,savedInventoryViewsError,savedInventoryViewsBusy,
+    savedReportScope, reportBindings, exportReportImage,
+    elementViews, elementSources, elementHeader, elementLifecycle, lifecycleRoadmapAvailable, lifecycleRoadmap,
+    portfolioAxes, verticalPortfolioAxes, portfolio,
+    elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, privateFinding,
+    prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
+    elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
+    hosted,branches,activeBranchId,platformReview,platformReviewDiff,submittedChange,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
+    start,stop,fail,whenStarted:()=>started,act,importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
+});

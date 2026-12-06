@@ -1,0 +1,83 @@
+{
+  "name": "@linked.archi/workspace",
+  "version": "0.0.0",
+  "description": "An embeddable, metamodel-driven enterprise architecture workspace over Linked.Archi models.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/la-workspace.js"
+    },
+    "./vue": {
+      "types": "./dist/types/vue.d.ts",
+      "import": "./dist/vue.js"
+    },
+    "./testing": {
+      "types": "./dist/types/testing.d.ts",
+      "import": "./dist/testing.js"
+    }
+  },
+  "sideEffects": [
+    "./dist/la-workspace.js",
+    "./src/index.ts"
+  ],
+  "scripts": {
+    "dev": "vite --config vite.site.config.ts",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "build": "npm run typecheck && npm run build:lib && npm run build:vue && npm run build:types && npm run build:site",
+    "build:lib": "vite build --config vite.lib.config.ts",
+    "build:vue": "vite build --config vite.vue.config.ts",
+    "build:types": "vue-tsc -p tsconfig.build.json",
+    "build:site": "vite build --config vite.site.config.ts",
+    "serve:host": "node scripts/serve.mjs",
+    "test:host": "node scripts/verify-host.mjs",
+    "test:platform": "node scripts/verify-platform-host.mjs --backend=both",
+    "test:interop": "node scripts/verify-interoperability.mjs"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "vue": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@rdfjs/types": "^2.0.1",
+    "@types/n3": "^1.26.6",
+    "@types/node": "26.6.5",
+    "@types/rdf-validate-shacl": "^0.5.7",
+    "@vitejs/plugin-vue": "6.0.10",
+    "jsdom": ">=26.1.0 <28",
+    "pinia": "^3.0.3",
+    "playwright": "1.64.1",
+    "typescript": "5.9.3",
+    "vite": "8.3.4",
+    "vitest": "4.1.11",
+    "vue": "3.5.44",
+    "vue-router": "^4.5.1",
+    "vue-tsc": "3.3.13"
+  },
+  "dependencies": {
+    "@linked.archi/capability-map": "0.1.0",
+    "@linked.archi/diagram-viewport": "0.1.0",
+    "@linked.archi/kernel": "0.1.8",
+    "@linked.archi/la-gram-canvas": "0.6.0",
+    "@linked.archi/la-gram-session": "0.6.0",
+    "@linked.archi/report-view": "0.1.1",
+    "@linked.archi/view-contracts": "0.1.0",
+    "fflate": "^0.8.3",
+    "n3": "^2.13.12"
+  }
+}

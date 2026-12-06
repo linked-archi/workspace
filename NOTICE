@@ -1,0 +1,8 @@
+linked-archi-workspace
+Copyright 2026 Linked.Archi
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The UI mocks under .agents/specs/workspace/ui/ draw glyphs and example data from
+linked-archi-meta (https://meta.linked.archi/), each under the licence it states,
+Creative Commons Attribution 4.0 for those used here.

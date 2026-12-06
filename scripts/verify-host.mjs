@@ -1,0 +1,1511 @@
+// The host test page in a real browser, under the strict Content Security Policy of scripts/serve.mjs:
+// two workspaces on a page with no Vue and no build step (Req 1.9). Run `npm run build` first.
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { chromium } from 'playwright';
+import { start } from './serve.mjs';
+import { checkReportImages, checkReportSvg } from './report-image-checks.mjs';
+
+const shopFindings = JSON.parse(await readFile(new URL(
+  '../node_modules/@linked.archi/kernel/fixtures/interoperability/expected-findings.json', import.meta.url,
+), 'utf8'));
+
+const server = await start(Number(process.env.PORT ?? 5186));
+const { port } = server.address();
+const origin = `http://127.0.0.1:${port}`;
+const systemChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const executablePath = process.env.BROWSER_EXECUTABLE ?? (existsSync(systemChrome) ? systemChrome : undefined);
+const browser = await chromium.launch({ headless: true, executablePath });
+const failed = [];
+const errors = [];
+
+async function check(name, run) {
+  try {
+    await run();
+    console.log(`ok    ${name}`);
+  } catch (error) {
+    failed.push(name);
+    console.log(`FAIL  ${name}\n      ${error.message.split('\n').join('\n      ')}`);
+  }
+}
+
+async function open(path) {
+  const page = await browser.newPage();
+  // No favicon request reaches the server: the page declares an empty icon, so a 404 here is a real error.
+  page.on('console', message => { if (message.type() === 'error') errors.push(`${path}: ${message.text()}`); });
+  page.on('pageerror', error => errors.push(`${path}: ${error.message}`));
+  await page.goto(`${origin}${path}`);
+  await page.waitForFunction(() => {
+    const log = document.getElementById('log')?.textContent ?? '';
+    return log.includes('first la-ready') && log.includes('second la-ready');
+  }, null, { timeout: 15000 });
+  return page;
+}
+
+const filterPicker = workspace => workspace.getByRole('dialog', { name: 'Filter picker', exact: true });
+
+async function chooseOption(picker, search, value) {
+  await picker.getByRole('searchbox', { name: search, exact: true }).fill(value);
+  const options = picker.getByRole('list', { name: 'Filter options', exact: true }).getByRole('button');
+  await options.first().click();
+}
+
+async function applyRelation(workspace, opener, type, kind, target) {
+  await opener.click();
+  const picker = filterPicker(workspace);
+  await chooseOption(picker, 'Find a filter', type);
+  await picker.getByRole('combobox', { name: 'Target', exact: true }).selectOption(kind);
+  await chooseOption(picker, 'Search targets', target);
+  await picker.waitFor({ state: 'hidden' });
+}
+
+try {
+  const page = await open('/host-test/');
+  const first = page.locator('#first');
+  const second = page.locator('#second');
+  const log = () => page.locator('#log').textContent();
+
+  await check('renders the shell in each shadow root (Req 1.1)', async () => {
+    assert.equal(await first.getByRole('navigation', { name: 'Main' }).count(), 1);
+    assert.equal(await second.getByRole('navigation', { name: 'Main' }).count(), 1);
+  });
+
+  await check('shows Administration only where the source allows it (Req 4.1)', async () => {
+    assert.equal(await first.getByRole('link', { name: 'Administration' }).count(), 1);
+    assert.equal(await second.getByRole('link', { name: 'Administration' }).count(), 0);
+  });
+
+  await check('shows the loaded metamodel version and documents in Administration (Req 14.1)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const text = await readFile(new URL('../node_modules/@linked.archi/kernel/fixtures/interoperability/archimate4-demo.trig', import.meta.url), 'utf8');
+    try {
+      await local.evaluate((element, text) => new Promise(resolve => {
+        element.addEventListener('la-ready', resolve, { once: true });
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline', initial: { name: 'admin.trig', text } },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      }), text);
+      await local.getByRole('link', { name: 'Administration', exact: true }).press('Enter');
+      await local.getByRole('heading', { level: 1, name: 'Administration', exact: true }).waitFor();
+      const model = local.locator('section.law-panel').filter({
+        has: localPage.getByText('https://meta.linked.archi/archimate4/metamodel#ArchiMate4', { exact: true }),
+      });
+      assert.deepEqual(await model.locator('dl dd').allTextContents(), ['4.0', 'Loaded']);
+      await model.getByRole('columnheader', { name: 'Status', exact: true }).waitFor();
+      const digests = local.getByText('SHA-256', { exact: true });
+      await digests.press('Enter');
+      const digest = local.locator('details[open] dd code').first();
+      assert.match(await digest.textContent(), /^[a-f0-9]{64}$/);
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check("leaves the host's styles unchanged and adds none to the document (Req 1.5)", async () => {
+    const host = await page.evaluate(() => ({
+      title: getComputedStyle(document.getElementById('host-title')).color,
+      button: getComputedStyle(document.getElementById('host-button')).fontSize,
+      sheets: document.styleSheets.length,
+      styleElements: document.querySelectorAll('style').length,
+    }));
+    assert.deepEqual(host, { title: 'rgb(200, 0, 0)', button: '30px', sheets: 1, styleElements: 0 });
+  });
+
+  await check("keeps the host's styles out of the workspace (Req 1.5)", async () => {
+    const color = await first.getByRole('link', { name: 'Inventory' }).evaluate(link => getComputedStyle(link).color);
+    assert.notEqual(color, 'rgb(0, 128, 0)');
+  });
+
+  await check('styles itself under the strict CSP, with its theme from --law-* custom properties (Req 1.6, 1.7)', async () => {
+    const look = await page.evaluate(() => {
+      const bar = getComputedStyle(document.getElementById('first').shadowRoot.querySelector('.law-topbar'));
+      return { background: bar.backgroundColor, accent: bar.getPropertyValue('--law-accent').trim() };
+    });
+    assert.deepEqual(look, { background: 'rgb(16, 31, 46)', accent: 'rgb(255, 0, 255)' });
+  });
+
+  await check('routes one instance through the URL and the other in memory (Req 1.8, 4.3)', async () => {
+    await first.getByRole('link', { name: 'Inventory' }).click();
+    await page.waitForFunction(() => location.hash === '#/inventory');
+    await second.getByRole('link', { name: 'Reports' }).click();
+    await second.getByRole('heading', { level: 1, name: 'Reports' }).waitFor();
+    assert.equal(await page.evaluate(() => location.hash), '#/inventory');
+    assert.equal(await first.getByRole('heading', { level: 1 }).textContent(), 'Inventory');
+    const events = await log();
+    assert.match(events, /first la-navigate \{"path":"\/inventory"\}/);
+    assert.match(events, /second la-navigate \{"path":"\/reports"\}/);
+  });
+
+  await check('allows one Tab stop in the inventory grid under the host CSP (Req 15.1)', async () => {
+    const grid = first.getByRole('grid', { name: 'Inventory', exact: true });
+    const lastFacet = first.getByRole('complementary', { name: 'Inventory filters' }).getByRole('checkbox').last();
+    await lastFacet.focus();
+    await page.keyboard.press('Tab');
+    const focusIsInGrid = () => grid.evaluate(table => table.contains(table.getRootNode().activeElement));
+    assert.equal(await focusIsInGrid(), true);
+    await page.keyboard.press('Tab');
+    assert.equal(await focusIsInGrid(), false);
+  });
+
+  await check('navigates from the keyboard and moves focus to the new heading (Req 15.1)', async () => {
+    await first.getByRole('link', { name: 'Diagrams' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash === '#/diagrams');
+    const focused = await page.evaluate(() => document.getElementById('first').shadowRoot.activeElement?.tagName);
+    assert.equal(focused, 'H1');
+  });
+
+  await check('fits, zooms and pans saved diagrams independently under the host CSP (Req 13.5, 15.1)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const other = localPage.locator('#second');
+    const view = 'https://example.org/acme/shop/view-service-realization';
+    const catalog = 'https://example.org/acme/shop/view-who-is-who';
+    const chooser = local.getByRole('combobox', { name: 'View', exact: true });
+    const preview = local.locator('la-gram-diagram-preview');
+    const name = 'How the shop serves its customers';
+    const drawing = preview.getByRole('img', { name, exact: true });
+    const controls = local.getByRole('group', { name: 'Diagram navigation' });
+    const region = local.getByRole('region', { name, exact: true });
+    const readViewBox = svg => {
+      const { x, y, width, height } = svg.viewBox.baseVal;
+      return { x, y, width, height };
+    };
+    try {
+      await localPage.setViewportSize({ width: 690, height: 560 });
+      for (const workspace of [local, other]) {
+        await workspace.evaluate(element => {
+          element.config = { source: { kind: 'local', assetMode: 'offline' }, assetBase: new URL('/dist/', location.href).href };
+        });
+        await workspace.getByText('Acme online shop', { exact: false }).first().waitFor();
+        await workspace.getByRole('link', { name: 'Diagrams', exact: true }).click();
+        await workspace.getByRole('group', { name: 'Diagram navigation' }).waitFor();
+      }
+      await chooser.selectOption(view);
+      await drawing.waitFor();
+      const visible = await drawing.evaluate(svg => {
+        const body = svg.querySelector('.la-shape-body');
+        return svg.viewBox.baseVal.width > 0 && !!body && body.getBoundingClientRect().width > 0;
+      });
+      assert.equal(visible, true);
+      assert.ok(await drawing.locator('.la-connection').count() > 0);
+      const otherDrawing = other.getByRole('img', { name, exact: true });
+      const otherViewBox = await otherDrawing.evaluate(readViewBox);
+
+      const fit = controls.getByRole('button', { name: 'Fit', exact: true });
+      const actualSize = controls.getByRole('button', { name: 'Actual size', exact: true });
+      const zoomIn = controls.getByRole('button', { name: 'Zoom in', exact: true });
+      const fitted = await drawing.evaluate(readViewBox);
+      await actualSize.press('Enter');
+      assert.equal((await drawing.evaluate(readViewBox)).width, await region.evaluate(element => element.clientWidth));
+      await zoomIn.press('Enter');
+      const zoomed = await drawing.evaluate(readViewBox);
+      assert.ok(zoomed.width < fitted.width);
+      await localPage.keyboard.press('Tab');
+      assert.equal(await region.evaluate(element => element === element.getRootNode().activeElement), true);
+      await localPage.keyboard.press('ArrowDown');
+      const panned = await drawing.evaluate(readViewBox);
+      assert.ok(panned.y > zoomed.y);
+      assert.equal(panned.width, zoomed.width);
+      await region.scrollIntoViewIfNeeded();
+      const box = await region.boundingBox();
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await localPage.mouse.move(x, y);
+      await localPage.mouse.down();
+      await localPage.mouse.move(x + 35, y, { steps: 4 });
+      await localPage.mouse.up();
+      assert.ok((await drawing.evaluate(readViewBox)).x < panned.x);
+      await fit.press('Enter');
+      assert.deepEqual(await drawing.evaluate(readViewBox), fitted);
+      assert.deepEqual(await otherDrawing.evaluate(readViewBox), otherViewBox);
+
+      await chooser.selectOption(catalog);
+      await preview.waitFor({ state: 'detached' });
+      await local.getByRole('table').waitFor();
+      await chooser.selectOption(view);
+      await controls.waitFor();
+      assert.deepEqual(await drawing.evaluate(readViewBox), fitted);
+
+      const edit = local.getByRole('button', { name: 'Edit in la-gram', exact: true });
+      await edit.press('Enter');
+      const editing = local.getByRole('dialog', { name: 'Edit in la-gram', exact: true });
+      const child = editing.frameLocator('iframe');
+      await editing.locator('iframe:not([inert])').waitFor();
+      await child.locator('.djs-shape').first().waitFor();
+      assert.equal(await local.evaluate(element => {
+        const before = element.config;
+        element.config = { ...before, locale: 'fr' };
+        return element.config === before;
+      }), true);
+      await child.locator('app-toolbar button.brand').click();
+      await child.getByRole('menuitem', { name: 'About la-gram', exact: true }).click();
+      await child.getByRole('dialog', { name: 'About la-gram', exact: true }).waitFor();
+      await editing.getByRole('button', { name: 'Apply & close', exact: true }).click();
+      await editing.getByRole('alert').filter({ hasText: 'Finish the open la-gram dialog' }).waitFor();
+      await editing.getByRole('button', { name: 'Cancel', exact: true }).press('Enter');
+      await editing.waitFor({ state: 'detached' });
+      assert.equal(await edit.evaluate(button => button.getRootNode().activeElement === button), true);
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('stores no token or anything else in the browser (Req 16.2)', async () => {
+    const stored = await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length, cookie: document.cookie }));
+    assert.deepEqual(stored, { local: 0, session: 0, cookie: '' });
+  });
+
+  await check('tears down a removed instance and leaves the other working (Req 1.5)', async () => {
+    await page.getByRole('button', { name: 'Remove the second workspace' }).click();
+    assert.equal(await page.locator('la-workspace').count(), 1);
+    await first.getByRole('link', { name: 'Home' }).click();
+    await page.waitForFunction(() => location.hash === '#/');
+  });
+
+  await check('opens a deep link (Req 4.3)', async () => {
+    const deep = await open('/host-test/#/admin');
+    await deep.locator('#first').getByRole('heading', { level: 1, name: 'Administration' }).waitFor();
+    await deep.close();
+  });
+
+  await check('uses RDF Jump-to results and scopes shortcuts to the focused workspace (Req 4.2, 15.1)', async () => {
+    const jumpPage = await open('/host-test/');
+    try {
+      const primary = jumpPage.locator('#first');
+      const secondary = jumpPage.locator('#second');
+      const fixture = await readFile(new URL('../tests/fixtures/archimate4-format-seed.ttl', import.meta.url), 'utf8');
+      const rdf = fixture + '\nsample:billing skos:altLabel "Abrechnung"@de ; skos:notation "AC-FIN-17" .\n';
+      await primary.evaluate((element, text) => {
+        element.config = {
+          locale: 'en',
+          source: { kind: 'local', assetMode: 'offline', initial: { name: 'jump-to.ttl', text } },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      }, rdf);
+      await secondary.evaluate(element => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline' },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      });
+      await primary.locator('.law-status').getByText('Acme format sample', { exact: false }).waitFor();
+      await secondary.getByRole('button', { name: 'Save RDF', exact: true }).waitFor();
+
+      const componentType = 'https://meta.linked.archi/archimate4/onto#ApplicationComponent';
+      const summaryLink = primary.locator('.law-home-type-summary').getByRole('link', { name: /Application Component/ });
+      const summaryHash = new URL(await summaryLink.getAttribute('href'), origin).hash;
+      assert.equal(new URLSearchParams(summaryHash.split('?')[1]).get('type'), componentType);
+      await summaryLink.click();
+      const grid = primary.getByRole('grid', { name: 'Inventory', exact: true });
+      await grid.getByRole('link', { name: 'Billing', exact: true }).waitFor();
+      assert.equal(await grid.getByRole('link', { name: 'Posting service', exact: true }).count(), 0);
+      assert.equal(await primary.locator(`input[type="checkbox"][value="${componentType}"]`).isChecked(), true);
+
+      const dialog = work => work.getByRole('dialog', { name: 'Jump to…', exact: true });
+      const opener = primary.getByRole('button', { name: 'Jump to…', exact: true });
+      const isFocused = locator => locator.evaluate(element => element.getRootNode().activeElement === element);
+      const hostButton = jumpPage.locator('#host-button');
+      await hostButton.focus();
+      assert.equal(await hostButton.evaluate(element => element.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'k', ctrlKey: true, bubbles: true, composed: true, cancelable: true,
+      }))), true, 'Jump to leaves the host key event uncancelled');
+      assert.equal(await dialog(primary).count(), 0);
+      assert.equal(await dialog(secondary).count(), 0);
+
+      const secondaryLink = secondary.getByRole('link', { name: 'Home', exact: true });
+      await secondaryLink.focus();
+      await jumpPage.keyboard.press('Meta+k');
+      await dialog(secondary).waitFor();
+      assert.equal(await dialog(primary).count(), 0);
+      const secondarySearch = dialog(secondary).getByRole('searchbox', { name: 'Search elements', exact: true });
+      await secondarySearch.fill('Web shop');
+      await dialog(secondary).getByRole('button', { name: /^Web shop\b/ }).waitFor();
+      await jumpPage.keyboard.press('Escape');
+      await dialog(secondary).waitFor({ state: 'hidden' });
+      assert.equal(await isFocused(secondaryLink), true, 'Escape restores the previous workspace focus');
+
+      await opener.click();
+      const search = dialog(primary).getByRole('searchbox', { name: 'Search elements', exact: true });
+      assert.equal(await isFocused(search), true);
+      await hostButton.evaluate(button => button.focus());
+      assert.equal(await isFocused(search), true, 'The open modal keeps the host content out of the focus order');
+      await jumpPage.keyboard.press('Shift+Tab');
+      assert.equal(await isFocused(dialog(primary).getByRole('button', { name: 'Close', exact: true })), true);
+      await jumpPage.keyboard.press('Tab');
+      assert.equal(await isFocused(search), true);
+      const status = dialog(primary).locator('[role="status"]');
+      assert.equal(await status.count(), 1, 'The live region is present before the first search');
+      assert.equal(await search.getAttribute('aria-controls'), await status.getAttribute('id'));
+      assert.equal(await status.getAttribute('aria-atomic'), 'true');
+      const liveRegion = await status.elementHandle();
+      assert.equal(await status.textContent(), '');
+      const billing = dialog(primary).getByRole('button', { name: /^Billing\b/ });
+      for (const query of ['Facturation', 'Abrechnung', 'AC-FIN-17']) {
+        await search.fill('no result for this fixture');
+        await billing.waitFor({ state: 'hidden' });
+        assert.match(await status.ariaSnapshot(), /status[\s\S]*No matching elements\./);
+        assert.equal(await isFocused(search), true);
+        await search.fill(query);
+        await billing.waitFor();
+        assert.equal(await billing.getByText('Application Component', { exact: true }).count(), 1);
+        assert.equal(await status.evaluate((element, original) => element === original, liveRegion), true);
+        assert.match(await status.ariaSnapshot(), /status[\s\S]*Showing 1/);
+        assert.equal(await isFocused(search), true);
+      }
+      await liveRegion.dispose();
+      assert.equal(await billing.locator('img').evaluate(async image => {
+        await image.decode();
+        return image.naturalWidth > 0;
+      }), true, 'Jump to shows the authored type glyph');
+      await jumpPage.keyboard.press('ArrowDown');
+      assert.equal(await isFocused(billing), true);
+      await jumpPage.keyboard.press('Enter');
+      await dialog(primary).waitFor({ state: 'hidden' });
+      const heading = primary.getByRole('heading', { level: 1, name: 'Billing', exact: true });
+      await heading.waitFor();
+      assert.equal(await isFocused(heading), true, 'Opening the fact sheet transfers focus to its heading');
+      const hash = new URL(jumpPage.url()).hash;
+      assert.match(hash, /^#\/element\?/);
+      assert.equal(new URLSearchParams(hash.split('?')[1]).get('iri'), 'https://example.org/acme/format-check/billing');
+
+      await jumpPage.keyboard.press('Control+k');
+      await dialog(primary).waitFor();
+      assert.equal(await dialog(secondary).count(), 0);
+      await jumpPage.keyboard.press('Escape');
+      await dialog(primary).waitFor({ state: 'hidden' });
+      assert.equal(await isFocused(heading), true);
+    } finally {
+      await jumpPage.close();
+    }
+  });
+
+  await check('shows the fixed fact sheet with authored labels, language choices and accessible details (Req 7, 15.1)', async () => {
+    const factPage = await open('/host-test/');
+    const local = factPage.locator('#first');
+    const fixture = await readFile(new URL('../node_modules/@linked.archi/kernel/fixtures/interoperability/archimate4-demo.trig', import.meta.url), 'utf8');
+    const shopIri = 'https://example.org/acme/shop/web-shop';
+    const sourceIri = 'https://example.org/acme/shop/source-register';
+    const input = fixture + `
+@prefix prov: <http://www.w3.org/ns/prov#>.
+mg:semantic {
+  m:web-shop skos:prefLabel "Boutique"@fr, "Shop without language" ;
+    skos:definition "Boutique de vente en ligne"@fr, "Online store"@en .
+}
+mg:provenance {
+  m:web-shop prov:wasDerivedFrom m:source-register .
+  m:source-register a prov:Entity ; skos:prefLabel "Registre source"@fr, "Source registry"@en .
+}
+`;
+    try {
+      await local.evaluate((element, text) => {
+        element.config = {
+          locale: 'fr',
+          source: { kind: 'local', assetMode: 'offline', initial: { name: 'fact-sheet.trig', text } },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      }, input);
+      await local.getByRole('button', { name: 'Save RDF', exact: true }).waitFor();
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      await local.getByRole('grid').getByRole('link', { name: 'Boutique', exact: true }).click();
+      await local.getByRole('heading', { level: 1, name: 'Boutique', exact: true }).waitFor();
+      const tabs = local.getByRole('navigation', { name: 'Fact sheet tabs', exact: true });
+      assert.equal(await tabs.count(), 1, 'The fact sheet has its own navigation');
+      const header = local.locator('.law-fact-header');
+      assert.equal(await header.locator('.law-eyebrow').textContent(), 'Application Component');
+      assert.equal(await header.getByText('Boutique de vente en ligne', { exact: true }).count(), 1);
+      assert.equal(await header.getByText('Online store', { exact: true }).count(), 0);
+      assert.ok(await header.locator('img').evaluate(async image => {
+        await image.decode();
+        return image.naturalWidth;
+      }));
+      assert.ok(await header.locator('rect[fill]').count(), 'The badge uses the authored notation colour');
+      const lifecycle = local.getByRole('region', { name: 'Lifecycle', exact: true });
+      assert.equal(await lifecycle.count(), 1, 'The bundled model uses the mock lifecycle region');
+      await lifecycle.getByText('No lifecycle fields declared.', { exact: true }).waitFor();
+      assert.equal(await lifecycle.getByRole('list').count(), 0);
+
+      const rail = local.getByRole('complementary', { name: 'Element context', exact: true });
+      assert.equal(await rail.getByText('No subscription fields declared.', { exact: true }).count(), 1,
+        'The default fact sheet shows the mock subscription empty state');
+      assert.equal(await tabs.getByRole('link', { name: 'Subscriptions', exact: true }).count(), 0);
+      await rail.getByText('Registre source').waitFor();
+      await rail.getByText(sourceIri, { exact: true }).waitFor();
+      await rail.getByText(shopIri, { exact: true }).waitFor();
+      await factPage.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+      await header.getByRole('button', { name: 'Copy IRI', exact: true }).click();
+      await header.getByRole('status').getByText('IRI copied.', { exact: true }).waitFor();
+      assert.equal(await factPage.evaluate(() => navigator.clipboard.readText()), shopIri);
+      const diagram = rail.getByRole('link', { name: 'How the shop serves its customers', exact: true });
+      const viewIri = 'https://example.org/acme/shop/view-service-realization';
+      assert.equal(new URLSearchParams(new URL(await diagram.getAttribute('href'), origin).hash.split('?')[1]).get('view'), viewIri);
+      assert.equal(await rail.getByRole('heading', { name: 'Relationships', exact: true }).count(), 0);
+      const relations = local.getByRole('heading', { name: 'Relationships', exact: true });
+      await relations.waitFor();
+      assert.ok((await rail.boundingBox()).x > (await relations.boundingBox()).x);
+      const graphTab = tabs.getByRole('link', {name: 'Graph', exact: true});
+      await graphTab.press('Enter');
+      const graphHeading = local.getByRole('heading', {name: 'Graph', exact: true});
+      await graphHeading.waitFor();
+      assert.ok(await graphHeading.evaluate(heading => heading.getRootNode().activeElement === heading));
+      await local.getByRole('table', {name: 'Relationship graph', exact: true}).waitFor();
+      await tabs.getByRole('link').first().click();
+
+      const definition = local.locator('form[data-path="http://www.w3.org/2004/02/skos/core#definition"]')
+        .getByRole('textbox', { name: 'Definition', exact: true }).first();
+      await definition.fill('Unapplied draft text');
+      const activity = [
+        ['Comments', 'This source does not provide comments.'],
+        ['To-dos', 'This source does not provide to-dos.'],
+        ['Resources', 'This source does not provide resources.'],
+        ['History', 'This source does not provide element history.'],
+      ];
+      const links = tabs.getByRole('link');
+      assert.deepEqual((await links.allTextContents()).slice(1),
+        [...activity.map(([label]) => label), 'Views', 'Graph', 'Validation', 'RDF'],
+        'Source detail tabs follow the mock order after the element tab');
+      for (const [label, message] of activity) {
+        await tabs.getByRole('link', { name: label, exact: true }).press('Enter');
+        const heading = local.getByRole('heading', { name: label, exact: true });
+        await heading.waitFor();
+        await local.getByText(message, { exact: true }).waitFor();
+        assert.ok(await heading.evaluate(element => element.getRootNode().activeElement === element));
+        assert.equal(await tabs.locator('[aria-current="page"]').textContent(), label);
+      }
+      await factPage.goBack();
+      await local.getByText(activity[2][1], { exact: true }).waitFor();
+      assert.equal(await tabs.locator('[aria-current="page"]').textContent(), 'Resources');
+      await links.first().click();
+      assert.equal(await definition.inputValue(), 'Unapplied draft text');
+      const language = header.getByRole('combobox', { name: 'Label language', exact: true });
+      assert.equal(await language.count(), 1, 'The header offers only languages from the element label');
+      assert.deepEqual((await language.getByRole('option').allTextContents()).map(text => text.trim()), ['No language tag', 'en', 'fr']);
+      assert.equal(await language.inputValue(), 'fr');
+      await language.focus();
+      await language.selectOption('en');
+      const english = header.getByRole('heading', { name: 'Web shop', exact: true });
+      await english.waitFor();
+      assert.equal(await english.getAttribute('lang'), 'en');
+      assert.ok(await language.evaluate(select => select.getRootNode().activeElement === select));
+      await header.getByText('Online store', { exact: true }).waitFor();
+      assert.equal(await definition.inputValue(), 'Unapplied draft text');
+      await language.selectOption('');
+      await header.getByRole('heading', { name: 'Shop without language', exact: true }).waitFor();
+      await language.selectOption('fr');
+      await header.getByRole('heading', { name: 'Boutique', exact: true }).waitFor();
+      await tabs.getByRole('link', { name: 'Views', exact: true }).press('Enter');
+      const views = local.getByRole('heading', { name: 'Views', exact: true });
+      await views.waitFor();
+      assert.ok(await views.evaluate(heading => heading.getRootNode().activeElement === heading));
+      assert.equal(await tabs.locator('[aria-current="page"]').textContent(), 'Views');
+      await tabs.getByRole('link', { name: 'RDF', exact: true }).click();
+      const turtle = local.locator('.law-fact-rdf');
+      await turtle.getByText(/Boutique de vente en ligne/).waitFor();
+      assert.doesNotMatch(await turtle.textContent(), /Unapplied draft text/);
+      await tabs.getByRole('link').first().click();
+      assert.equal(await definition.inputValue(), 'Unapplied draft text');
+      assert.equal(await language.inputValue(), 'fr');
+      await local.getByText('No changes', { exact: true }).waitFor();
+      await factPage.setViewportSize({ width: 650, height: 900 });
+      assert.ok((await rail.boundingBox()).y > (await relations.boundingBox()).y, 'The rail stacks below the main column');
+    } finally {
+      await factPage.close();
+    }
+  });
+
+  await check('validates RDF in a worker and filters by current finding severity (K02a, Req 6.1 and 10)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const am4 = 'https://meta.linked.archi/archimate4/onto#';
+    const fixture = await readFile(new URL('../node_modules/@linked.archi/kernel/fixtures/interoperability/archimate4-demo.trig', import.meta.url), 'utf8');
+    // Two authored warnings on one focus node should count as one matching element.
+    const text = fixture + `
+@prefix skosxl: <http://www.w3.org/2008/05/skos-xl#>.
+mg:semantic {
+  m:web-shop skosxl:altLabel m:shop-name-one, m:shop-name-two.
+  m:shop-name-one a skosxl:Label; skosxl:literalForm "Website"@en.
+  m:shop-name-two a skosxl:Label; skosxl:literalForm "Online store"@en.
+}
+`;
+    try {
+      await local.evaluate((element, text) => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline', initial: { name: 'severity-check.trig', text } },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      }, text);
+      await local.getByText('Acme online shop', { exact: false }).first().waitFor();
+      const [worker] = await Promise.all([
+        localPage.waitForEvent('worker', { timeout: 15000 }),
+        local.getByRole('button', { name: 'Validate', exact: true }).click(),
+      ]);
+      assert.equal(new URL(worker.url()).origin, origin);
+      // These findings require Oxigraph's WASM to run the SHACL SPARQL rules inside the worker.
+      for (const { message } of shopFindings) {
+        await local.getByText(message, { exact: false }).waitFor();
+      }
+      assert.equal(await local.getByText('Info', { exact: true }).count(), 3);
+      assert.equal(await local.getByText('Warning', { exact: true }).count(), 2);
+
+      await local.getByRole('link', { name: 'Validation findings · 5', exact: true }).click();
+      const grid = local.getByRole('grid', { name: 'Inventory', exact: true });
+      const names = () => grid.getByRole('link').allTextContents();
+      const facet = local.getByRole('group', { name: 'Validation findings', exact: true });
+      const findings = facet.getByRole('checkbox', { name: 'Elements with findings', exact: true });
+      const info = facet.getByRole('checkbox', { name: /^Info\b/ });
+      const warning = facet.getByRole('checkbox', { name: /^Warning\b/ });
+      const violation = facet.getByRole('checkbox', { name: /^Violation\b/ });
+      const count = async control => Number(await control.locator('xpath=..').locator('.law-inventory-facet-count').textContent());
+      assert.equal(await findings.isChecked(), true);
+      assert.deepEqual((await names()).sort(), ['Hosting', 'Payments', 'Web shop']);
+      assert.deepEqual(await Promise.all([count(violation), count(warning), count(info)]), [0, 1, 3]);
+      await warning.check();
+      assert.deepEqual(await names(), ['Web shop']);
+      await local.getByRole('link', { name: 'Web shop', exact: true }).click();
+      const nameField = local.locator('.law-field').filter({
+        has: localPage.locator('.law-field-path').filter({ hasText: 'http://www.w3.org/2004/02/skos/core#prefLabel' }),
+      });
+      await nameField.getByRole('button', { name: 'Remove', exact: true }).click();
+      await nameField.getByRole('button', { name: 'Apply', exact: true }).click();
+      await local.getByRole('heading', { name: 'Validation findings', exact: true }).waitFor({ state: 'detached' });
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      assert.equal(await findings.count(), 0);
+      await local.getByRole('button', { name: 'Validate', exact: true }).click();
+      await findings.check();
+      assert.equal(await warning.isChecked(), false, 'A fresh validation starts without stale severity selections');
+      assert.deepEqual(await Promise.all([count(violation), count(warning), count(info)]), [1, 1, 3]);
+      await violation.check();
+      const links = grid.getByRole('link');
+      const webShopRow = grid.locator('a[href*="web-shop"]');
+      assert.equal(await links.count(), 1);
+      assert.equal(await webShopRow.count(), 1);
+      await warning.check();
+      assert.equal(await links.count(), 1, 'The same element appears once when two severities match');
+      await info.check();
+      assert.equal(await links.count(), 3, 'Selected severities combine with OR');
+
+      const service = local.locator(`input[type="checkbox"][value="${am4}Service"]`);
+      await service.check();
+      assert.deepEqual(await names(), ['Hosting']);
+      assert.deepEqual(await Promise.all([count(violation), count(warning), count(info)]), [0, 0, 1]);
+      const search = local.getByRole('searchbox', { name: 'Search', exact: true });
+      await search.fill('Host');
+      assert.deepEqual(await names(), ['Hosting']);
+      assert.equal(await count(info), 1);
+      await search.clear();
+      await service.uncheck();
+      const relation = local.getByRole('group', { name: 'Relation', exact: true });
+      await applyRelation(local, relation.getByRole('button', { name: 'Add relation filter…', exact: true }),
+        am4 + 'Serving', 'element', 'https://example.org/acme/shop/web-shop');
+      assert.deepEqual(await names(), ['Hosting']);
+      assert.deepEqual(await Promise.all([count(violation), count(warning), count(info)]), [0, 0, 1]);
+      await local.getByRole('button', { name: /^Remove Serving filter/ }).click();
+
+      await local.getByRole('link', { name: 'Home', exact: true }).click();
+      await local.getByText('must have at least one skos:prefLabel', { exact: false }).waitFor();
+      await local.getByRole('link', { name: 'Validation findings · 6', exact: true }).click();
+      assert.equal(await findings.isChecked(), true);
+      assert.deepEqual(await Promise.all([violation.isChecked(), warning.isChecked(), info.isChecked()]), [false, false, false]);
+      assert.equal(await links.count(), 3);
+      assert.deepEqual(localPage.workers(), [worker]);
+
+      await Promise.all([
+        worker.waitForEvent('close', { timeout: 15000 }),
+        local.evaluate(element => element.remove()),
+      ]);
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('filters inventory by outgoing relations under the host CSP (Req 6.1)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const am4 = 'https://meta.linked.archi/archimate4/onto#';
+    try {
+      await local.evaluate(element => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline' },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      });
+      await local.getByText('Acme online shop', { exact: false }).first().waitFor();
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      const grid = local.getByRole('grid', { name: 'Inventory', exact: true });
+      const rows = async () => (await grid.getByRole('link').allTextContents()).sort();
+      const relations = local.getByRole('group', { name: 'Relation', exact: true });
+      const add = relations.getByRole('button', { name: 'Add relation filter…', exact: true });
+
+      async function selectRelation(type, kind, target) {
+        await applyRelation(local, add, am4 + type, kind, target);
+        assert.equal(await add.evaluate(button => button.getRootNode().activeElement === button), true);
+      }
+
+      await selectRelation('Realization', 'element', 'https://example.org/acme/shop/gift-wrapping');
+      assert.deepEqual(await rows(), ['Payments']);
+      await local.getByRole('button', { name: 'Edit filter Realization → Gift wrapping', exact: true }).click();
+      await chooseOption(filterPicker(local), 'Search targets', 'Online ordering');
+      assert.deepEqual(await rows(), ['Web shop']);
+      await local.getByRole('button', { name: 'Edit filter Realization → Online ordering', exact: true }).click();
+      await chooseOption(filterPicker(local), 'Search targets', 'Gift wrapping');
+      await selectRelation('Assignment', 'type', am4 + 'Process');
+      assert.deepEqual(await rows(), ['Customer', 'Payments']);
+      const application = local.locator(`input[type="checkbox"][value="${am4}ApplicationComponent"]`);
+      await application.check();
+      assert.deepEqual(await rows(), ['Payments']);
+      const search = local.getByRole('searchbox').first();
+      await search.fill('Customer');
+      assert.deepEqual(await rows(), []);
+      await application.uncheck();
+      assert.deepEqual(await rows(), ['Customer']);
+      await search.fill('');
+      await local.getByRole('button', { name: 'Remove Assignment filter for Process', exact: true }).click();
+      assert.deepEqual(await rows(), ['Payments']);
+      await local.getByRole('button', { name: 'Validate', exact: true }).click();
+      const findings = local.getByRole('checkbox', { name: 'Elements with findings', exact: true });
+      await findings.check();
+      assert.deepEqual(await rows(), ['Payments']);
+      await findings.uncheck();
+      assert.deepEqual(await rows(), ['Payments']);
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('finds and edits filters by keyboard while keeping the grid in view (Req 6.10, 6.11, 15.1)', async () => {
+    const filterPage = await open('/host-test/');
+    const local = filterPage.locator('#first');
+    try {
+      await filterPage.setViewportSize({ width: 1440, height: 900 });
+      await local.evaluate(element => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline' },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      });
+      await local.locator('.law-status').getByText('Acme online shop').waitFor();
+      const fixture = await readFile(new URL(
+        '../node_modules/@linked.archi/kernel/fixtures/interoperability/archimate4-demo.trig', import.meta.url,
+      ), 'utf8');
+      const rdf = fixture.replace('Acme online shop', 'Inventory filter example') + `
+        mg:semantic {
+          m:payments skos:definition "Pilot launch"@en ; skos:notation "PAY-01" .
+          m:web-shop skos:definition "Order intake"@en .
+        }`;
+      await local.locator('input[type=file]:enabled').setInputFiles({
+        name: 'filter-example.trig', mimeType: 'application/trig', buffer: Buffer.from(rdf),
+      });
+      await local.locator('.law-status').getByText('Inventory filter example').waitFor();
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      const grid = local.getByRole('grid', { name: 'Inventory', exact: true });
+      const rows = () => grid.getByRole('link').allTextContents();
+      const rail = local.getByRole('complementary', { name: 'Inventory filters', exact: true });
+      const type = rail.locator('summary').filter({ hasText: /^Type$/ });
+      const app = rail.locator('input[type="checkbox"][value="https://meta.linked.archi/archimate4/onto#ApplicationComponent"]');
+      await type.press('Enter');
+      assert.equal(await app.isVisible(), false);
+      await type.press('Enter');
+      await app.press('Space');
+      assert.deepEqual(await rows(), ['Payments', 'Web shop']);
+
+      const add = local.getByRole('button', { name: 'Add filter…', exact: true });
+      const picker = filterPicker(local);
+      const findFilter = picker.getByRole('searchbox', { name: 'Find a filter', exact: true });
+      const condition = picker.getByRole('combobox', { name: 'Condition', exact: true });
+      const apply = picker.getByRole('button', { name: 'Apply filter', exact: true });
+      const top = (await grid.boundingBox()).y;
+      await add.press('Enter');
+      assert.equal((await grid.boundingBox()).y, top);
+      assert.equal(await findFilter.evaluate(input => input.getRootNode().activeElement === input), true);
+      await findFilter.fill('missing-property');
+      await picker.getByText('No matching options.', { exact: true }).waitFor();
+      await chooseOption(picker, 'Find a filter', 'http://www.w3.org/2004/02/skos/core#definition');
+      await condition.selectOption('is');
+      const values = picker.getByRole('searchbox', { name: 'Search values', exact: true });
+      await values.fill('launch');
+      await values.press('ArrowDown');
+      const exactValue = picker.getByRole('button', { name: 'Pilot launch @en', exact: true });
+      assert.equal(await exactValue.evaluate(button => button.getRootNode().activeElement === button), true);
+      await exactValue.press('Enter');
+      assert.equal(await add.evaluate(button => button.getRootNode().activeElement === button), true);
+      assert.deepEqual(await rows(), ['Payments']);
+      const identity = grid.getByRole('gridcell', { name: 'PAY-01', exact: true });
+      assert.equal(await identity.getAttribute('title'), 'https://example.org/acme/shop/payments');
+
+      const edit = local.getByRole('button', { name: 'Edit filter Definition is Pilot launch @en', exact: true });
+      await edit.press('Enter');
+      assert.equal(await condition.inputValue(), 'is');
+      await condition.selectOption('contains');
+      await picker.getByRole('textbox', { name: 'Value', exact: true }).fill('intake');
+      await apply.press('Enter');
+      assert.equal(await edit.count(), 0);
+      assert.deepEqual(await rows(), ['Web shop']);
+      await local.getByText('1 of 10 results', { exact: true }).waitFor();
+
+      const search = local.getByRole('searchbox', { name: 'Search', exact: true });
+      await search.fill('customer');
+      assert.deepEqual(await rows(), []);
+      await local.getByRole('button', { name: 'Clear all filters', exact: true }).press('Enter');
+      assert.equal(await search.inputValue(), '');
+      assert.equal(await search.evaluate(input => input.getRootNode().activeElement === input), true);
+      assert.equal(await app.isChecked(), false);
+      assert.equal((await rows()).length, 10);
+      await add.press('Enter');
+      await chooseOption(picker, 'Find a filter', 'Application Component');
+      await chooseOption(picker, 'Search values', 'Application Component');
+      assert.deepEqual(await rows(), ['Payments', 'Web shop']);
+
+      await filterPage.setViewportSize({ width: 390, height: 844 });
+      const filters = local.getByRole('button', { name: 'Filters', exact: true });
+      await filters.waitFor();
+      assert.equal(await rail.isVisible(), false);
+      await filters.press('Enter');
+      await rail.waitFor();
+      assert.equal(await filters.getAttribute('aria-expanded'), 'true');
+      await filters.press('Enter');
+      assert.equal(await rail.isVisible(), false);
+      assert.deepEqual(await rows(), ['Payments', 'Web shop']);
+    } finally {
+      await filterPage.close();
+    }
+  });
+
+  await check('configures and exports current inventory columns under the host CSP (Req 6.2, 6.6)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    try {
+      await localPage.setViewportSize({ width: 1440, height: 900 });
+      await local.evaluate(element => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline' },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      });
+      await local.getByText('Acme online shop', { exact: false }).first().waitFor();
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      const grid = local.getByRole('grid', { name: 'Inventory', exact: true });
+      const headers = grid.getByRole('columnheader');
+      const column = headers.filter({ hasText: 'Definition' });
+      const columns = local.getByRole('button', { name: 'Columns', exact: true });
+      await columns.focus();
+      await localPage.keyboard.press('Enter');
+      const panel = local.getByRole('region', { name: 'Columns', exact: true });
+      await panel.getByRole('checkbox', { name: 'Definition', exact: true }).check();
+      await column.waitFor();
+      await panel.getByRole('button', { name: 'Move Definition left', exact: true }).click();
+      assert.deepEqual(await headers.allTextContents(), ['Name', 'Type', 'Definition', 'Identity']);
+
+      const originalWidth = await column.evaluate(cell => cell.getBoundingClientRect().width);
+      const width = panel.getByRole('spinbutton', { name: 'Definition width (pixels)', exact: true });
+      await width.fill('250');
+      await width.press('Tab');
+      assert.ok(await column.evaluate(cell => cell.getBoundingClientRect().width) >= originalWidth + 60);
+      await panel.getByRole('combobox', { name: 'Frozen column', exact: true }).selectOption({ label: 'Definition' });
+      assert.ok(await headers.first().evaluate(cell => cell.hasAttribute('data-frozen')));
+      assert.equal(await headers.first().textContent(), 'Definition');
+
+      await panel.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption({ label: 'Name' });
+      const direction = panel.getByRole('combobox', { name: 'Sort direction', exact: true });
+      await direction.selectOption('descending');
+      assert.equal(await grid.locator('[aria-sort]').getAttribute('aria-sort'), 'descending');
+      const names = await grid.getByRole('link').allTextContents();
+      assert.deepEqual(names, [...names].sort((a, b) => b.localeCompare(a)));
+      await direction.press('Escape');
+      await panel.waitFor({ state: 'hidden' });
+      assert.equal(await columns.evaluate(button => button.getRootNode().activeElement === button), true);
+      await local.getByRole('searchbox', { name: 'Search', exact: true }).fill('payment');
+      const resultNames = await grid.getByRole('link').allTextContents();
+      assert.deepEqual(resultNames, ['Payments', 'Card payment']);
+      const download = async name => {
+        await local.getByRole('button', { name: 'Spreadsheet', exact: true }).click();
+        const pending = localPage.waitForEvent('download');
+        await local.getByRole('button', { name, exact: true }).click();
+        const file = await pending;
+        return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) };
+      };
+      const csv = await download('Export CSV');
+      assert.equal(csv.name, 'inventory.csv');
+      const csvRows = csv.bytes.toString('utf8').split('\r\n');
+      assert.equal(csvRows[0], '"Definition","Name","Type","Identity"');
+      assert.equal(csvRows.length, 3);
+      assert.match(csvRows[1], /"Payments"/);
+      assert.match(csvRows[2], /"Card payment"/);
+      const excel = await download('Export Excel');
+      assert.equal(excel.name, 'inventory.xlsx');
+      const workbook = unzipSync(excel.bytes);
+      const sheet = strFromU8(workbook['xl/worksheets/sheet1.xml']);
+      const workbookRows = await localPage.evaluate(xml => {
+        const sheet = new DOMParser().parseFromString(xml, 'application/xml');
+        return [...sheet.getElementsByTagName('row')].map(row => [...row.getElementsByTagName('t')].map(cell => cell.textContent));
+      }, sheet);
+      assert.deepEqual(workbookRows[0], ['Definition', 'Name', 'Type', 'Identity']);
+      assert.deepEqual(workbookRows.slice(1).map(row => row[1]), resultNames);
+      assert.deepEqual(workbookRows.slice(1).map(row => row[3]), [
+        'https://example.org/acme/shop/payments', 'https://example.org/acme/shop/card-payment',
+      ]);
+      assert.doesNotMatch(sheet, /<f[>\s]/);
+      assert.ok(await local.getByRole('button', { name: 'Undo', exact: true }).isDisabled(), 'Exports leave the draft unchanged');
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('reviews an edited Excel export and applies it as one undoable draft edit (Req 6.6, 9.2)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    try {
+      await local.evaluate(element => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline' },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      });
+      await local.getByText('Acme online shop', { exact: false }).first().waitFor();
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      const pending = localPage.waitForEvent('download');
+      const control = local.getByRole('button', { name: 'Spreadsheet', exact: true });
+      await control.click();
+      await local.getByRole('button', { name: 'Export Excel', exact: true }).click();
+      const file = await pending;
+      const workbook = unzipSync(await readFile(await file.path()));
+      const part = 'xl/worksheets/sheet1.xml';
+      const sheet = strFromU8(workbook[part]);
+      const edited = sheet.replace('>Web shop</t>', '>Reviewed web shop</t>').replace('>Payments</t>', '>Reviewed payments</t>');
+      assert.notEqual(sheet, edited);
+      workbook[part] = strToU8(edited);
+
+      await control.press('Enter');
+      await local.getByRole('button', { name: 'Import…', exact: true }).press('Enter');
+      const dialog = local.getByRole('dialog', { name: 'Import spreadsheet', exact: true });
+      await dialog.getByLabel('Spreadsheet file', { exact: true }).setInputFiles({
+        name: 'review.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buffer: Buffer.from(zipSync(workbook)),
+      });
+      await dialog.getByRole('button', { name: 'Preview changes', exact: true }).press('Enter');
+      const heading = dialog.getByRole('heading', { name: 'Review spreadsheet changes', exact: true });
+      await heading.waitFor();
+      assert.equal(await heading.evaluate(element => element.getRootNode().activeElement === element), true);
+      await dialog.getByText('2 field changes to review', { exact: true }).waitFor();
+      await dialog.getByRole('cell', { name: 'Reviewed web shop (en)', exact: true }).waitFor();
+      const undo = local.getByRole('button', { name: 'Undo', exact: true });
+      assert.equal(await undo.isDisabled(), true);
+
+      await dialog.getByRole('button', { name: 'Apply changes', exact: true }).press('Enter');
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await control.evaluate(button => button.getRootNode().activeElement === button), true);
+      await local.getByRole('link', { name: 'Reviewed web shop', exact: true }).waitFor();
+      await local.getByRole('link', { name: 'Reviewed payments', exact: true }).waitFor();
+      await undo.press('Enter');
+      await local.getByRole('link', { name: 'Web shop', exact: true }).waitFor();
+      await local.getByRole('link', { name: 'Payments', exact: true }).waitFor();
+      assert.equal(await undo.isDisabled(), true);
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('edits a shaped grid cell by keyboard and keeps the normal element link (Req 6.4, 15.1)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    try {
+      await local.evaluate(element => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline' },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      });
+      await local.getByText('Acme online shop', { exact: false }).first().waitFor();
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      const grid = local.getByRole('grid', { name: 'Inventory', exact: true });
+      const name = grid.getByRole('link', { name: 'Web shop', exact: true });
+      const row = grid.getByRole('row').filter({ has: localPage.getByRole('link', { name: 'Web shop', exact: true }) });
+      const type = row.getByRole('gridcell', { name: 'Application Component', exact: true });
+      const editor = local.getByRole('dialog', { name: 'Edit Name', exact: true });
+      const input = editor.getByRole('textbox', { name: 'Name', exact: true });
+      const focused = locator => locator.evaluate(element => element.getRootNode().activeElement === element);
+
+      await type.press('F2');
+      assert.equal(await local.getByRole('dialog').count(), 0, 'Type is a structural column');
+      await name.press('F2');
+      await editor.waitFor();
+      await input.fill('Abandoned edit');
+      await input.press('Escape');
+      await editor.waitFor({ state: 'hidden' });
+      assert.ok(await focused(name));
+      assert.equal(await grid.getByRole('link', { name: 'Abandoned edit', exact: true }).count(), 0);
+
+      await name.press('F2');
+      await editor.waitFor();
+      await input.fill('Grid shop');
+      await editor.getByRole('button', { name: 'Apply', exact: true }).click();
+      await editor.waitFor({ state: 'hidden' });
+      const edited = grid.getByRole('link', { name: 'Grid shop', exact: true });
+      await edited.waitFor();
+      assert.ok(await focused(edited));
+      await edited.click();
+      await local.getByRole('heading', { name: 'Grid shop', level: 1 }).waitFor();
+      await local.getByRole('button', { name: 'Undo', exact: true }).click();
+      await local.getByRole('heading', { name: 'Web shop', level: 1 }).waitFor();
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('previews a bulk property edit and undoes the entire draft change at once (Req 6.5, 15.1)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const fixture = await readFile(new URL('../node_modules/@linked.archi/kernel/fixtures/interoperability/archimate4-demo.trig', import.meta.url), 'utf8');
+    const original = 'Original payments definition';
+    const french = 'Définition des paiements';
+    const replacement = 'Shared component definition';
+    const text = `${fixture}\nmg:semantic { m:payments skos:definition "${original}"@en, "${french}"@fr. }`;
+    try {
+      await local.evaluate((element, text) => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline', initial: { name: 'bulk-edit.trig', text } },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      }, text);
+      await local.getByText('Acme online shop', { exact: false }).first().waitFor();
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      const grid = local.getByRole('grid', { name: 'Inventory', exact: true });
+      const row = (scope, name) => scope.getByRole('row').filter({ hasText: name });
+      const columns = local.getByRole('button', { name: 'Columns', exact: true });
+      await columns.click();
+      await local.getByRole('region', { name: 'Columns', exact: true }).getByRole('checkbox', { name: 'Definition', exact: true }).check();
+      await columns.click();
+      await row(grid, 'Payments').getByRole('gridcell', { name: original, exact: true }).waitFor();
+
+      const selectRows = local.getByRole('button', { name: 'Select rows', exact: true });
+      const selectAll = grid.getByRole('checkbox', { name: 'Select all results', exact: true });
+      const gridTabStops = () => grid.evaluate(table => [table, ...table.querySelectorAll('a, input, [tabindex]')]
+        .filter(element => element.tabIndex === 0 && !element.disabled).length);
+      assert.equal(await selectAll.count(), 0);
+      assert.equal(await gridTabStops(), 1, 'The grid has one Tab stop');
+      await selectRows.click();
+      assert.equal(await grid.getAttribute('aria-multiselectable'), 'true');
+      assert.equal(await gridTabStops(), 1, 'Selection mode has one grid Tab stop');
+      const firstSelection = grid.locator('tbody input[tabindex="0"]');
+      await firstSelection.focus();
+      await localPage.keyboard.press('ArrowUp');
+      assert.equal(await selectAll.evaluate(checkbox => checkbox.getRootNode().activeElement === checkbox), true,
+        'Arrow Up from the first row reaches Select all');
+      assert.equal(await gridTabStops(), 1);
+      await localPage.keyboard.press('Space');
+      assert.equal(await grid.getByRole('checkbox', { name: 'Select Web shop', exact: true }).isChecked(), true);
+      await localPage.keyboard.press('Tab');
+      assert.equal(await grid.evaluate(table => table.contains(table.getRootNode().activeElement)), false,
+        'Tab leaves the grid from its header control');
+      await localPage.keyboard.press('Shift+Tab');
+      assert.equal(await selectAll.evaluate(checkbox => checkbox.getRootNode().activeElement === checkbox), true);
+      await localPage.keyboard.press('Enter');
+      assert.equal(await selectAll.isChecked(), false);
+      await localPage.keyboard.press('ArrowDown');
+      assert.equal(await firstSelection.evaluate(checkbox => checkbox.getRootNode().activeElement === checkbox), true);
+
+      const bulk = local.getByRole('button', { name: 'Bulk edit…', exact: true });
+      const paymentSelection = grid.getByRole('checkbox', { name: 'Select Payments', exact: true });
+      await paymentSelection.press('Space');
+      assert.equal(await paymentSelection.isChecked(), true);
+      assert.equal(await bulk.isDisabled(), true);
+      await grid.getByRole('checkbox', { name: 'Select Web shop', exact: true }).check();
+      assert.equal(await selectAll.evaluate(checkbox => checkbox.indeterminate), true);
+      await bulk.click();
+
+      const editor = local.getByRole('dialog', { name: 'Bulk edit', exact: true });
+      await editor.getByRole('combobox', { name: 'Property', exact: true }).selectOption({ label: 'Definition' });
+      await editor.getByRole('textbox', { name: 'Definition', exact: true }).fill(replacement);
+      await editor.getByRole('textbox', { name: 'Language', exact: true }).fill('en');
+      await editor.getByRole('button', { name: 'Preview changes', exact: true }).click();
+
+      const review = editor.getByRole('table');
+      const payments = row(review, 'Payments').getByRole('cell');
+      const webShop = row(review, 'Web shop').getByRole('cell');
+      assert.equal(await payments.nth(1).getByText(`${original} (en)`, { exact: true }).count(), 1);
+      assert.equal(await payments.nth(2).getByText(`${french} (fr)`, { exact: true }).count(), 1);
+      assert.equal(await payments.nth(2).getByText(`${replacement} (en)`, { exact: true }).count(), 1);
+      assert.equal(await webShop.nth(1).getByText('No value', { exact: true }).count(), 1);
+      assert.equal(await webShop.nth(2).getByText(`${replacement} (en)`, { exact: true }).count(), 1);
+      assert.equal(await local.getByText('No changes', { exact: true }).count(), 1);
+      assert.equal(await grid.getByText(replacement, { exact: true }).count(), 0);
+
+      await editor.getByRole('button', { name: 'Apply changes', exact: true }).click();
+      await editor.waitFor({ state: 'hidden' });
+      assert.equal(await bulk.evaluate(button => button.getRootNode().activeElement === button), true);
+      for (const name of ['Payments', 'Web shop']) {
+        await row(grid, name).getByRole('gridcell', { name: replacement, exact: true }).waitFor();
+      }
+      const undo = local.getByRole('button', { name: 'Undo', exact: true });
+      await undo.click();
+      await local.getByText('No changes', { exact: true }).waitFor();
+      await row(grid, 'Payments').getByRole('gridcell', { name: original, exact: true }).waitFor();
+      assert.equal(await grid.getByText(replacement, { exact: true }).count(), 0);
+      assert.equal(await undo.isDisabled(), true);
+
+      const search = local.getByRole('searchbox', { name: 'Search', exact: true });
+      await search.fill('Web shop');
+      await local.getByText('1 selected', { exact: true }).waitFor();
+      assert.equal(await bulk.isDisabled(), true);
+      await search.clear();
+      assert.equal(await paymentSelection.isChecked(), false);
+      assert.equal(await grid.getByRole('checkbox', { name: 'Select Web shop', exact: true }).isChecked(), true);
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('creates a local catalog from a selected row and undoes it as one edit (Req 13.3, 15.1)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    try {
+      await local.evaluate(element => {
+        element.config = { source: { kind: 'local', assetMode: 'offline' }, assetBase: new URL('/dist/', location.href).href };
+      });
+      await local.getByText('Acme online shop', { exact: false }).first().waitFor();
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      await local.getByRole('button', { name: 'Select rows', exact: true }).press('Enter');
+      await local.getByRole('checkbox', { name: 'Select Payments', exact: true }).press('Space');
+      const control = local.getByRole('button', { name: 'Create view…', exact: true });
+      await control.press('Enter');
+      const dialog = local.getByRole('dialog', { name: 'Create view', exact: true });
+      const name = dialog.getByRole('textbox', { name: 'View name', exact: true });
+      assert.equal(await name.evaluate(input => input.getRootNode().activeElement === input), true, 'The create dialog focuses the view name');
+      await name.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(await control.evaluate(button => button.getRootNode().activeElement === button), true, 'Cancel restores focus to Create view');
+
+      await control.press('Enter');
+      await name.fill('Selected payment catalog');
+      await dialog.getByRole('combobox', { name: 'View type', exact: true }).selectOption('Catalog');
+      await dialog.getByText('Elements 1 · Relationships 0', { exact: true }).waitFor();
+      await dialog.getByRole('button', { name: 'Create', exact: true }).press('Enter');
+      const heading = local.getByRole('heading', { level: 1, name: 'Diagrams', exact: true });
+      await heading.waitFor();
+      assert.equal(await heading.evaluate(title => title.getRootNode().activeElement === title), true, 'Creation focuses the Diagrams heading');
+      const chooser = local.getByRole('combobox', { name: 'View', exact: true });
+      const catalog = chooser.getByRole('option', { name: 'Selected payment catalog', exact: true });
+      assert.equal(await chooser.inputValue(), await catalog.getAttribute('value'));
+      assert.equal(await local.getByRole('table').getByRole('row').count(), 2);
+      await local.getByRole('table').getByRole('cell', { name: 'Payments', exact: true }).waitFor();
+
+      const undo = local.getByRole('button', { name: 'Undo', exact: true });
+      await undo.press('Enter');
+      await catalog.waitFor({ state: 'detached' });
+      assert.equal(await undo.isDisabled(), true);
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('persists private inventory views and isolates named sources under the host CSP (Req 6.7, 15.1)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const source = 'saved-views-primary';
+    const name = 'Payment components';
+    const am4 = 'https://meta.linked.archi/archimate4/onto#';
+    const savedViews = local.getByRole('button', { name: /^(Saved views|View: )/ });
+    const saved = local.getByRole('region', { name: 'Saved views', exact: true });
+    const choice = saved.getByRole('combobox', { name: 'Saved view', exact: true });
+    const columns = local.getByRole('button', { name: 'Columns', exact: true });
+    const columnPanel = local.getByRole('region', { name: 'Columns', exact: true });
+    const grid = local.getByRole('grid', { name: 'Inventory', exact: true });
+    const headers = grid.getByRole('columnheader');
+    const search = local.getByRole('searchbox', { name: 'Search', exact: true });
+    const component = local.locator(`input[type="checkbox"][value="${am4}ApplicationComponent"]`);
+    const relation = local.getByRole('group', { name: 'Relation', exact: true });
+    const removeClause = local.getByRole('button', { name: 'Remove Realization filter for Gift wrapping', exact: true });
+    const removeProperty = local.getByRole('button', { name: 'Remove Definition has no value filter', exact: true });
+    const width = columnPanel.getByRole('spinbutton', { name: 'Definition width (pixels)', exact: true });
+    const noViews = saved.getByText('No saved views yet.', { exact: true });
+    const noChanges = local.getByText('No changes', { exact: true });
+
+    async function openSource(sourceId) {
+      await local.evaluate((element, sourceId) => new Promise((resolve, reject) => {
+        const signal = AbortSignal.timeout(15000);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        element.addEventListener('la-ready', () => resolve(), { once: true, signal });
+        element.config = {
+          source: { kind: 'local', sourceId, assetMode: 'offline' },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      }), sourceId);
+      await local.getByRole('link', { name: 'Inventory', exact: true }).click();
+      await savedViews.click();
+    }
+
+    try {
+      await localPage.setViewportSize({ width: 1440, height: 900 });
+      await openSource(source);
+      await noViews.waitFor();
+      await saved.getByText('Your views are saved privately in this browser.', { exact: true }).waitFor();
+      await search.fill('Pay');
+      await component.check();
+      await applyRelation(local, relation.getByRole('button', { name: 'Add relation filter…', exact: true }),
+        am4 + 'Realization', 'element', 'https://example.org/acme/shop/gift-wrapping');
+      await local.getByRole('button', { name: 'Add filter…', exact: true }).click();
+      await chooseOption(filterPicker(local), 'Find a filter', 'http://www.w3.org/2004/02/skos/core#definition');
+      await local.getByRole('combobox', { name: 'Condition', exact: true }).selectOption('none');
+      await local.getByRole('button', { name: 'Apply filter', exact: true }).click();
+      await grid.getByRole('link', { name: 'Payments', exact: true }).waitFor();
+      await columns.click();
+      await columnPanel.getByRole('checkbox', { name: 'Definition', exact: true }).check();
+      await columnPanel.getByRole('button', { name: 'Move Definition left', exact: true }).click();
+      await width.fill('253');
+      await width.press('Tab');
+      await columnPanel.getByRole('combobox', { name: 'Frozen column', exact: true }).selectOption({ label: 'Type' });
+      await columnPanel.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption({ label: 'Name' });
+      await columnPanel.getByRole('combobox', { name: 'Sort direction', exact: true }).selectOption('descending');
+      const beforeSettings = (await grid.boundingBox()).y;
+      await savedViews.click();
+      assert.equal(await columnPanel.isVisible(), false);
+      assert.equal((await grid.boundingBox()).y, beforeSettings);
+      await saved.getByRole('textbox', { name: 'View name', exact: true }).fill(name);
+      await saved.getByRole('button', { name: 'Save view', exact: true }).click();
+      await saved.getByText(`Saved ${name}.`, { exact: true }).waitFor();
+      assert.equal((await savedViews.textContent()).trim(), `View: ${name}`);
+      await noChanges.waitFor();
+      await choice.press('Escape');
+      await saved.waitFor({ state: 'hidden' });
+      assert.equal(await savedViews.evaluate(button => button.getRootNode().activeElement === button), true);
+
+      await localPage.reload();
+      await localPage.waitForFunction(() => document.getElementById('log')?.textContent.includes('first la-ready'));
+      await openSource(source);
+      assert.deepEqual(await headers.allTextContents(), ['Name', 'Type', 'Identity']);
+      assert.equal(await search.inputValue(), '');
+      await choice.selectOption({ label: name });
+      await saved.getByRole('button', { name: 'Apply view', exact: true }).click();
+      await saved.getByText(`Applied ${name}.`, { exact: true }).waitFor();
+      assert.equal(await search.inputValue(), 'Pay');
+      await search.fill('Payments');
+      assert.match(await savedViews.textContent(), /Modified/);
+      await search.fill('Pay');
+      assert.doesNotMatch(await savedViews.textContent(), /Modified/);
+      assert.equal(await component.isChecked(), true);
+      await removeClause.waitFor();
+      await removeProperty.waitFor();
+      assert.deepEqual(await grid.getByRole('link').allTextContents(), ['Payments']);
+      assert.deepEqual(await headers.allTextContents(), ['Type', 'Name', 'Definition', 'Identity']);
+      assert.equal(await headers.first().evaluate(cell => cell.hasAttribute('data-frozen')), true);
+      assert.equal(await grid.getByRole('columnheader', { name: 'Name', exact: true }).getAttribute('aria-sort'), 'descending');
+      await columns.click();
+      assert.equal(await saved.isVisible(), false);
+      assert.equal(await width.inputValue(), '253');
+      await noChanges.waitFor();
+      assert.equal(await local.getByRole('button', { name: 'Undo', exact: true }).isDisabled(), true);
+
+      await openSource('saved-views-isolated');
+      await noViews.waitFor();
+      await openSource(source);
+      await choice.selectOption({ label: name });
+      await saved.getByRole('button', { name: 'Remove view', exact: true }).click();
+      await saved.getByText(`Removed ${name}.`, { exact: true }).waitFor();
+      await openSource(source);
+      await noViews.waitFor();
+      await noChanges.waitFor();
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('draws the authored capability question and its linked table under the host CSP (Req 12, 15.1)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const question = 'What realizes each capability?';
+    const picker = local.getByRole('combobox', { name: 'Model question', exact: true });
+    const run = local.getByRole('button', { name: 'Run report', exact: true });
+    const landscape = local.getByRole('region', { name: question, exact: true });
+    try {
+      await local.evaluate(element => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline' }, locale: 'fr',
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      });
+      await local.locator('.law-status').getByText('Acme online shop').waitFor();
+      await local.getByRole('link', { name: 'Reports', exact: true }).click();
+      await picker.selectOption({ label: question });
+      await run.click();
+      await local.getByText('No capabilities were returned by this question.', { exact: true }).waitFor();
+
+      const fixture = await readFile(new URL('../tests/fixtures/capability-report.ttl', import.meta.url));
+      await local.locator('input[type=file]:enabled').setInputFiles({
+        name: 'capability-report.ttl', mimeType: 'text/turtle', buffer: fixture,
+      });
+      await local.locator('.law-status').getByText('Acme capabilities').waitFor();
+      await picker.selectOption({ label: question });
+      await run.click();
+      const root = landscape.getByRole('link', { name: 'Traitement des commandes', exact: true });
+      const child = landscape.getByRole('link', { name: 'Prise de commandes', exact: true });
+      await root.waitFor();
+      await child.waitFor();
+      const image = await checkReportImages(localPage, local, 'capability-map');
+      assert.ok(image.labels.includes('Traitement des commandes'));
+      assert.ok(image.labels.includes('Service de commande'));
+      assert.equal(await landscape.locator('.landscape').evaluate(node => getComputedStyle(node).display), 'grid');
+      assert.equal(await landscape.locator('.cap-card[style]').count(), 0);
+      await landscape.getByRole('button', { name: 'Collapse Traitement des commandes', exact: true }).press('Enter');
+      await child.waitFor({ state: 'detached' });
+      assert.ok(!(await checkReportSvg(localPage, local, 'capability-map')).labels.includes('Prise de commandes'));
+      await landscape.getByRole('button', { name: 'Expand Traitement des commandes', exact: true }).press('Enter');
+      await child.waitFor();
+
+      await local.getByRole('button', { name: 'Show as a table', exact: true }).press('Enter');
+      await local.getByRole('table').getByRole('link', { name: 'https://example.org/acme/capabilities/accept-orders', exact: true }).first().waitFor();
+      const savedReports = local.getByRole('region', { name: 'Saved reports', exact: true });
+      await savedReports.getByRole('textbox', { name: 'Report name' }).fill('Capability rows');
+      await savedReports.getByRole('button', { name: 'Save definition' }).click();
+      await savedReports.getByText('Saved Capability rows.', { exact: true }).waitFor();
+      await local.getByRole('button', { name: 'Show capability map', exact: true }).press('Enter');
+      await savedReports.getByRole('button', { name: 'Open report' }).press('Enter');
+      await run.click();
+      await local.getByRole('button', { name: 'Show capability map', exact: true }).waitFor();
+      await local.getByRole('table').getByRole('link', { name: 'https://example.org/acme/capabilities/accept-orders', exact: true }).first().waitFor();
+      await local.getByRole('button', { name: 'Show capability map', exact: true }).press('Enter');
+      const card = landscape.locator('.cap-card').filter({ hasText: 'Prise de commandes' });
+      await card.getByRole('link', { name: 'Service de commande', exact: true }).press('Enter');
+      await local.getByRole('heading', { level: 1, name: 'Service de commande', exact: true }).waitFor();
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('reopens private report definitions by source and model under the host CSP (Req 12.13)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const source = 'saved-reports-primary';
+    const title = 'Payments detail';
+    const payments = 'https://example.org/acme/shop/payments';
+    const fixture = await readFile(new URL('../node_modules/@linked.archi/kernel/fixtures/interoperability/archimate4-demo.trig', import.meta.url), 'utf8');
+    const saved = local.getByRole('region', { name: 'Saved reports', exact: true });
+    const choice = saved.getByRole('combobox', { name: 'Saved report', exact: true });
+    const name = saved.getByRole('textbox', { name: 'Report name', exact: true });
+    const save = saved.getByRole('button', { name: 'Save definition', exact: true });
+    const reopen = saved.getByRole('button', { name: 'Open report', exact: true });
+    const empty = saved.getByText('No saved reports for this model.', { exact: true });
+    const question = local.getByRole('combobox', { name: 'Model question', exact: true });
+    const focus = local.getByRole('combobox', { name: /^The concept the question is about/ });
+    const run = local.getByRole('button', { name: 'Run report', exact: true });
+    const table = local.getByRole('table');
+
+    async function openSource(sourceId, text = fixture, filename = 'shop.trig') {
+      await local.evaluate((element, { sourceId, text, filename }) => new Promise((resolve, reject) => {
+        const signal = AbortSignal.timeout(15000);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        element.addEventListener('la-ready', () => resolve(), { once: true, signal });
+        element.config = {
+          source: { kind: 'local', sourceId, assetMode: 'offline', initial: { name: filename, text } },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      }), { sourceId, text, filename });
+      await local.getByRole('link', { name: 'Reports', exact: true }).click();
+    }
+
+    try {
+      await localPage.setViewportSize({ width: 480, height: 900 });
+      await openSource(source);
+      await empty.waitFor();
+      await question.selectOption({ label: 'What is recorded about this element?' });
+      await focus.selectOption(payments);
+      await run.press('Enter');
+      await table.getByRole('cell', { name: 'Payments', exact: true }).first().waitFor();
+      await name.fill(title);
+      await save.press('Enter');
+      await saved.getByText('Saved Payments detail.', { exact: true }).waitFor();
+      assert.equal(await choice.evaluate(element => element.getRootNode().activeElement === element), true);
+      await name.fill('PAYMENTS DETAIL');
+      await save.click();
+      await saved.getByRole('alert').filter({ hasText: 'A saved report already has this name.' }).waitFor();
+      assert.equal(await choice.locator('option:enabled').count(), 1);
+      await local.getByText('No changes', { exact: true }).waitFor();
+
+      await localPage.reload();
+      await localPage.waitForFunction(() => document.getElementById('log')?.textContent.includes('first la-ready'));
+      const newer = fixture.replace('"Payments"@en', '"Updated payments"@en');
+      await openSource(source, newer);
+      await choice.selectOption({ label: title });
+      await reopen.press('Enter');
+      await saved.getByText('Opened Payments detail. Run the report to see the current result.', { exact: true }).waitFor();
+      assert.equal(await focus.inputValue(), payments);
+      assert.equal(await table.count(), 0);
+      await run.press('Enter');
+      await table.getByRole('cell', { name: 'Updated payments', exact: true }).first().waitFor();
+
+      await openSource(source, fixture.replaceAll(/\bm:payments\b/g, 'm:former-payments'));
+      await choice.selectOption({ label: title });
+      await reopen.click();
+      await saved.getByRole('alert').filter({ hasText: 'unavailable in the open model' }).waitFor();
+      assert.equal(await question.inputValue(), '');
+
+      await openSource('saved-reports-secondary');
+      await empty.waitFor();
+      const other = await readFile(new URL('../tests/fixtures/capability-report.ttl', import.meta.url), 'utf8');
+      await openSource(source, other, 'capability-report.ttl');
+      await empty.waitFor();
+      await openSource(source);
+      await choice.selectOption({ label: title });
+      await saved.getByRole('button', { name: 'Remove report', exact: true }).press('Enter');
+      await empty.waitFor();
+      await saved.getByText('Removed Payments detail.', { exact: true }).waitFor();
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('shows the authored dependency matrix with linked axes and services under the host CSP (Req 12.8, 15.1)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const picker = local.getByRole('combobox', { name: 'Model question', exact: true });
+    const matrix = local.getByRole('table', { name: 'Application dependency matrix', exact: true });
+    async function openFixture(name, label) {
+      const buffer = await readFile(new URL('../tests/fixtures/' + name, import.meta.url));
+      await local.locator('input[type=file]:enabled').setInputFiles({ name, mimeType: 'text/turtle', buffer });
+      await local.locator('.law-status').getByText(label).waitFor();
+    }
+    async function run() {
+      await picker.selectOption({ label: 'Which applications depend on which?' });
+      await local.getByRole('button', { name: 'Run report', exact: true }).press('Enter');
+    }
+    try {
+      await local.evaluate(element => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline' }, locale: 'fr',
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      });
+      await local.locator('.law-status').getByText('Acme online shop').waitFor();
+      await openFixture('capability-report.ttl', 'Acme capabilities');
+      await local.getByRole('link', { name: 'Reports', exact: true }).click();
+      await run();
+      await local.getByText('No application dependencies from this model were returned.', { exact: true }).waitFor();
+
+      await openFixture('dependency-matrix.ttl', 'Acme application dependencies');
+      await run();
+      await matrix.getByRole('rowheader', { name: 'Traitement des commandes', exact: true }).waitFor();
+      await matrix.getByRole('columnheader', { name: 'Boutique en ligne', exact: true }).waitFor();
+      await matrix.getByRole('cell', { name: 'No dependency in this answer', exact: true }).first().waitFor();
+
+      await localPage.setViewportSize({ width: 440, height: 860 });
+      const image = await checkReportImages(localPage, local, 'dependency-matrix');
+      assert.ok(image.labels.includes('Traitement des commandes'));
+      assert.ok(image.labels.includes('Boutique en ligne'));
+      assert.ok(image.labels.includes('Service de commande'));
+      const region = local.getByRole('region', { name: 'Application dependency matrix', exact: true });
+      assert.ok(await region.evaluate(element => element.scrollWidth > element.clientWidth));
+      await region.focus();
+      assert.equal(await region.evaluate(element => element.getRootNode().activeElement === element), true);
+      await local.getByRole('button', { name: 'Show as a table', exact: true }).press('Enter');
+      await local.getByRole('table').getByRole('link', {
+        name: 'https://example.org/acme/dependencies/online-shop', exact: true,
+      }).first().waitFor();
+      await local.getByRole('button', { name: 'Show dependency matrix', exact: true }).press('Enter');
+      await matrix.getByRole('link', { name: 'Service de commande', exact: true }).press('Enter');
+      await local.getByRole('heading', { level: 1, name: 'Service de commande', exact: true }).waitFor();
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('shows SHACL data quality findings, filters and redacts the shared table and CSV under the host CSP (Req 12.9)', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    const address = 'mailto:private-quality@example.org';
+    const fixture = await readFile(new URL('../node_modules/@linked.archi/kernel/fixtures/interoperability/archimate4-demo.trig', import.meta.url), 'utf8');
+    const text = fixture + `\nmg:semantic { <${address}> a am4:BusinessActor; arch:inModel m:model. }`;
+    try {
+      await local.evaluate((element, text) => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline', initial: { name: 'data-quality.trig', text } },
+          assetBase: new URL('/dist/', location.href).href,
+        };
+      }, text);
+      await local.locator('.law-status').getByText('Acme online shop').waitFor();
+      await local.getByRole('link', { name: 'Reports', exact: true }).click();
+      await local.getByRole('heading', { name: 'Reports', level: 1, exact: true }).waitFor();
+      assert.equal(await local.getByRole('button', { name: 'Lifecycle roadmap', exact: true }).count(), 0,
+        'The bundled model has no authored lifecycle phase fields');
+      await local.getByRole('button', { name: 'Data quality', exact: true }).press('Enter');
+      const table = local.getByRole('table', { name: 'Validation findings', exact: true });
+      await table.waitFor();
+      assert.equal(await table.evaluate(element => getComputedStyle(element).borderCollapse), 'collapse');
+      const counts = local.getByRole('list', { name: 'Findings by severity', exact: true });
+      assert.deepEqual(await counts.getByRole('listitem').allTextContents(), ['Violation 1', 'Warning 0', 'Info 4']);
+      assert.ok(!(await table.innerText()).includes(address.slice('mailto:'.length)));
+
+      const severity = local.getByRole('combobox', { name: 'Severity', exact: true });
+      await severity.selectOption('Warning');
+      await local.getByText('No findings at this severity.', { exact: true }).waitFor();
+      assert.equal(await table.count(), 0);
+      const csv = local.getByRole('button', { name: 'Download CSV', exact: true });
+      assert.equal(await csv.count(), 0);
+      assert.equal(await local.getByRole('button', { name: 'Download SVG', exact: true }).count(), 0);
+
+      await severity.selectOption('Violation');
+      await table.getByRole('cell', { name: 'A contact detail has a validation finding.', exact: true }).waitFor();
+      assert.equal(await table.getByRole('row').count(), 2);
+      assert.equal(await table.getByRole('link').count(), 0);
+      const [download] = await Promise.all([localPage.waitForEvent('download'), csv.press('Enter')]);
+      assert.equal(download.suggestedFilename(), 'data-quality.csv');
+      assert.equal(await readFile(await download.path(), 'utf8'),
+        '"Severity","Resource","Finding","Shape","Resource IRI"\r\n"Violation","—","A contact detail has a validation finding.","—","—"');
+      const image = await checkReportImages(localPage, local, 'data-quality');
+      assert.ok(image.labels.includes('A contact detail has a validation finding.'));
+      assert.ok(!image.labels.includes(address));
+      assert.ok(!image.labels.includes('is deployed on only one'));
+
+      const savedReports = local.getByRole('region', { name: 'Saved reports', exact: true });
+      await savedReports.getByRole('textbox', { name: 'Report name' }).fill('Violations');
+      await savedReports.getByRole('button', { name: 'Save definition' }).click();
+      await savedReports.getByText('Saved Violations.', { exact: true }).waitFor();
+      await severity.selectOption('Info');
+      await savedReports.getByRole('button', { name: 'Open report' }).press('Enter');
+      assert.equal(await severity.inputValue(), 'Violation');
+      await table.getByRole('cell', { name: 'A contact detail has a validation finding.', exact: true }).waitFor();
+      assert.equal(await table.getByRole('link').count(), 0);
+
+      await severity.selectOption('Info');
+      assert.equal(await table.getByRole('row').count(), 5);
+      await table.getByRole('link', { name: 'Payments', exact: true }).press('Enter');
+      await local.getByRole('heading', { level: 1, name: 'Payments', exact: true }).waitFor();
+      const { message } = shopFindings.find(finding => finding.focusNode.endsWith('/payments'));
+      await local.locator('.law-fact-main').getByText(message, { exact: false }).waitFor();
+
+      await local.evaluate(element => new Promise((resolve, reject) => {
+        const signal = AbortSignal.timeout(15000);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        element.addEventListener('la-ready', resolve, { once: true, signal });
+        element.config = { ...element.config, features: { export: false } };
+      }));
+      await local.getByRole('link', { name: 'Reports', exact: true }).click();
+      await local.getByRole('button', { name: 'Data quality', exact: true }).click();
+      await table.waitFor();
+      for (const format of ['CSV', 'SVG', 'PNG']) {
+        assert.equal(await local.getByRole('button', { name: 'Download ' + format, exact: true }).count(), 0);
+      }
+
+      const stub = localPage.locator('#second');
+      await stub.getByRole('link', { name: 'Reports', exact: true }).click();
+      await stub.getByRole('button', { name: 'Data quality', exact: true }).click();
+      await stub.getByRole('status').filter({ hasText: 'Validation is unavailable for this source or its loaded metamodels.' }).waitFor();
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('runs under the strict Content Security Policy with no errors (Req 1.7)', async () => {
+    assert.deepEqual(errors, []);
+  });
+} finally {
+  await browser.close();
+  server.close();
+}
+
+if (failed.length) {
+  console.error(`\n${failed.length} check(s) failed.`);
+  process.exit(1);
+}
+console.log('\nAll host checks passed.');

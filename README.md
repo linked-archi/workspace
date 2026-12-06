@@ -1,0 +1,222 @@
+# linked-archi-workspace
+
+An enterprise architecture workspace being built for [Linked.Archi](https://meta.linked.archi/) models. Its target
+is an inventory, element pages, reports and diagrams over the same RDF data
+[la-gram](https://github.com/linked-archi/la-gram) edits, using the metamodel declared by the model.
+
+The intended product:
+
+- **Familiar to LeanIX users.** Home, Inventory, Reports, Diagrams and Administration; a search that jumps straight
+  to a fact sheet; a fact-sheet page with its sections, relations, subscriptions, comments, to-dos and resources.
+- **Driven by the metamodel.** Types, fields, sections, permitted relationships, lifecycle, colours and glyphs
+  come from the loaded Linked.Archi assets. Concept and category names use the ontology's and taxonomy's
+  language-tagged labels. This applies to any chosen metamodel. ArchiMate 4.0 is the bundled default, matching
+  la-gram. Opened models retain their declared metamodels.
+- **RDF-first.** The model lives in an RDF store. Every edit is a change set of added and removed triples, written
+  the way la-gram writes them, through the shared [`@linked.archi/kernel`](https://github.com/linked-archi/kernel).
+- **Embeddable.** A custom element, `<la-workspace>`, puts it in an in-house page with no Vue and no build step. The
+  same source builds a standalone site. It has no backend of its own. It can open local RDF files or connect to a
+  configured Linked.Archi platform model.
+
+## Status
+
+**Platform editing is available for local integration (W05).** Select a branch, submit a draft to Review, and
+open a review by ID to inspect its candidate. A curator can publish the reviewed RDF, and another session can
+refresh to its version. The host supplies identity and the version's pinned assets. [Platform source setup](docs/embedding.md#platform-source)
+
+Use `npm run test:platform` after building the workspace and the platform JAR. The check uses Java 25,
+Docker and the built la-gram-git CLI with its assets, and runs against disposable Git and RDF4J stores.
+
+**Local RDF editing and bidirectional la-gram handoff work.** The standalone demo opens the canonical
+ArchiMate 4.0 shop model. Inventory, element fields, permitted relationships, validation, changes, undo/redo,
+recovery, model questions and view membership use the installed kernel. Saves retain the complete RDF model,
+including unshown data and geometry. The element page uses SHACL sections, field order and RDF labels. It previews
+relationship conflicts before a type change. Review shows changes by element, recorded edit origins and current
+SHACL findings from the kernel's browser validation worker. Browser tests exchange RDF after property,
+relationship, type and deletion edits.
+
+The fact-sheet header shows the loaded type notation and the RDF definition in the workspace's language.
+It offers a language choice when the element has multiple authored name languages, including an untagged
+name when present. The header shows subtype context and populated lifecycle, status and tag fields from
+the loaded shapes. Tag group labels distinguish tags with the same name.
+The **Lifecycle** region shows the element's ordered stages, recorded start or end dates and current stage
+when the chosen metamodel supplies them. Dates update when you edit the authored phase forms.
+**Subscriptions** shows the people, subscription types and roles declared by the loaded shapes. The host can
+opt into read-only contact display. Saving preserves existing contact assertions in the shared RDF.
+Its context rail lists recorded RDF sources, containing views and the element IRI. **Views** opens a specific
+diagram, catalog or matrix, **Validation** links current findings to matching fields, and **RDF** shows the
+element's Turtle. **Comments**, **To-dos**, **Resources** and **History** show when the current source lacks
+those capabilities. Switching details keeps unapplied field input. **Relationships** groups related elements by
+type and direction. Choose a relationship first to find an eligible target or create one in the same edit.
+Edit shaped relationship attributes and move hierarchy relationships to an eligible parent. **Graph** explores
+the draft's one-to-five-hop neighbourhood, with a navigable table. Validation and Review refresh their findings
+for the current draft.
+
+Local saves establish a new recovery base for subsequent edits. Named sources have separate recovery scopes.
+The toolbar defaults to the opened RDF format. JSON-LD export requires a model without triple terms.
+SHACL fields offer authored choices, class-filtered references, typed literals and nested forms for owned
+resources. Shared nested values and RDF triple terms can be inspected as RDF.
+
+The Inventory Type facet groups classes using the loaded taxonomy. Selecting a class includes elements of its
+subclasses, even when the taxonomy places a subtype in another group. Each count is a distinct element count.
+Use **Add filter…** beside search to find a type, relationship or SHACL field. Search relationship targets
+by their labels or IRIs. Select a filter chip to revise it, or use its remove button. **Clear all filters**
+restores the full result set. The rail keeps frequently used facets and opens from **Filters** on narrow screens.
+Private saved views restore the field conditions and show when the current settings differ from the saved view.
+The virtual grid supports keyboard navigation. The Columns chooser adds fields from the current result types'
+SHACL shapes and supports sorting, width, order and one frozen column. In **Spreadsheet**, **Export CSV**
+and **Export Excel** use the filtered rows, sort and visible columns. Identity exports use the full IRI.
+Type groups, field labels and cell values
+come from the loaded RDF. Double-click a property cell or press F2 on a supported
+cell to edit the draft with its SHACL controls. Choose **Select rows**, select two or more results and open
+**Bulk edit…** to set a property with compatible SHACL controls across the selection. A language-tagged value
+preserves the other translations. When the selected rows share a keyword field with named choices, **Add tag**
+appends an RDF tag while preserving existing values. **Archive** sets the record's archive flag when the
+metamodel exposes a compatible single-valued boolean `oslc:archived` field or a declared subproperty. Preview
+the before and after values, then apply the whole batch as one undoable draft edit. The archived records,
+relationships and diagram placements remain available. [OSLC archived resources](https://docs.oasis-open-projects.org/oslc-op/core/v3.0/os/core-vocab.html#archived)
+
+For a local spreadsheet edit, keep the **Identity** column in the export, or name it **IRI**, and choose
+**Spreadsheet → Import…** in Inventory. Import a UTF-8 comma-separated CSV or a single-worksheet XLSX file. Use the
+loaded metamodel's field labels or property IRIs as headings. Enter scalar literal values and replace
+Excel formulas with their values. Blank cells keep existing values. The **Type** column is a reference.
+Preview the before and after values and the SHACL findings, then apply the whole file as one undoable draft
+edit. Use **Save RDF** when the draft is ready to open in la-gram.
+
+In Inventory, select rows and choose **Create view…**, or run a model question and choose **Render as new
+view**. Give the view a name and choose Diagram, Catalog or Matrix. The viewpoint picker uses the loaded
+metamodel. The new view is one undoable edit and opens under Diagrams. Save the RDF to open the same view,
+members and diagram geometry in la-gram.
+
+To view a diagram made in la-gram, open its saved RDF file in the workspace, go to **Diagrams** and choose the
+view. The read-only canvas shows the saved layout and the loaded metamodel's notation. Use **Fit**, **1:1**
+and the zoom buttons, or focus the drawing and use `+`, `−`, `0`, `1` and the arrow keys. Drag to pan.
+The **View contents** table opens related fact sheets.
+
+On a writable draft, choose **Edit in la-gram** to open the selected diagram, catalog or matrix in la-gram
+inside the workspace. The session includes unsaved RDF edits and the exact loaded metamodel documents.
+Use la-gram's editing tools and history, then choose **Apply & close** to add one undoable workspace edit.
+**Cancel** discards the session. Use **Save RDF** to write the workspace draft to a file. If the workspace
+draft changed while you were editing, use **File → Download session RDF…** to keep the staged work.
+
+In **Reports**, run a model question and follow a result's element or view IRI to its fact sheet or saved view.
+**Download CSV** exports the result table when the host allows exports.
+**Download SVG** and **Download PNG** export the displayed map, table, or plot with the model
+and version shown on the image. The downloads use the current result and its filters.
+Use **Saved reports** to name and reopen a definition for the model. It restores the question,
+parameters and display choice, or the supplemental report's filter or axes. Choose **Run report**
+after opening a saved question. The current draft supplies the result and the saved metamodel
+assets must match.
+
+To try the capability map, open [the Acme capabilities RDF file](tests/fixtures/capability-report.ttl).
+Choose the loaded question **What realizes each capability?** and select **Run report**. The map groups
+capabilities using their recorded hierarchy and links both capabilities and supporting elements to fact sheets.
+Choose **Show as a table** for the same answer. Reports read the current draft, including changes made since
+the last save.
+
+To try the application dependency matrix, open the Acme dependencies RDF file and run
+**Which applications depend on which?** in **Reports**. Providers are rows and consumers are columns.
+Cells list the direct and service-mediated dependencies, with links to the services' fact sheets. Use
+**Show as a table** or **Download CSV** to inspect the same answer. [Acme dependencies RDF](tests/fixtures/dependency-matrix.ttl)
+
+In a profile that includes **Which flows involve application interfaces?**, run it in **Reports**.
+The directed rows show each named relationship between the source and target. Local endpoints open their
+fact sheets. **Show as a table** and **Download CSV** expose the authored bindings. Both bundled
+ArchiMate 4.0 and 3.2 profiles supply the question. [Acme interface flows RDF](tests/fixtures/interface-flow.ttl)
+
+Open **Reports → Data quality** to see SHACL findings for the current draft. Filter by severity,
+follow an element to its fact-sheet **Validation** tab, or download the same rows as CSV when the host
+enables export. Run validation again when the draft changes. The report applies the host's contact privacy setting.
+
+**Reports → Lifecycle roadmap** appears when the loaded metamodel supplies applicable dated phase
+fields. It plots the same phase records as the fact sheet on a shared calendar scale. Select an element
+to inspect its phases. **Show as a table** and **Download CSV** include the recorded date values and
+the element and phase IRIs.
+
+**Reports → Portfolio** appears when the loaded profile supplies two numeric fields on a common
+element type. Select the horizontal and vertical properties. The plot uses elements with one finite
+recorded value for each property. The linked table shows the RDF values and element IRIs, and
+**Download CSV** exports those rows with the usual spreadsheet escaping.
+
+The Relation facet filters by outgoing relationship to an element or an instance of a type.
+The Lifecycle stage facet appears when the loaded shapes declare the current stage and the model supplies values.
+The **Tags** facet appears when applicable shapes declare a keyword property and model elements link to named
+tags. The workspace reads group and tag labels from RDF and shows elements matching any selected tag.
+The **Status** facet appears when an applicable shape exposes `adms:status` or a declared subproperty and model
+elements link to named workflow statuses. It shows the status of the element record with labels from RDF.
+An organisation can use the ADMS property in a Studio-authored field. [ADMS status](https://www.w3.org/TR/vocab-adms/#adms-status)
+The **Source** facet appears when model RDF identifies origins for elements or their current values. It shows the
+source names recorded in RDF and counts each matching element once per source.
+After validation, use **Elements with findings** to show elements with any finding or narrow the inventory by
+SHACL severity. Use **Saved views** to name and restore filters, including tag, status, source and severity choices,
+along with columns and sort settings privately in the browser.
+**Save as catalog** adds an RDF catalog of the current matching elements to the draft. la-gram can open it
+from the saved model.
+The browser benchmark exercises scrolling and filtering on 10,000 elements, including elements outside
+diagrams. Open time includes preparing the local kernel's query store.
+Use Tab to enter the inventory grid and the arrow keys to move within it. In selection mode, press Up Arrow
+from the first row's checkbox to reach **Select all results**, then press Space to toggle selection.
+The top bar's Jump to searches labels in any language, alternate labels and identifiers. The dialog exposes
+the result count or no-match message while focus stays in the search field. Escape returns focus to the opener.
+**Administration** shows the model's declared metamodels, their versions, load status and asset digests.
+If required assets are missing, the model opens for inspection and the workspace offers the original RDF file.
+
+The [mock layouts](.agents/specs/workspace/ui/README.md) use the same shop fixture and remain the implementation
+reference. The local browser suite covers an extension authored in Studio alongside the pinned ArchiMate 4.0 base.
+E1/A still requires scroll qualification and verification on the shared kernel release.
+Staged la-gram editing and reports use the local RDF draft. Hosted Administration, shared API/Git
+persistence and live collaboration remain open.
+See the [plan](.agents/specs/workspace/plan.md) and [executed checks](.agents/tasks/complete-workspace/tasks.md).
+
+The decisions behind the repository are in `docs/decisions.md` in the `linked-archi-platform` checkout.
+
+| Decision | Says |
+|---|---|
+| PD-02 | the workspace's scope |
+| PD-03 | the clean-room rule |
+| PD-13 | the workspace is a separate, embeddable app |
+| PD-14 | the shared kernel |
+| PD-16 | Administration uses the Metamodel Studio authoring engine |
+| PD-17 | Chosen metamodel, fixed screens, ArchiMate 4.0 bundled default; two-tool gates |
+| PD-19 | la-gram's preview and editing packages come from la-gram's releases, under its version |
+
+| To read | Where |
+|---|---|
+| What it does | [`.agents/specs/workspace/requirements.md`](.agents/specs/workspace/requirements.md) |
+| How it works | [`.agents/specs/workspace/design.md`](.agents/specs/workspace/design.md) |
+| What is built when | [`.agents/specs/workspace/plan.md`](.agents/specs/workspace/plan.md) and [`tasks.md`](.agents/specs/workspace/tasks.md) |
+| How it looks | [`.agents/specs/workspace/ui/`](.agents/specs/workspace/ui/README.md), with clickable mocks |
+| How to work on it | [`.agents/conventions.md`](.agents/conventions.md) |
+
+## Develop
+
+Use Node 22.12+ on the 22.x line, or Node 24+.
+
+```sh
+npm ci               # install the locked dependencies
+npm run dev          # the standalone site on http://127.0.0.1:5176/, with the local ArchiMate 4.0 RDF demo
+npm run typecheck
+npm test             # unit tests (Vitest, jsdom)
+npm run build        # element bundle, Vue plugin, type declarations, standalone site
+npm run test:interop # after both builds: workspace → la-gram → workspace RDF handoff
+npm run test:host    # after a build: the plain HTML host page in Chromium, under a strict CSP
+node scripts/benchmark-local.mjs # after a build: 10,000-element browser benchmark
+```
+
+`npm run serve:host` serves the host test page at http://127.0.0.1:5186/host-test/, to look at by hand. How to embed
+the workspace in a page or a Vue application: [docs/embedding.md](docs/embedding.md).
+
+[GitHub CI](.github/workflows/ci.yml) runs the locked install, builds, unit tests and Chromium host checks
+on pull requests and pushes to `main`. The `workspace-builds` artifact holds `dist/` and `dist-site/` for one week.
+
+For `npm run test:interop`, set `LA_GRAM_DIST` to the extracted web build of the la-gram release whose
+canvas and session the workspace pins. Set `LA_STUDIO_ENGINE` to the `index.cjs` from the installed
+`@linked.archi/metamodel-engine` package (0.1.0 on this baseline) when running outside the sibling
+`metamodel-studio` checkout layout. To include browser authoring, build the matching Studio checkout and set
+`LA_STUDIO_DIR` to it. The check serves `dist/site` through Studio's `scripts/page.js`, compares its export
+with the engine's output, and loads the exported assets into both tools.
+
+## Licence
+
+linked-archi-workspace is licensed under the [Apache License, Version 2.0](LICENSE) (platform decision PD-04). The
+glyphs and example data in the UI mocks come from `linked-archi-meta`, under the licences they state ([NOTICE](NOTICE)).

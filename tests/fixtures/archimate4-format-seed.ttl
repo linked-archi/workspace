@@ -1,0 +1,37 @@
+@prefix sample: <https://example.org/acme/format-check/> .
+@prefix arch: <https://meta.linked.archi/core#> .
+@prefix am4: <https://meta.linked.archi/archimate4/onto#> .
+@prefix vis: <https://meta.linked.archi/core-vis#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# RDF data form that can be written in all six syntaxes. The shop fixture supplies qualified relationships.
+sample:model a arch:Model ;
+  skos:prefLabel "Acme format sample"@en ;
+  vann:preferredNamespaceUri "https://example.org/acme/format-check/" ;
+  vann:preferredNamespacePrefix "sample" ;
+  arch:modelConformsToMetamodel <https://meta.linked.archi/archimate4/metamodel#ArchiMate4> .
+
+sample:billing a am4:ApplicationComponent ;
+  arch:inModel sample:model ; arch:inView sample:view ;
+  skos:prefLabel "Billing"@en, "Facturation"@fr ;
+  sample:handoff sample:posting ;
+  sample:annualCost "123456789.123456789"^^xsd:decimal ;
+  prov:wasGeneratedBy sample:import .
+
+sample:posting a am4:ApplicationService ;
+  arch:inModel sample:model ; arch:inView sample:view ;
+  skos:prefLabel "Posting service"@en ; prov:wasGeneratedBy sample:import .
+
+sample:view a arch:Diagram, arch:View ;
+  arch:inModel sample:model ; skos:prefLabel "Billing view"@en .
+
+sample:billingNode a vis:ArchNode ;
+  vis:view sample:view ; vis:archElement sample:billing ;
+  vis:bounds-x "240"^^xsd:double ; vis:bounds-y "160"^^xsd:double ;
+  vis:bounds-w "120"^^xsd:double ; vis:bounds-h "55"^^xsd:double .
+
+sample:import a prov:Activity ; prov:wasAssociatedWith sample:importer .
+sample:importer a prov:SoftwareAgent ; skos:prefLabel "Format fixture importer"@en .

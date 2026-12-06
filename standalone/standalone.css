@@ -1,0 +1,4 @@
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+.notice { margin: 0; padding: 6px 16px; font-size: 12px; color: #52677b; background: #fdf8e4; border-bottom: 1px solid #efe0a0; }
+la-workspace { flex: 1; }

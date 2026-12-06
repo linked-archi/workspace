@@ -1,0 +1,38 @@
+# A local model with direct and service-mediated application dependencies.
+@prefix m: <https://example.org/acme/dependencies/> .
+@prefix am: <https://meta.linked.archi/archimate4/onto#> .
+@prefix arch: <https://meta.linked.archi/core#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+
+m:model a arch:Model ;
+  skos:prefLabel "Acme application dependencies"@en ;
+  vann:preferredNamespaceUri "https://example.org/acme/dependencies/" ;
+  vann:preferredNamespacePrefix "m" ;
+  arch:modelConformsToMetamodel <https://meta.linked.archi/archimate4/metamodel#ArchiMate4> .
+
+m:order-processing a am:ApplicationComponent ;
+  arch:inModel m:model ;
+  skos:prefLabel "Order processing"@en, "Traitement des commandes"@fr ;
+  am:flowsTo m:online-shop ;
+  am:realizes m:order-service, m:tracking-service .
+
+m:online-shop a am:ApplicationComponent ;
+  arch:inModel m:model ;
+  skos:prefLabel "Online shop"@en, "Boutique en ligne"@fr ;
+  am:serves m:operations-dashboard .
+
+m:operations-dashboard a am:ApplicationComponent ;
+  arch:inModel m:model ;
+  skos:prefLabel "Operations dashboard"@en, "Surveillance des opérations"@fr ;
+  am:serves m:order-processing .
+
+m:order-service a am:Service ;
+  arch:inModel m:model ;
+  skos:prefLabel "Order service"@en, "Service de commande"@fr ;
+  am:serves m:online-shop .
+
+m:tracking-service a am:Service ;
+  arch:inModel m:model ;
+  skos:prefLabel "Tracking service"@en, "Suivi de commande"@fr ;
+  am:serves m:online-shop .

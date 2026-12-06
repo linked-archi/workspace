@@ -1,0 +1,15 @@
+# Typecheck, unit tests, the builds and the host test page under a strict Content Security Policy.
+# The image carries Node and the browsers of the Playwright version in package.json.
+check:
+  image: mcr.microsoft.com/playwright:v1.64.1-noble
+  script:
+    - npm ci
+    - npm run build
+    - npm test
+    - npm run test:host
+  artifacts:
+    when: always
+    paths:
+      - dist/
+      - dist-site/
+    expire_in: 1 week

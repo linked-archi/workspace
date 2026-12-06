@@ -1,0 +1,7 @@
+body { margin: 16px; font-family: Georgia, serif; }
+h1 { color: rgb(200, 0, 0); }
+button { font-size: 30px; font-family: serif; }
+a { color: rgb(0, 128, 0); }
+la-workspace { margin: 16px 0; border: 1px solid #999; min-height: 260px; }
+la-workspace#first { --law-accent: rgb(255, 0, 255); }
+#log { font-size: 12px; background: #f4f4f4; padding: 8px; white-space: pre-wrap; }

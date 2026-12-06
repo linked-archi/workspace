@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>linked-archi-workspace — UI mocks</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+</head>
+<body>
+<header class="mockbar">
+  <strong>Workspace mocks</strong>
+  <nav aria-label="Mock screens">
+    <button class="mocktab is-on" data-screen="home">1 · Home</button>
+    <button class="mocktab" data-screen="inventory">2 · Inventory</button>
+    <button class="mocktab" data-screen="factsheet">3 · <span data-element-label></span></button>
+    <button class="mocktab" data-screen="review">4 · Review a draft</button>
+    <button class="mocktab" data-screen="reports">5 · Reports</button>
+    <button class="mocktab" data-screen="diagrams">6 · Diagrams</button>
+  </nav>
+  <span class="mocknote">Canonical ArchiMate 4.0 shop RDF. Review and published history are illustrative.</span>
+</header>
+<style>
+:root{
+  --page-navy:#101f2e; --page-ink:#1b2c3d; --page-teal:#00baa3; --page-teal-soft:#e6f7f3; --page-link:#1f7e94;
+  --page-muted:#52677b; --page-bg:#f5f7fb; --page-surface:#ffffff; --page-soft:#eef1f7; --page-line:#e2e8f0;
+  --page-coral:#d55342; --page-gold:#efc945;
+  /* fallback content colours; type notation comes from the chosen metamodel */
+  --page-l-strategy:#E8EAF6; --page-l-business:#FFF9C4; --page-l-application:#E8F5E9; --page-l-technical:#E3F2FD; --page-l-provider:#ECEFF1;
+  --page-sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --page-mono:'IBM Plex Mono',ui-monospace,'SF Mono',Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--page-sans);font-size:13px;line-height:1.45;color:var(--page-ink);background:var(--page-bg)}
+button{font:inherit;color:inherit}
+code,.mono{font-family:var(--page-mono);font-size:12px}
+a{color:var(--page-link);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--page-teal);outline-offset:2px}
+
+/* mock chrome, not part of the product */
+.mockbar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:8px 16px;background:var(--page-surface);border-bottom:1px dashed var(--page-line);font-size:12px}
+.mockbar nav{display:flex;gap:4px}
+.mocktab{border:1px solid var(--page-line);background:var(--page-surface);border-radius:4px;padding:3px 10px;cursor:pointer}
+.mocktab.is-on{background:var(--page-navy);color:#fff;border-color:var(--page-navy)}
+.mocknote{color:var(--page-muted)}
+
+/* product: top bar */
+.app{min-width:0}
+.topbar{display:flex;align-items:center;gap:20px;height:52px;padding:0 16px;background:var(--page-navy);color:#d8e1ea}
+.brand{display:flex;align-items:center;gap:8px;font-weight:600;color:#fff;white-space:nowrap}
+.brand i{width:10px;height:10px;background:var(--page-teal);border-radius:2px;display:inline-block}
+.brand small{font-weight:400;color:#9fb0c0}
+.nav{display:flex;gap:2px;height:100%}
+.nav a{display:flex;align-items:center;padding:0 12px;color:#c9d4de;border-bottom:3px solid transparent;text-decoration:none}
+.nav a.is-on{color:#fff;border-bottom-color:var(--page-teal)}
+.jump{flex:1;max-width:420px;display:flex;align-items:center;gap:8px;background:#1d3044;border:1px solid #2c4258;border-radius:4px;padding:6px 10px;color:#9fb0c0}
+.jump kbd{margin-left:auto;font-family:var(--page-mono);font-size:11px;border:1px solid #3a5168;border-radius:3px;padding:0 5px}
+.chips{display:flex;gap:8px;margin-left:auto;align-items:center;white-space:nowrap}
+.chip{border:1px solid #2c4258;border-radius:4px;padding:4px 8px;color:#c9d4de}
+.chip.draft{border-color:var(--page-teal);color:#fff}
+.chip.draft b{color:var(--page-teal)}
+.avatar{width:28px;height:28px;border-radius:50%;background:#2c4258;display:grid;place-items:center;color:#fff;font-size:11px}
+
+.screen{display:none}
+.screen.is-on{display:block}
+
+/* inventory */
+.inv{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:calc(100vh - 96px)}
+.facets{background:var(--page-surface);border-right:1px solid var(--page-line);padding:12px 0;overflow:auto}
+.facets-title{margin:0;padding:4px 16px 8px;font-size:14px}
+.facet{padding:8px 16px 12px;border-bottom:1px solid var(--page-line)}
+.facet summary{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--page-muted);cursor:pointer}
+.facet label{display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer}
+.facet label .n{margin-left:auto;color:var(--page-muted);font-family:var(--page-mono);font-size:11px}
+.facet .layer{margin-top:6px;font-weight:600}
+.facet .sub{padding-left:20px}
+.facet .zero{color:#9aa9b7}
+.main{padding:16px 20px;min-width:0}
+.titlerow{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.titlerow h1{margin:0;font-size:20px;font-weight:600}
+.count{color:var(--page-muted)}
+.toolbar{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.input{border:1px solid var(--page-line);background:var(--page-surface);border-radius:4px;padding:6px 10px;min-width:240px;color:var(--page-muted)}
+.btn{border:1px solid var(--page-line);background:var(--page-surface);border-radius:4px;padding:6px 12px;cursor:pointer}
+.btn:hover{background:var(--page-soft)}
+.btn.primary{background:var(--page-teal);border-color:var(--page-teal);color:var(--page-navy);font-weight:600}
+.btn.ghost{border-color:transparent;background:transparent}
+.spacer{flex:1}
+.active-filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.filter{display:inline-flex;background:var(--page-teal-soft);border:1px solid #b8e8de;border-radius:5px}
+.filter button{font:inherit;border:0;background:transparent;padding:4px 8px;cursor:pointer}
+.filter button+button{border-inline-start:1px solid #b8e8de}
+.inventory-picker,.inventory-menu{position:relative}
+.inventory-picker summary,.inventory-menu summary{list-style:none}
+.inventory-options,.inventory-menu>div{
+  position:absolute;z-index:2;inset-block-start:calc(100% + 4px);inset-inline-start:0;
+  background:var(--page-surface);border:1px solid var(--page-line);border-radius:6px;padding:8px;
+  display:grid;gap:4px;box-shadow:0 6px 18px #172e4622;
+}
+.inventory-options{inline-size:min(260px,70vw)}
+.inventory-options input{inline-size:100%;min-width:0}
+.inventory-menu>div{inset-inline-start:auto;inset-inline-end:0;min-width:112px}
+.inventory-options button,.inventory-menu button{text-align:start}
+.inventory-mobile-filters{display:none}
+.grid .inventory-type{background:var(--page-teal-soft);color:#284b57;border-radius:4px;padding:2px 6px}
+.gridwrap{background:var(--page-surface);border:1px solid var(--page-line);border-radius:4px;overflow-x:auto}
+table.grid{width:100%;border-collapse:collapse;min-width:860px}
+.grid th{position:sticky;top:0;background:var(--page-soft);text-align:left;font-weight:500;color:var(--page-muted);padding:7px 10px;border-bottom:1px solid var(--page-line);white-space:nowrap}
+.grid td{padding:6px 10px;border-bottom:1px solid var(--page-line);white-space:nowrap}
+.grid tr:hover td{background:#f8fafc}
+.grid tr.link{cursor:pointer}
+.grid td.num{text-align:right;font-variant-numeric:tabular-nums}
+.grid td.edit{outline:2px solid var(--page-teal);outline-offset:-2px;background:var(--page-teal-soft)}
+.name{display:flex;align-items:center;gap:8px;font-weight:500}
+.glyph{width:22px;height:22px;border-radius:4px;display:grid;place-items:center;color:var(--page-ink);flex:none}
+.glyph svg{width:14px;height:14px}
+.l-strategy{background:var(--page-l-strategy)} .l-business{background:var(--page-l-business)}
+.l-application{background:var(--page-l-application)} .l-technical{background:var(--page-l-technical)} .l-provider{background:var(--page-l-provider)}
+.type small{color:var(--page-muted)}
+.stage{display:inline-flex;align-items:center;gap:6px}
+.stage i{width:8px;height:8px;border-radius:50%;background:#c3cdd7}
+.stage.active i{background:var(--page-teal)} .stage.phasein i{background:#7fd6c9} .stage.phaseout i{background:var(--page-gold)} .stage.retired i{background:#8b98a5}
+.bar{display:inline-block;width:56px;height:6px;background:var(--page-soft);border-radius:3px;vertical-align:middle;margin-right:6px;overflow:hidden}
+.bar b{display:block;height:100%;background:var(--page-navy)}
+.muted{color:var(--page-muted)}
+.tag{display:inline-block;border:1px solid var(--page-line);border-radius:3px;padding:0 6px;font-size:12px}
+.find{font-family:var(--page-mono);font-size:12px}
+.find.v{color:var(--page-coral)} .find.w{color:#8a6d00}
+.gridfoot{display:flex;justify-content:space-between;padding:8px 12px;color:var(--page-muted);border-top:1px solid var(--page-line);background:var(--page-soft)}
+
+/* fact sheet */
+.fs{padding:16px 20px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start}
+.crumbs{grid-column:1/-1;color:var(--page-muted)}
+.fshead{grid-column:1/-1;display:flex;gap:16px;align-items:flex-start;background:var(--page-surface);border:1px solid var(--page-line);border-radius:4px;padding:16px}
+.fshead .glyph{width:44px;height:44px;border-radius:6px}
+.fshead .glyph svg{width:26px;height:26px}
+.fshead h1{margin:0;font-size:22px;font-weight:600}
+.meta{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px;color:var(--page-muted)}
+.meta b{color:var(--page-ink);font-weight:500}
+.ring{margin-left:auto;text-align:center;flex:none}
+.ring svg{width:64px;height:64px}
+.ring div{font-size:12px;color:var(--page-muted)}
+.headactions{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.tabs{grid-column:1/-1;display:flex;gap:2px;border-bottom:1px solid var(--page-line);overflow-x:auto}
+.tabs a{padding:8px 12px;color:var(--page-muted);border-bottom:2px solid transparent;white-space:nowrap;text-decoration:none}
+.tabs a.is-on{color:var(--page-ink);border-bottom-color:var(--page-navy);font-weight:500}
+.tabs .sep{width:1px;background:var(--page-line);margin:8px 6px}
+.section{background:var(--page-surface);border:1px solid var(--page-line);border-radius:4px;margin-bottom:16px}
+.section > h2{margin:0;padding:10px 16px;font-size:14px;font-weight:600;border-bottom:1px solid var(--page-line);display:flex;align-items:center;gap:8px}
+.section > h2 span{font-weight:400;color:var(--page-muted);font-size:12px}
+.fields{display:grid;grid-template-columns:180px minmax(0,1fr);gap:0}
+.fields > div{padding:8px 16px;border-bottom:1px solid var(--page-line)}
+.fields > div:nth-last-child(-n+2){border-bottom:none}
+.fields .k{color:var(--page-muted)}
+.missing{color:var(--page-muted);font-style:italic}
+.missing::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--page-gold);margin-right:6px;vertical-align:middle}
+.timeline{display:grid;grid-template-columns:repeat(5,1fr);padding:14px 16px 16px}
+.tl{position:relative;padding-top:18px;font-size:12px}
+.tl::before{content:"";position:absolute;top:6px;left:0;right:0;height:2px;background:var(--page-line)}
+.tl::after{content:"";position:absolute;top:2px;left:0;width:10px;height:10px;border-radius:50%;background:var(--page-surface);border:2px solid #c3cdd7}
+.tl.set::after{border-color:var(--page-navy);background:var(--page-navy)}
+.tl.now::after{border-color:var(--page-teal);background:var(--page-teal)}
+.tl.now::before{background:linear-gradient(90deg,var(--page-teal),var(--page-line))}
+.tl b{display:block;font-weight:500}
+.rels{padding:4px 16px 12px}
+.relgroup{padding:8px 0;border-bottom:1px solid var(--page-line);display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px}
+.relgroup:last-of-type{border-bottom:none}
+.relgroup .rt{color:var(--page-muted)}
+.relgroup .rt b{color:var(--page-ink);font-weight:500}
+.relitems{display:flex;flex-direction:column;gap:6px}
+.relitem{display:flex;align-items:center;gap:8px}
+.relitem .glyph{width:20px;height:20px}
+.relitem small{color:var(--page-muted)}
+.addrel{position:relative;padding:10px 0 2px}
+.pop{display:none;position:absolute;top:44px;left:0;z-index:5;width:560px;max-width:calc(100vw - 60px);background:var(--page-surface);border:1px solid var(--page-line);border-radius:6px;box-shadow:0 8px 28px rgb(16 31 46 / 14%);grid-template-columns:230px minmax(0,1fr)}
+.pop.is-open{display:grid}
+.pop h4{margin:0;padding:8px 12px;font-size:12px;color:var(--page-muted);font-weight:500;border-bottom:1px solid var(--page-line)}
+.pop ul{list-style:none;margin:0;padding:4px 0}
+.pop li{padding:6px 12px;display:flex;gap:8px;align-items:center}
+.pop li.is-on{background:var(--page-teal-soft)}
+.pop li small{color:var(--page-muted);margin-left:auto}
+.pop .col2{border-left:1px solid var(--page-line)}
+.pop .done{color:var(--page-muted)}
+.pop .foot{grid-column:1/-1;padding:8px 12px;border-top:1px solid var(--page-line);color:var(--page-muted);font-size:12px}
+.illus{display:inline-block;font-size:11px;color:#7a5b00;background:#fdf6d8;border-radius:3px;padding:0 6px;margin-left:6px;font-weight:400}
+.rail .section{margin-bottom:12px}
+.rail .body{padding:10px 16px}
+.rail ul{margin:0;padding-left:18px}
+.rail li{margin:3px 0}
+.person{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--page-line)}
+.person:last-child{border-bottom:none}
+.person small{color:var(--page-muted)}
+.iri{word-break:break-all}
+
+/* review */
+.rv{padding:16px 20px;max-width:1120px}
+.rvhead{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.rvhead h1{margin:0;font-size:20px;font-weight:600}
+.strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;background:var(--page-surface);border:1px solid var(--page-line);border-radius:4px;margin:14px 0}
+.strip > div{padding:10px 14px;border-right:1px solid var(--page-line)}
+.strip > div:last-child{border-right:none}
+.strip .big{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.strip .lbl{color:var(--page-muted);font-size:12px}
+.ok{color:#0b7d6e}
+.change{background:var(--page-surface);border:1px solid var(--page-line);border-radius:4px;margin-bottom:12px}
+.change > header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--page-line);flex-wrap:wrap}
+.change > header b{font-weight:600}
+.origin{margin-left:auto;font-size:12px;border:1px solid var(--page-line);border-radius:3px;padding:1px 8px;color:var(--page-muted)}
+.origin.lagram{border-color:#b8e8de;background:var(--page-teal-soft);color:var(--page-ink)}
+.diff{display:grid;grid-template-columns:200px minmax(0,1fr);}
+.diff > div{padding:8px 14px;border-bottom:1px solid var(--page-line)}
+.diff > div:nth-last-child(-n+2){border-bottom:none}
+.diff .k{color:var(--page-muted)}
+del{color:var(--page-coral);text-decoration:line-through}
+ins{text-decoration:none;background:var(--page-teal-soft);padding:0 3px;border-radius:2px}
+.warn{display:flex;gap:10px;align-items:flex-start;background:#fdf8e4;border:1px solid #efe0a0;border-radius:4px;padding:10px 14px;margin-bottom:12px}
+.warn b{color:#7a5b00}
+.actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+pre.trig{display:none;margin:0 0 12px;padding:14px;background:var(--page-navy);color:#d8e1ea;border-radius:4px;overflow-x:auto;font-family:var(--page-mono);font-size:12px;line-height:1.55}
+pre.trig.is-open{display:block}
+pre.trig .g{color:#7fd6c9} pre.trig .r{color:#f0a39a} pre.trig .c{color:#8ea3b6}
+
+/* home */
+.home{padding:16px 20px;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:0 20px;max-width:1280px}
+.home > h1{grid-column:1/-1;margin:0;font-size:20px;font-weight:600}
+.home > .lede{grid-column:1/-1;color:var(--page-muted);margin:2px 0 14px}
+.att{list-style:none;margin:0;padding:0}
+.att li{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:12px;align-items:baseline;padding:9px 16px;border-bottom:1px solid var(--page-line)}
+.att li:last-child{border-bottom:none}
+.att.hist li{grid-template-columns:36px minmax(0,1fr) auto}
+.kind{font-size:12px;font-weight:500}
+.kind.rev{color:var(--page-link)} .kind.life{color:#7a5b00} .kind.qual{color:var(--page-coral)}
+.glance{grid-column:1/-1}
+.glancegrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;padding:12px 16px 16px}
+.glancegrid h3{margin:0;font-size:12px;font-weight:600;color:var(--page-muted)}
+.stack{display:flex;height:26px;border-radius:3px;overflow:hidden;margin:8px 0 6px;cursor:pointer}
+.stack span{display:flex;align-items:center;padding:0 7px;font-size:12px;white-space:nowrap;border-right:2px solid var(--page-surface);min-width:0;overflow:hidden}
+.legend{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:var(--page-muted)}
+/* reports */
+.rep{display:grid;grid-template-columns:268px minmax(0,1fr);min-height:calc(100vh - 96px)}
+.replist{background:var(--page-surface);border-right:1px solid var(--page-line);padding:12px 0;overflow:auto}
+.replist h3{margin:14px 16px 4px;font-size:12px;font-weight:600;color:var(--page-muted)}
+.replist h3:first-child{margin-top:0}
+.replist button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:5px 16px;cursor:pointer}
+.replist button:hover{background:var(--page-soft)}
+.replist button.is-on{background:var(--page-teal-soft);box-shadow:inset 3px 0 0 var(--page-teal)}
+.replist .src{display:block;font-size:11px;color:var(--page-muted)}
+.repmain{padding:16px 20px;min-width:0}
+.report{display:none}.report.is-on{display:block}
+.rephead{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.rephead h1{margin:2px 0 0;font-size:20px;font-weight:600}
+.rephead p{margin:6px 0 0;color:var(--page-muted);max-width:72ch}
+.panel{background:var(--page-surface);border:1px solid var(--page-line);border-radius:4px;margin-top:14px}
+.panel .ph{display:flex;gap:16px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--page-line);color:var(--page-muted);font-size:12px;flex-wrap:wrap}
+.panel .ph b{color:var(--page-ink);font-weight:500}
+.finding{margin:0;padding:14px 16px 0;font-size:15px;font-weight:600}
+.srcline{padding:8px 16px 10px;color:var(--page-muted);font-size:12px;border-top:1px solid var(--page-line)}
+.capmap{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:14px 16px 16px}
+.cap{border:1px solid #e9dfa0;border-radius:4px;background:var(--page-l-business)}
+.cap h3{margin:0;padding:10px 12px;font-size:14px;display:flex;gap:8px;align-items:center}
+.cap .supp{background:var(--page-surface);margin:0 8px 8px;border-radius:3px;padding:4px 10px}
+.cap .supp > div{display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--page-line)}
+.cap .supp > div:last-child{border-bottom:none}
+.cap .via{margin-left:auto;font-size:11px;color:var(--page-muted)}
+.cap .gap{color:var(--page-coral);font-weight:500}
+.road{padding:10px 16px 6px;overflow-x:auto}
+.road svg{min-width:176px;width:100%;height:14px;display:block}
+.road .track{stroke:var(--page-line)}
+.road .phase-range{fill:var(--page-teal)}
+.road .phase-point{stroke:var(--page-teal);stroke-width:2}
+.portfolio-plot{overflow-x:auto;padding:8px 16px}
+.portfolio-plot svg{display:block;width:100%;min-width:400px;max-width:650px;background:var(--page-soft);margin-inline:auto}
+.portfolio-plot path{stroke:var(--page-muted);fill:none}
+.portfolio-plot line{stroke:var(--page-line)}
+.portfolio-plot text{fill:var(--page-muted);font-size:14px}
+.portfolio-plot circle{fill:var(--page-teal)}
+.portfolio-plot .point-count{fill:var(--page-surface);font-size:10px;font-weight:650}
+.qa{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--page-line)}
+.qa > div{padding:10px 16px}.qa > div + div{border-left:1px solid var(--page-line)}
+.qa b{display:block;font-size:12px;color:var(--page-muted);font-weight:500;margin-bottom:2px}
+.repactions{display:flex;gap:8px;padding:10px 16px;flex-wrap:wrap;border-top:1px solid var(--page-line)}
+/* diagrams */
+.dg{display:grid;grid-template-columns:230px minmax(0,1fr) 210px;min-height:calc(100vh - 96px)}
+.views,.palette{background:var(--page-surface);padding:12px 0;overflow:auto}
+.views{border-right:1px solid var(--page-line)} .palette{border-left:1px solid var(--page-line)}
+.views h3,.palette h3{margin:12px 16px 4px;font-size:12px;font-weight:600;color:var(--page-muted)}
+.views h3:first-child,.palette h3:first-child{margin-top:0}
+.views a{display:flex;gap:8px;justify-content:space-between;padding:5px 16px;color:var(--page-ink)}
+.views a small{color:var(--page-muted)}
+.views a.is-on{background:var(--page-teal-soft);box-shadow:inset 3px 0 0 var(--page-teal)}
+.views .note{margin:12px 16px 0;color:var(--page-muted);font-size:12px}
+.palette .pi{display:flex;gap:8px;align-items:center;padding:3px 16px}
+.palette .pi .glyph{width:20px;height:20px}
+.palette .rel{padding:2px 16px;color:var(--page-ink)}
+.canvaswrap{min-width:0;display:flex;flex-direction:column}
+.cvbar{display:flex;gap:6px;align-items:center;padding:8px 12px;background:var(--page-surface);border-bottom:1px solid var(--page-line);flex-wrap:wrap}
+.cvbar .lbl{margin-left:auto;font-size:11px;color:var(--page-muted)}
+.canvas{flex:1;overflow:auto;background:#fbfcfe;background-image:radial-gradient(#dde3ec 1px,transparent 1px);background-size:20px 20px;padding:12px}
+.canvas svg{min-width:900px;width:100%;height:auto;display:block}
+.n-strategy{fill:var(--page-l-strategy)} .n-business{fill:var(--page-l-business)} .n-application{fill:var(--page-l-application)} .n-technical{fill:var(--page-l-technical)}
+.cvfoot{padding:6px 12px;font-size:12px;color:var(--page-muted);background:var(--page-surface);border-top:1px solid var(--page-line)}
+@media (max-width: 900px){
+  .home,.glancegrid,.capmap,.qa{grid-template-columns:minmax(0,1fr)}
+  .rep,.dg{grid-template-columns:minmax(0,1fr)} .replist,.views,.palette{display:none}
+  .qa > div + div{border-left:none;border-top:1px solid var(--page-line)}
+}
+@media (max-width: 900px){
+  .inv{grid-template-columns:minmax(0,1fr)} .facets{display:none}
+  .inv .inventory-mobile-filters{display:inline-block}
+  .inv .main{display:contents}
+  .inv>div>*,.inv>.facets{margin-inline:12px}
+  .inv .titlerow{grid-row:1}
+  .inv .toolbar{grid-row:2}
+  .inv .facets.is-open{display:block;grid-row:3;max-height:12rem}
+  .inv .active-filters{grid-row:4}
+  .inv .gridwrap{grid-row:5}
+  .fs{grid-template-columns:minmax(0,1fr)}
+  .nav,.chip:not(.draft){display:none}
+  .strip{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .fields,.diff,.relgroup{grid-template-columns:minmax(0,1fr)}
+}
+</style>
+
+<div class="app">
+  <div class="topbar">
+    <span class="brand"><i></i>Linked.Archi <small>Workspace</small></span>
+    <nav class="nav" aria-label="Main">
+      <a href="#" data-go="home" class="is-on">Home</a>
+      <a href="#" data-go="inventory">Inventory</a>
+      <a href="#" data-go="reports">Reports</a>
+      <a href="#" data-go="diagrams">Diagrams</a>
+      <a href="#">Administration</a>
+    </nav>
+    <div class="jump" role="search">Jump to… <kbd>⌘K</kbd></div>
+    <div class="chips">
+      <span class="chip" title="Model and version">Acme online shop · local</span>
+      <button class="chip draft" data-go="review">Draft · <b>5</b> changes</button>
+      <span class="avatar" aria-label="Jane Doe">JD</span>
+    </div>
+  </div>
+
+  <section class="screen" id="inventory" aria-label="Inventory">
+    <div class="inv">
+      <aside class="facets" aria-label="Filters">
+        <h2 class="facets-title">Filters</h2>
+        <details class="facet" open><summary>Type</summary><div id="facet-type"></div></details>
+        <details class="facet" open><summary>Lifecycle</summary><p class="muted">No lifecycle fields declared.</p></details>
+        <details class="facet" open><summary>Tags</summary><p class="muted">No tag fields declared.</p></details>
+        <details class="facet" open>
+          <summary>Completeness</summary>
+          <p class="muted">No metric supplied.</p>
+        </details>
+        <details class="facet" open>
+          <summary>Findings</summary>
+          <label><input type="checkbox" data-filter="findings"> Information <span class="n" id="facet-findings"></span></label>
+        </details>
+        <details class="facet" open>
+          <summary>Relation</summary>
+          <label><input type="checkbox" data-filter="realization"> Realizes a Service <span class="n" id="facet-realization"></span></label>
+        </details>
+      </aside>
+      <div class="main">
+        <div class="titlerow"><h1>Inventory</h1><span class="count" id="count"></span>
+          <span class="spacer"></span><button class="btn">Saved views</button>
+        </div>
+        <div class="toolbar">
+          <span class="input">Filter by name or ID…</span>
+          <details class="inventory-picker" id="mock-filter-picker">
+            <summary class="btn">Add filter…</summary>
+            <div class="inventory-options">
+              <input class="input" type="search" id="mock-filter-search" aria-label="Find a filter" placeholder="Find a filter">
+              <div id="mock-filter-choices"></div>
+            </div>
+          </details>
+          <span class="spacer"></span>
+          <button class="btn inventory-mobile-filters" id="mock-mobile-filters" aria-expanded="false">Filters</button>
+          <button class="btn">Columns</button>
+          <button class="btn">Select rows</button>
+          <details class="inventory-menu"><summary class="btn">Spreadsheet</summary>
+            <div><button class="btn">Import…</button><button class="btn">Export CSV</button><button class="btn">Export Excel</button></div>
+          </details>
+          <button class="btn primary">New <span data-element-label></span></button>
+        </div>
+        <div class="active-filters" id="active-filters"></div>
+        <div class="gridwrap">
+          <table class="grid" role="grid" aria-label="Inventory">
+            <thead>
+              <tr><th style="width:28px"><input type="checkbox" aria-label="Select all"></th><th>Name</th><th>Type</th><th>Definition</th><th>Completeness</th><th>Views</th><th>Findings</th><th>ID</th></tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div class="gridfoot"><span>Double-click a property cell or press F2 on it to edit your draft.</span><span>Columns come from the types' shapes</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" id="factsheet" aria-labelledby="element-title">
+    <div class="fs">
+      <div class="crumbs"><a href="#" data-go="inventory">Inventory</a> › <span id="element-crumb"></span></div>
+      <div class="fshead">
+        <span id="element-glyph"></span>
+        <div>
+          <h1 id="element-title"></h1>
+          <div class="meta"><span>Type <b id="element-type"></b></span><span>ID <b class="mono" id="element-id"></b></span></div>
+          <div class="headactions">
+            <button class="btn">Change type…</button>
+            <button class="btn" data-go="diagrams">Open in Diagrams</button>
+            <button class="btn" id="copy-iri">Copy IRI</button>
+            <button class="btn ghost" aria-label="More actions">⋯</button>
+          </div>
+        </div>
+        <div class="ring" aria-label="No completeness metric supplied">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <circle cx="18" cy="18" r="15.9" fill="none" stroke="#eef1f7" stroke-width="3.2"/>
+            <text x="18" y="21" text-anchor="middle" font-size="9">—</text>
+          </svg>
+          <div>Completeness</div>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="Details tabs">
+        <a href="#" class="is-on" data-element-label></a><a href="#">Subscriptions</a><a href="#">Comments</a><a href="#">To-dos</a><a href="#">Resources</a><a href="#">History</a>
+        <span class="sep"></span>
+        <a href="#" data-go="diagrams" id="element-views-tab"></a><a href="#">Graph</a><a href="#" id="element-validation-tab"></a><a href="#">RDF</a>
+      </nav>
+      <div>
+        <div id="field-sections"></div>
+        <div class="section">
+          <h2>Lifecycle</h2>
+          <div class="timeline"><p class="muted">No lifecycle fields declared.</p></div>
+        </div>
+        <div class="section">
+          <h2>Relations <span>ArchiMate 4.0 relationship shapes</span></h2>
+          <div class="rels">
+            <div id="element-relations"></div>
+            <div class="addrel">
+              <button class="btn" id="addrel" aria-expanded="false" aria-controls="relpop">+ Add relation</button>
+              <div class="pop" id="relpop" role="dialog" aria-label="Add relation">
+                <div><h4>Relationship types</h4><ul id="relation-types"></ul></div>
+                <div class="col2"><h4>Permitted targets</h4><ul id="relation-targets"></ul></div>
+                <div class="foot">Pairs come from the metamodel's relationship shapes. Existing relations are marked.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="section">
+          <h2>Organisation fields</h2>
+          <div class="body muted">This model uses the bundled metamodel. Organisation fields come from an extension authored in the Metamodel Studio.</div>
+        </div>
+      </div>
+      <aside class="rail">
+        <div class="section"><h2>Completeness</h2><div class="body muted">No metric supplied.</div></div>
+        <div class="section"><h2>Subscriptions</h2><div class="body muted">No subscription fields declared.</div></div>
+        <div class="section"><h2>Where its values come from</h2><div class="body muted">The model records no source for this element.</div></div>
+        <div class="section"><h2>Appears in views</h2><div class="body" id="element-views"></div></div>
+        <div class="section"><h2>IRI</h2><div class="body mono iri" id="element-iri"></div></div>
+      </aside>
+    </div>
+  </section>
+
+  <section class="screen" id="review" aria-label="Review a draft">
+    <div class="rv">
+      <div class="rvhead">
+        <div>
+          <div class="muted">Draft against <b>v7</b> of Acme online shop <span class="illus">illustrative</span></div>
+          <h1>Describe the shop and clarify payment services</h1>
+          <div class="muted">Jane Doe · changes from the workspace and la-gram</div>
+        </div>
+      </div>
+      <div class="strip">
+        <div><div class="big">3</div><div class="lbl">Changed</div></div>
+        <div><div class="big">5</div><div class="lbl">changes</div></div>
+        <div><div class="big ok" id="review-violations"></div><div class="lbl">violations in baseline</div></div>
+        <div><div class="big" id="review-info"></div><div class="lbl">information findings in baseline</div></div>
+        <div><div class="big ok">None</div><div class="lbl">conflicts with v7 · illustrative</div></div>
+      </div>
+      <div class="warn"><b>Information</b><span>Shop server is the only provider of Hosting. Consider redundancy for critical infrastructure services.</span></div>
+      <article class="change">
+        <header><b>Web shop</b><span class="muted">Application Component</span><span class="origin">Workspace · you</span></header>
+        <div class="diff"><div class="k">Name</div><div><del>Web shop</del> → <ins>Online shop</ins></div><div class="k">Definition</div><div><ins>Customer-facing ordering component.</ins></div></div>
+      </article>
+      <article class="change">
+        <header><b>Payments</b><span class="muted">Application Component</span><span class="origin lagram">la-gram · via Git</span></header>
+        <div class="diff"><div class="k">Name</div><div><del>Payments</del> → <ins>Payment processing</ins></div><div class="k">View</div><div>Moved in <ins>How the shop serves its customers</ins> · geometry only</div></div>
+      </article>
+      <article class="change">
+        <header><b>Gift wrapping</b><span class="muted">Service</span><span class="origin">Workspace · you</span></header>
+        <div class="diff"><div class="k">Definition</div><div><ins>Wrap an ordered item as a gift.</ins></div></div>
+      </article>
+      <button class="btn" id="trigbtn" aria-expanded="false" aria-controls="trig">Show the change set as TriG</button>
+      <pre class="trig" id="trig"><span class="c"># Illustrative excerpt: rename only</span>
+@prefix m: &lt;https://example.org/acme/shop/&gt; .
+@prefix skos: &lt;http://www.w3.org/2004/02/skos/core#&gt; .
+
+# Removed TriG
+&lt;https://example.org/acme/shop/graph/semantic&gt; { m:web-shop skos:prefLabel "Web shop"@en . }
+# Added TriG
+&lt;https://example.org/acme/shop/graph/semantic&gt; { m:web-shop skos:prefLabel "Online shop"@en . }</pre>
+      <div class="actions">
+        <button class="btn ghost">Discard draft</button><button class="btn">Download change set</button>
+        <button class="btn">Submit for review</button><button class="btn primary">Publish v8</button>
+      </div>
+      <p class="muted" style="text-align:right">With a local file, the primary action is <b>Save</b>.</p>
+    </div>
+  </section>
+
+  <section class="screen is-on" id="home" aria-label="Home">
+    <div class="home">
+      <h1>Home</h1>
+      <p class="lede" id="model-summary"></p>
+      <div>
+        <div class="section">
+          <h2>Needs your attention</h2>
+          <ul class="att">
+            <li><span class="kind rev">Review</span><span><a href="#" data-go="review">Describe the shop and clarify payment services</a><br><span class="muted">5 changes on 3 elements</span> <span class="illus">illustrative</span></span><span class="muted">today</span></li>
+            <li><span class="kind life">Lifecycle</span><span>No lifecycle fields declared.</span><span></span></li>
+            <li><span class="kind qual">Quality</span><span id="attention-findings"></span><span class="muted">info</span></li>
+            <li><span class="kind qual">Quality</span><a id="attention-orphans" href="#" data-go="reports" data-report="orphans"></a><span class="muted">info</span></li>
+            <li><span class="kind qual">Quality</span><span id="attention-definitions"></span><span class="muted">info</span></li>
+          </ul>
+        </div>
+      </div>
+      <div>
+        <div class="section">
+          <h2>Your inventory</h2>
+          <table class="grid" style="min-width:0">
+            <thead><tr><th data-element-label></th><th>Your subscription</th><th>Completeness</th></tr></thead>
+            <tbody><tr><td colspan="3" class="muted">No subscription fields declared. <a href="#" data-go="inventory">Browse the inventory</a></td></tr></tbody>
+          </table>
+        </div>
+        <div class="section">
+          <h2>Recently published <span class="illus">illustrative</span></h2>
+          <ul class="att hist">
+            <li><span class="mono">v7</span><span>Shop service realization<br><span class="muted">Jane Doe · workspace</span></span></li>
+            <li><span class="mono">v6</span><span>Payment service view<br><span class="muted">Marcus Reid · la-gram, through Git</span></span></li>
+            <li><span class="mono">v5</span><span>Imported canonical shop RDF</span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="section glance">
+        <h2>The model at a glance <span>open the inventory from a bar</span></h2>
+        <div class="glancegrid">
+          <div>
+            <h3 id="glance-domains"></h3><div class="stack" id="domain-counts" data-go="inventory"></div>
+            <div class="legend" id="domain-legend"></div>
+          </div>
+          <div><h3>Lifecycle</h3><p class="muted">No lifecycle fields declared.</p></div>
+          <div><h3>Completeness</h3><p class="muted">No metric supplied.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" id="reports" aria-label="Reports">
+    <div class="rep">
+      <aside class="replist" aria-label="Reports">
+        <h3>ArchiMate 4.0 viewpoints</h3>
+        <button data-rep="capmap" class="is-on"><span id="viewpoint-menu"></span><span class="src">archimate4-viewpoints.ttl</span></button>
+        <div id="viewpoint-list"></div>
+        <h3>Quality</h3>
+        <button data-rep="data-quality">Data quality<span class="src">Loaded SHACL shapes</span></button>
+        <button data-rep="orphans"><span id="orphans-menu"></span><span class="src">core-questions.ttl</span></button>
+        <div id="quality-questions"></div>
+        <h3>Analysis</h3>
+        <button data-rep="capability-report" id="capability-report-menu"></button>
+        <button data-rep="dependency-matrix" id="dependency-matrix-menu"></button>
+        <button data-rep="interface-flow" id="interface-flow-menu"></button>
+        <button data-rep="portfolio">Portfolio</button>
+        <div id="analysis-questions"></div>
+        <h3>Deliverables</h3>
+        <div id="deliverable-list"></div>
+        <h3>Saved reports</h3>
+        <p class="note">No saved reports for this model.</p>
+        <h3>Lifecycle</h3>
+        <button data-rep="roadmap">Lifecycle roadmap</button>
+      </aside>
+      <div class="repmain">
+        <article class="report is-on" id="rep-capmap">
+          <div class="rephead">
+            <div style="min-width:0;flex:1"><div class="muted">Viewpoint · ArchiMate 4.0</div><h1 id="viewpoint-title"></h1><p>Services and the components that realize them.</p></div>
+            <button class="btn">Settings</button><button class="btn">Export ▾</button><button class="btn">Save as…</button>
+          </div>
+          <div class="panel">
+            <div class="ph"><span>Run against <b>local fixture</b></span><span>Overlay <b>realizing components</b> ▾</span><a href="#">Show as a table</a></div>
+            <h2 class="finding" id="service-finding"></h2>
+            <div class="capmap" id="service-cards"></div>
+            <div class="srcline">Source: <code>am4:Realization</code> in the canonical shop RDF</div>
+          </div>
+        </article>
+        <article class="report" id="rep-capability-report">
+          <div class="rephead">
+            <div><h1 id="capability-report-title"></h1><p id="capability-report-description"></p></div>
+          </div>
+          <div class="panel">
+            <div class="ph">Run against <b id="capability-report-model"></b></div>
+            <p class="finding" id="capability-report-empty" role="status"></p>
+            <div class="capmap" id="capability-report-cards"></div>
+          </div>
+        </article>
+        <article class="report" id="rep-dependency-matrix">
+          <div class="rephead">
+            <div><h1 id="dependency-matrix-title"></h1><p id="dependency-matrix-description"></p></div>
+          </div>
+          <div class="panel">
+            <div class="ph">Run against <b id="dependency-matrix-model"></b></div>
+            <div class="gridwrap">
+              <table class="grid" aria-label="Application dependency matrix" style="min-width:0">
+                <thead><tr id="dependency-matrix-columns"></tr></thead>
+                <tbody id="dependency-matrix-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+        <article class="report" id="rep-interface-flow">
+          <div class="rephead"><div><h1 id="interface-flow-title"></h1><p id="interface-flow-description"></p></div></div>
+          <div class="panel">
+            <div class="ph">Run against <b id="interface-flow-model"></b></div>
+            <p class="finding" id="interface-flow-empty" role="status"></p>
+            <div class="gridwrap" id="interface-flow-grid" hidden>
+              <table class="grid" aria-label="Interface flow" style="min-width:0">
+                <thead><tr><th scope="col">Source</th><th scope="col">Flow</th><th scope="col">Target</th></tr></thead>
+                <tbody id="interface-flow-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+        <article class="report" id="rep-data-quality">
+          <div class="rephead"><div style="min-width:0;flex:1"><h1>Data quality</h1><p>SHACL findings for the loaded model.</p></div>
+            <button class="btn" disabled>Download SVG</button><button class="btn" disabled>Download PNG</button>
+          </div>
+          <div class="panel">
+            <div class="ph"><b id="data-quality-model"></b><span id="data-quality-counts"></span></div>
+            <p class="finding" id="data-quality-empty" hidden>No findings for the loaded shapes.</p>
+            <div class="gridwrap" id="data-quality-grid">
+              <table class="grid" aria-label="Validation findings" style="min-width:0">
+                <thead><tr><th scope="col">Severity</th><th scope="col">Resource</th><th scope="col">Finding</th><th scope="col">Shape</th><th scope="col">Resource IRI</th></tr></thead>
+                <tbody id="data-quality-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+        <article class="report" id="rep-portfolio">
+          <div class="rephead"><div><h1>Portfolio</h1></div></div>
+          <div class="panel">
+            <div class="ph"><span>Run against <b id="portfolio-model"></b></span><b id="portfolio-axes" hidden></b></div>
+            <p class="finding" id="portfolio-status" role="status"></p>
+            <div class="portfolio-plot" id="portfolio-plot" hidden></div>
+            <div class="gridwrap" id="portfolio-table" hidden>
+              <table class="grid" aria-label="Portfolio elements" style="min-width:0">
+                <thead><tr><th scope="col">Element</th><th scope="col" id="portfolio-x"></th>
+                  <th scope="col" id="portfolio-y"></th><th scope="col">Element IRI</th></tr></thead>
+                <tbody id="portfolio-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+        <article class="report" id="rep-roadmap">
+          <div class="rephead">
+            <div style="min-width:0;flex:1"><h1>Lifecycle roadmap</h1></div>
+            <button class="btn" disabled>Settings</button><button class="btn" disabled>Export ▾</button><button class="btn" disabled>Save as…</button>
+          </div>
+          <div class="panel">
+            <div class="ph"><span>Run against <b id="roadmap-model"></b></span><b id="roadmap-range" hidden></b></div>
+            <p class="finding" id="roadmap-status" role="status"></p>
+            <div class="road" id="road" hidden>
+              <table class="grid" aria-label="Lifecycle phases" style="min-width:0">
+                <thead><tr><th scope="col">Element</th><th scope="col">Stage</th><th scope="col">Timeline</th>
+                  <th scope="col">Start</th><th scope="col">End</th></tr></thead>
+                <tbody id="roadmap-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+        <article class="report" id="rep-orphans">
+          <div class="rephead">
+            <div style="min-width:0;flex:1"><div class="muted">Model question · core · Quality</div><h1 id="orphans-title"></h1><p id="orphans-description"></p></div>
+            <button class="btn">Download CSV</button><button class="btn">Copy SPARQL</button>
+          </div>
+          <div class="panel">
+            <div class="qa">
+              <div><b>What a row means</b><span id="orphans-answers"></span></div>
+              <div><b>What it does not prove</b><span id="orphans-limit"></span></div>
+            </div>
+            <div class="ph"><span>Run against <b>local fixture</b></span><span><b id="orphan-count"></b> rows</span><span>model <b id="report-model-label"></b></span></div>
+            <h2 class="finding" id="orphan-finding"></h2>
+            <div style="padding:8px 16px 12px">
+              <table class="grid" style="min-width:0">
+                <thead><tr><th data-element-label></th><th>Type</th><th>IRI</th></tr></thead>
+                <tbody><tr><td colspan="3">Every element participates in a relationship.</td></tr></tbody>
+              </table>
+            </div>
+            <div class="repactions"><button class="btn" data-go="inventory">Open in the inventory</button><button class="btn">Render as new view</button><button class="btn">Download .rq</button></div>
+            <div class="srcline">Source: <code>core-questions.ttl</code>, run on the canonical shop RDF</div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" id="diagrams" aria-label="Diagrams">
+    <div class="dg">
+      <aside class="views" aria-label="Views">
+        <h3>Views</h3>
+        <div id="mock-views"></div>
+        <h3>New</h3>
+        <a href="#">New diagram view…</a><a href="#">New catalog view…</a><a href="#">New matrix view…</a>
+        <p class="note">The diagram uses the nodes and bounds saved in the shared RDF.</p>
+      </aside>
+      <div class="canvaswrap">
+        <div class="cvbar">
+          <b id="diagram-title"></b><span class="muted" id="diagram-viewpoint"></span>
+          <button class="btn" aria-label="Zoom out">−</button><button class="btn">Fit</button><button class="btn" aria-label="Actual size">1:1</button><button class="btn" aria-label="Zoom in">+</button>
+          <button class="btn">Edit in la-gram</button>
+        </div>
+        <div class="canvas" id="canvas"></div>
+        <div class="cvfoot" id="diagram-summary"></div>
+      </div>
+      <aside class="palette" aria-label="Palette" id="mock-palette"></aside>
+    </div>
+  </section>
+</div>
+<script src="mock-data.js"></script>
+<script src="mock-ui.js"></script>
+</body>
+</html>

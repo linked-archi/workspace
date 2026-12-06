@@ -1,0 +1,26 @@
+# A local model for the capability map and its supporting elements.
+@prefix m: <https://example.org/acme/capabilities/> .
+@prefix am: <https://meta.linked.archi/archimate4/onto#> .
+@prefix arch: <https://meta.linked.archi/core#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+
+m:model a arch:Model ;
+  skos:prefLabel "Acme capabilities"@en ;
+  vann:preferredNamespaceUri "https://example.org/acme/capabilities/" ;
+  vann:preferredNamespacePrefix "m" ;
+  arch:modelConformsToMetamodel <https://meta.linked.archi/archimate4/metamodel#ArchiMate4> .
+
+m:fulfil-orders a am:Capability ;
+  arch:inModel m:model ;
+  skos:prefLabel "Order fulfilment"@en, "Traitement des commandes"@fr ;
+  am:composedOf m:accept-orders .
+
+m:accept-orders a am:Capability ;
+  arch:inModel m:model ;
+  skos:prefLabel "Order intake"@en, "Prise de commandes"@fr .
+
+m:order-service a am:Service ;
+  arch:inModel m:model ;
+  skos:prefLabel "Order service"@en, "Service de commande"@fr ;
+  am:realizes m:accept-orders .

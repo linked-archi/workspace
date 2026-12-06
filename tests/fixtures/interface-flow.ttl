@@ -1,0 +1,48 @@
+@prefix m: <https://example.org/acme/interface-flow/> .
+@prefix am: <https://meta.linked.archi/archimate4/onto#> .
+@prefix amvp: <https://meta.linked.archi/archimate4/viewpoints#> .
+@prefix arch: <https://meta.linked.archi/core#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+
+m:model a arch:Model ;
+  skos:prefLabel "Acme interface flows"@en ;
+  vann:preferredNamespaceUri "https://example.org/acme/interface-flow/" ;
+  vann:preferredNamespacePrefix "m" ;
+  arch:modelConformsToMetamodel <https://meta.linked.archi/archimate4/metamodel#ArchiMate4> .
+
+m:integration a arch:Diagram, arch:View ;
+  arch:inModel m:model ;
+  arch:viewConformsToViewpoint amvp:ApplicationCooperationViewpoint ;
+  skos:prefLabel "Order integration"@en .
+
+m:orders-api a am:ApplicationInterface ;
+  arch:inModel m:model ;
+  skos:prefLabel "Orders API"@en, "API de commandes"@fr ;
+  am:flowsTo m:dispatch ;
+  am:qualifiedFlow m:create-order, m:cancel-order ;
+  am:serves m:dispatch .
+
+m:dispatch a am:ApplicationComponent ;
+  arch:inModel m:model ;
+  skos:prefLabel "Dispatch"@en, "Expédition"@fr ;
+  am:flowsTo m:orders-api, m:accounting .
+
+m:accounting a am:ApplicationComponent ;
+  arch:inModel m:model ;
+  skos:prefLabel "Accounting"@en .
+
+m:create-order a am:Flow ;
+  arch:inModel m:model ;
+  arch:source m:orders-api ;
+  arch:target m:dispatch ;
+  rdf:reifies <<(m:orders-api am:flowsTo m:dispatch)>> ;
+  skos:prefLabel "Create order"@en, "Création de commande"@fr .
+
+m:cancel-order a am:Flow ;
+  arch:inModel m:model ;
+  arch:source m:orders-api ;
+  arch:target m:dispatch ;
+  rdf:reifies <<(m:orders-api am:flowsTo m:dispatch)>> ;
+  skos:prefLabel "Cancel order"@en, "Annulation de commande"@fr .

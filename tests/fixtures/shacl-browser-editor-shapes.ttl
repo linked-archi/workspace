@@ -1,0 +1,54 @@
+@prefix test: <https://example.org/acme/form-test#> .
+@prefix am4: <https://meta.linked.archi/archimate4/onto#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+test:ApplicationFormShape a sh:NodeShape ;
+    sh:targetClass am4:ApplicationComponent ;
+    sh:property [
+        sh:path test:supportApplication ;
+        sh:name "Support application"@en ;
+        sh:class am4:ApplicationDomainElement ;
+        sh:maxCount 1 ;
+        sh:message "The support application must be an application domain element."@en ;
+    ], [
+        sh:path test:serviceBudget ;
+        sh:name "Service budget"@en ;
+        sh:datatype xsd:decimal ;
+        sh:maxCount 1 ;
+    ], [
+        sh:path test:serviceDetails ;
+        sh:name "Service details"@en ;
+        sh:maxCount 1 ;
+        sh:node [
+            sh:property [
+                sh:path test:contactName ;
+                sh:name "Contact name"@en ;
+                sh:order 1 ;
+                sh:minCount 1 ;
+                sh:maxCount 1 ;
+                sh:datatype rdf:langString ;
+            ], [
+                sh:path test:capacity ;
+                sh:name "Capacity"@en ;
+                sh:order 2 ;
+                sh:maxCount 1 ;
+                sh:datatype xsd:integer ;
+            ], [
+                sh:path test:window ;
+                sh:name "Service window"@en ;
+                sh:order 3 ;
+                sh:maxCount 1 ;
+                sh:node [
+                    sh:property [
+                        sh:path test:starts ;
+                        sh:name "Starts"@en ;
+                        sh:minCount 1 ;
+                        sh:maxCount 1 ;
+                        sh:datatype xsd:date ;
+                    ] ;
+                ] ;
+            ] ;
+        ] ;
+    ] .
