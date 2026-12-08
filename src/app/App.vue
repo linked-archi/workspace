@@ -16,7 +16,7 @@ watch([() => session.revision, () => router.currentRoute.value.name, () => route
     if (screen !== 'review' && !(screen === 'element' && tab === 'validation')) return;
     if (!session.editor?.writable || session.validation) return;
     // Keep visible findings current while allowing a sequence of draft edits to settle (Req 10.1).
-    const timer = setTimeout(() => { if (!session.validation) void session.validate(); }, 120);
+    const timer = setTimeout(() => { if (!session.validation) void session.validate(true); }, 120);
     onCleanup(() => clearTimeout(timer));
   }, { immediate: true });
 

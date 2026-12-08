@@ -12,14 +12,15 @@ for (const type of ['la-ready', 'la-error']) {
 if (config.version) workspace.setAttribute('version', config.version);
 workspace.config = {
   assetBase: new URL('/dist/', location.href).href,
-  getToken: async () => config.token,
+  ...(config.authentication === 'session' ? {} : { getToken: async () => config.token }),
   source: {
     kind: 'platform',
     url: '/api/v1',
     tenantId: config.tenantId,
     modelId: config.modelId,
-    access: config.access,
-    assetManifestUrl: '/platform-assets.json',
-    assetBase: '/pinned/',
+    ...(config.authentication ? { authentication: config.authentication } : {}),
+    ...(config.access ? { access: config.access } : {}),
+    assetManifestUrl: config.assetManifestUrl ?? '/platform-assets.json',
+    assetBase: config.assetBase ?? '/pinned/',
   },
 };

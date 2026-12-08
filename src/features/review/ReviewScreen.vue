@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
+import type { PlatformMergeSide } from '../../sources/model-source';
 
 const session = useSessionStore();
 const { config, t } = useWorkspace();
@@ -11,6 +12,8 @@ const findings = computed(() => session.validation?.results.map(result => ({
 })) ?? []);
 const reviewId = ref('');
 const mergeSource = ref('');
+const resolutionChoices = ref<Partial<Record<string, PlatformMergeSide>>>({});
+const resolutionSides = ['target', 'source'] as const;
 const hostedLocked = computed(() => session.busy || session.stagedEditOpen);
 const mergeSources = computed(() => session.branches.filter(branch => branch.id !== session.activeBranchId));
 const canPreviewMerge = computed(() => !hostedLocked.value && !session.dirty
@@ -19,12 +22,20 @@ const candidateBranch = computed(() => {
   const branchId = session.platformReview?.branchId;
   return session.branches.find(branch => branch.id === branchId)?.name ?? branchId ?? '';
 });
-const canPublish = computed(() => session.capabilities?.publish && !hostedLocked.value && !session.dirty
+const canPublish = computed(() => session.canPublishHosted && !hostedLocked.value && !session.dirty
   && session.platformReview?.state === 'ready' && session.platformReview.branchId === session.activeBranchId
   && !!session.platformReview.candidateSha256
   && !!session.platformReviewDiff);
+const resolutionOptions = computed(() => session.platformResolutionOptions(config.privacy.showContactDetails));
+const resolutionSourceBranch = computed(() => {
+  const id = session.platformReview?.resolution?.sourceBranchId;
+  return session.branches.find(branch => branch.id === id)?.name ?? id ?? '';
+});
+const canStageResolution = computed(() => session.canResolveHostedMerge && !!resolutionOptions.value?.length
+  && resolutionOptions.value.every(group => resolutionChoices.value[group.id] !== undefined));
 
 watch(() => session.activeBranchId, () => { mergeSource.value = ''; });
+watch(() => session.platformReview, () => { resolutionChoices.value = {}; });
 
 function loadReview() {
   if (reviewId.value && !hostedLocked.value) void session.loadPlatformReview(reviewId.value);
@@ -33,18 +44,28 @@ function loadReview() {
 function previewMerge() {
   if (session.canWrite && canPreviewMerge.value) void session.previewPlatformMerge(mergeSource.value);
 }
+
+function stageResolution() {
+  if (!canStageResolution.value || !resolutionOptions.value) return;
+  const choices = resolutionOptions.value.flatMap(({ id }) => {
+    const side = resolutionChoices.value[id];
+    return side ? [{ id, side }] : [];
+  });
+  void session.resolveHostedMerge(choices);
+}
 </script>
 <template>
   <section class="law-screen law-wide">
     <h1 tabindex="-1">{{t('review.title')}}</h1>
     <p class="law-lede">{{t('review.lede')}}</p>
-    <div class="law-actions">
+    <p v-if="session.scoped" role="status">{{t('review.scoped')}}</p>
+    <div v-else class="law-actions">
       <button v-if="session.hosted && session.canWrite" type="button" class="law-primary"
         :disabled="!session.dirty || hostedLocked" @click="session.submitHosted">{{t('review.submitHosted')}}</button>
       <button @click="session.downloadChanges" :disabled="!session.dirty">{{t('review.download')}}</button>
       <button @click="session.discard" :disabled="!session.dirty || session.busy || (session.hosted && session.stagedEditOpen)">{{t('file.discard')}}</button>
     </div>
-    <section v-if="session.hosted" class="law-panel law-stack">
+    <section v-if="session.hosted && !session.scoped" class="law-panel law-stack">
       <h2>{{t('review.platform')}}</h2>
       <form class="law-actions" @submit.prevent="loadReview">
         <label class="law-actions">
@@ -65,20 +86,60 @@ function previewMerge() {
         <button type="submit" :disabled="!canPreviewMerge">{{t('review.previewMerge')}}</button>
       </form>
     </section>
-    <section v-if="session.hosted && session.platformReview" class="law-panel">
+    <section v-if="session.hosted && !session.scoped && session.platformReview" class="law-panel">
       <h2>{{t(`review.platformState.${session.platformReview.state}`)}}</h2>
       <p class="law-muted">{{t('review.target', { branch: candidateBranch, version: session.platformReview.targetVersion })}}</p>
+      <p v-if="session.platformReview.resolution && session.platformReview.sourceVersion" class="law-muted">
+        {{t('review.resolutionSource', { branch: resolutionSourceBranch, version: session.platformReview.sourceVersion })}}
+      </p>
       <div class="law-actions">
         <span>{{t('review.id')}} <code>{{session.platformReview.id}}</code></span>
         <span>{{t('review.origin')}} {{session.platformReview.origin}}</span>
         <span v-if="config.privacy.showContactDetails">{{t('review.author')}} {{session.platformReview.authorId}}</span>
       </div>
+      <p v-if="session.platformReview.resolvedFrom">
+        {{t('review.resolvedFrom', { id: session.platformReview.resolvedFrom })}}
+      </p>
       <p v-if="session.platformReview.candidateSha256">
         {{t('review.candidate')}} <code class="law-iri">{{session.platformReview.candidateSha256}}</code>
       </p>
       <template v-if="session.platformReview.conflicts?.length">
         <h3>{{t('review.conflicts')}}</h3>
-        <ul>
+        <form v-if="resolutionOptions?.length" class="law-stack" @submit.prevent="stageResolution">
+          <p>{{t('review.resolutionInstructions')}}</p>
+          <fieldset v-for="(group, index) in resolutionOptions" :key="group.id" class="law-review-resolution"
+            :disabled="!session.canResolveHostedMerge">
+            <legend>{{t('review.resolutionGroup', { number: index + 1 })}}</legend>
+            <ul>
+              <li v-for="conflictIndex in group.conflictIndexes" :key="conflictIndex">
+                <strong>{{session.platformReview.conflicts[conflictIndex]?.kind}}</strong>
+                <template v-if="config.privacy.showContactDetails">
+                  <code class="law-iri">{{t('review.conflictSubject', { value: session.platformReview.conflicts[conflictIndex]?.subject ?? '' })}}</code>
+                  <code class="law-iri">{{t('review.conflictGraph', { value: session.platformReview.conflicts[conflictIndex]?.graph ?? '' })}}</code>
+                </template>
+              </li>
+            </ul>
+            <div class="law-review-resolution-options">
+              <div v-for="side in resolutionSides" :key="side">
+                <label class="law-review-resolution-option">
+                  <input v-model="resolutionChoices[group.id]" type="radio" :name="group.id" :value="side" required>
+                  {{t(`review.resolutionSide.${side}`)}}
+                </label>
+                <pre v-if="group[side].statements.length" class="law-review-resolution-rdf">{{group[side].statements.join('\n')}}</pre>
+                <p v-else-if="!group[side].hasHiddenContactDetails" class="law-muted">{{t('review.resolutionEmpty')}}</p>
+                <p v-if="group[side].hasHiddenContactDetails" class="law-muted">{{t('review.resolutionContactHidden')}}</p>
+              </div>
+            </div>
+          </fieldset>
+          <p v-if="!session.canResolveHostedMerge && !hostedLocked" class="law-muted">{{t('review.resolutionNeedsTarget')}}</p>
+          <div class="law-actions">
+            <button type="submit" class="law-primary" :disabled="!canStageResolution">{{t('review.stageResolution')}}</button>
+          </div>
+        </form>
+        <p v-if="session.platformReview.state === 'conflicted' && !resolutionOptions?.length" role="status">
+          {{t('review.resolutionUnavailable')}}
+        </p>
+        <ul v-if="!resolutionOptions?.length">
           <li v-for="(conflict, index) in session.platformReview.conflicts" :key="index">
             <strong>{{conflict.kind}}</strong>
             <template v-if="config.privacy.showContactDetails">
@@ -109,13 +170,13 @@ function previewMerge() {
         </div>
       </div>
       <p v-else-if="session.platformReview.state === 'ready'" class="law-muted">{{t('review.candidateUnavailable')}}</p>
-      <p v-if="session.capabilities?.publish && session.platformReview.state === 'ready' && session.platformReview.branchId !== session.activeBranchId"
+      <p v-if="session.canPublishHosted && session.platformReview.state === 'ready' && session.platformReview.branchId !== session.activeBranchId"
         class="law-muted">{{t('review.switchTarget', { branch: candidateBranch })}}</p>
-      <button v-if="session.capabilities?.publish" type="button" class="law-primary" :disabled="!canPublish"
+      <button v-if="session.canPublishHosted" type="button" class="law-primary" :disabled="!canPublish"
         @click="session.publishHosted">{{t('review.publish')}}</button>
     </section>
-    <p v-if="!review">{{t('review.empty')}}</p>
-    <template v-else>
+    <p v-if="!review && !session.scoped">{{t('review.empty')}}</p>
+    <template v-if="review">
       <section v-if="review.changes.length" class="law-panel">
         <h2>{{t('review.byElement')}}</h2>
         <div v-for="change in review.changes" :key="change.subject" class="law-field">
@@ -159,6 +220,6 @@ function previewMerge() {
         </li>
       </ul>
     </section>
-    <details class="law-panel"><summary>{{t('element.rdf')}}</summary><pre>{{session.rdf(config.privacy.showContactDetails)}}</pre></details>
+    <details v-if="!session.scoped" class="law-panel"><summary>{{t('element.rdf')}}</summary><pre>{{session.rdf(config.privacy.showContactDetails)}}</pre></details>
   </section>
 </template>

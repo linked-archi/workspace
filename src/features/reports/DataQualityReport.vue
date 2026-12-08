@@ -56,7 +56,7 @@ const report = computed<ReportData>(() => ({
 
 watch(() => session.validation, value => { if (!value) severity.value = ''; });
 watch(() => session.editor, () => {
-  if (!session.validation) void session.validate();
+  if (!session.validation) void session.validate(true);
 }, { immediate: true });
 
 function downloadCsv() {
@@ -67,10 +67,10 @@ function downloadCsv() {
 <template>
   <section ref="resultImage" class="law-panel law-quality-report">
     <h2>{{ t('reports.dataQuality') }}</h2>
-    <p v-if="!session.editor?.writable" role="status">{{ t('reports.qualityUnavailable') }}</p>
+    <p v-if="!session.editor?.writable" role="status">{{ t(session.scoped ? 'model.scopedValidation' : 'reports.qualityUnavailable') }}</p>
     <template v-else>
       <div class="law-actions">
-        <button type="button" :disabled="session.validating || session.busy" @click="session.validate">
+        <button type="button" :disabled="session.validating || session.busy" @click="session.validate()">
           {{ t('reports.runValidation') }}
         </button>
         <button v-if="config.features.export && rows.length" type="button" :disabled="session.busy" @click="downloadCsv">

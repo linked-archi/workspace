@@ -36,7 +36,8 @@ const element = computed(() => {
 });
 const header = computed(() => session.elementHeader(modelElement.value?.typeIri ?? '', labelLanguage.value));
 const lifecycle = computed(() => session.elementLifecycle(modelElement.value?.typeIri ?? ''));
-const subscriptions = computed(() => session.editor?.writable
+const canReadSemantic = computed(() => session.editor?.writable || (session.scoped && session.hasGraphRole('semantic')));
+const subscriptions = computed(() => canReadSemantic.value
   ? session.elementSubscriptions(modelElement.value?.typeIri ?? '', config.privacy.showContactDetails) : undefined);
 const displayName = computed(() => header.value?.label ?? element.value?.label ?? '');
 const canShowEditors = computed(() => {
@@ -51,6 +52,8 @@ const unknownTypes = computed(() => {
   session.revision;
   return modelElement.value ? session.editor?.unknownTypeIris(modelElement.value.iri) ?? [] : [];
 });
+const canShowFields = computed(() => canShowEditors.value
+  || (session.scoped && canReadSemantic.value && !!modelElement.value && !unknownTypes.value.length));
 const appearance = computed(() => session.typeAppearance(element.value?.typeIri ?? ''));
 const glyph = computed(() => imageUrl(appearance.value.glyph));
 const fillColor = computed(() => {
@@ -65,7 +68,7 @@ const tabs = computed(() => {
   if (subscriptions.value) items.push({ id: 'subscriptions', label: t('element.subscriptions') });
   items.push(...sourceDetailTabs.map(id => ({ id, label: t(`element.${id}`) })));
   items.push({ id: 'views', label: t('element.views') });
-  if (session.editor?.writable) items.push({ id: 'graph', label: t('element.graph') });
+  if (canReadSemantic.value) items.push({ id: 'graph', label: t('element.graph') });
   if (session.editor?.writable) items.push({ id: 'validation', label: t('element.validation') });
   items.push({ id: 'rdf', label: t('element.rdfTab') });
   return items;
@@ -209,7 +212,7 @@ async function remove() {
       </nav>
       <div class="law-fact-columns">
         <div v-if="modelElement" :hidden="activeTab !== 'element'" ref="propertyColumn" class="law-fact-main">
-          <template v-if="canShowEditors">
+          <template v-if="canShowFields">
             <p v-if="session.fields.some(field => field.presentationIssues.length)" class="law-alert">
               {{ t('element.presentationIssue') }}
             </p>
@@ -226,7 +229,7 @@ async function remove() {
             <code v-for="typeIri in unknownTypes" :key="typeIri" class="law-iri">{{ typeIri }}</code>
           </div>
           <DerivationDetails v-if="session.elementDerivation" :derivation="session.elementDerivation" />
-          <ElementLifecycle v-if="session.editor?.writable" :progressions="lifecycle" />
+          <ElementLifecycle v-if="canReadSemantic" :progressions="lifecycle" />
           <ElementRelations v-if="canShowEditors || session.elementRelations.length" :editable="canShowEditors" />
         </div>
         <div v-if="activeTab === 'subscriptions' && subscriptions" class="law-fact-main">
@@ -272,7 +275,7 @@ async function remove() {
           </section>
         </div>
         <aside class="law-fact-rail" :aria-label="t('element.context')">
-          <section v-if="modelElement && session.editor?.writable && activeTab !== 'subscriptions'" class="law-panel">
+          <section v-if="modelElement && canReadSemantic && activeTab !== 'subscriptions'" class="law-panel">
             <h2>{{ t('element.subscriptions') }}</h2>
             <p v-if="!subscriptions" class="law-muted">{{ t('element.noSubscriptionFields') }}</p>
             <p v-else-if="!subscriptions.length" class="law-muted">{{ t('element.noSubscriptions') }}</p>
@@ -287,7 +290,7 @@ async function remove() {
                 {{ source.label }} <code class="law-iri">{{ source.iri }}</code>
               </li>
             </ul>
-            <p v-else class="law-muted">{{ t('element.noSources') }}</p>
+            <p v-else class="law-muted">{{ t(session.hasGraphRole('provenance') ? 'element.noSources' : 'element.scopedSources') }}</p>
           </section>
           <section v-if="modelElement && activeTab !== 'views'" class="law-panel">
             <h2>{{ t('element.appearsInViews') }}</h2>

@@ -143,17 +143,38 @@ export interface PlatformBranch {
   readonly headVersion: string;
 }
 
+export type PlatformMergeSide = 'target' | 'source';
+
+export interface PlatformResolutionChoice {
+  readonly id: string;
+  readonly side: PlatformMergeSide;
+}
+
+export interface PlatformResolutionGroup {
+  readonly id: string;
+  readonly conflictIndexes: readonly number[];
+  readonly target: readonly string[];
+  readonly source: readonly string[];
+}
+
 export interface PlatformReview {
   readonly id: string;
   readonly modelId: string;
   readonly branchId: string;
   readonly targetVersion: string;
+  readonly sourceVersion?: string;
   readonly state: 'ready' | 'conflicted' | 'blocked';
   readonly origin: string;
   readonly authorId: string;
   readonly candidateSha256?: string;
   readonly conflicts?: readonly { kind: string; subject: string; graph: string; predicate?: string }[];
   readonly findings?: readonly { severity?: string; message?: string }[];
+  readonly resolution?: {
+    readonly sourceBranchId: string;
+    readonly sourceHeadVersion: string;
+    readonly groups: readonly PlatformResolutionGroup[];
+  };
+  readonly resolvedFrom?: string;
 }
 
 export interface PlatformReviewInspection {
@@ -162,17 +183,22 @@ export interface PlatformReviewInspection {
   readonly removed?: readonly Quad[];
 }
 
+export type PlatformGraphRole = 'model' | 'semantic' | 'views' | 'provenance';
+
 export interface PlatformBranchSession {
   readonly branch: PlatformBranch;
   readonly assetBundle: { readonly id: string; readonly sha256: string };
+  /** Present when this session exposes a read-only subset of the model's graphs. */
+  readonly visibleGraphRoles?: readonly PlatformGraphRole[];
   branches(): Promise<readonly PlatformBranch[]>;
   review(id: string): Promise<PlatformReviewInspection>;
   publish(review: PlatformReview): Promise<VersionRef>;
   previewMerge(source: PlatformBranch): Promise<PlatformReviewInspection>;
+  resolveMerge?(review: PlatformReview, choices: readonly PlatformResolutionChoice[]): Promise<PlatformReviewInspection>;
 }
 
 export interface OpenModel {
-  /** One complete kernel-backed session; absent for read-only/custom query sources. */
+  /** The kernel-backed model or read-only projection, if available from this source. */
   readonly editor?: EditableModel;
   readonly readOnly?: boolean;
   readonly platform?: PlatformBranchSession;

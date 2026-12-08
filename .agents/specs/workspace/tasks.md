@@ -985,8 +985,33 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
 - [x] 2026-12-06, on kernel `0.1.8` with la-gram's packages from npm: `npm run test:platform` passes on Git and
   RDF4J with la-gram-git `0.1.2` from npm and the same pinned assets `5bfcc619…`. 106 unit tests, 29 host
   checks, mock freshness and 56 `test:interop` checks against la-gram's released web build `0.6.0` pass.
-- [ ] Complete hosted conflict resolution, scope-filtered model opening, versioned asset serving, and
-  the two-client publication journey. Loopback proof uses host-provided bundled assets and principals.
+- [x] 2026-12-07, `make qualify-workspace-oidc WORKSPACE_CHECKOUT=../linked-archi-workspace` passes on Git
+  and RDF4J (Req 1.3, 2.3, 9.4–9.5, 16.2, WD-64). Chromium opens through OIDC on the served host, checks
+  viewer, editor and curator controls, rejects a write missing CSRF, then submits, reviews, publishes
+  and refreshes the exact TriG. The asset pin remains `5bfcc619…`. The stale editor retains its draft;
+  a platform restart preserves the published head, seed bytes and authenticated audit attribution.
+  Typecheck, build, 114 unit tests, 29 host checks and the bearer `test:platform` on both stores pass.
+  The 57-check released browser interoperability suite also passes with la-gram 0.6.0 and Studio 0.2.0.
+- [x] 2026-12-08, the signed-in Workspace opens read-only graph projections on Git and RDF4J (Req 2.3,
+  WD-65). `verify-hosted-oidc.mjs` proves exact filtered quads and digest, fact-sheet RDF, missing diagram
+  geometry, suppressed draft and full export controls, and an unchanged scope after publication and
+  refresh. It also checks refusal when the grant excludes the model graph and continued scoped TriG
+  access. `platform-session.test.ts`, `editor-session.test.ts` and `session-lifecycle.test.ts` cover
+  invalid projections, read-only model guards, access loss on refresh and stale-draft feedback.
+  Typecheck, build, 129 unit tests, 29 host checks, 57 released browser interoperability checks and
+  the bearer `test:platform` on both stores pass. The mock fixture freshness check also passes.
+- [x] 2026-12-08, `make qualify-workspace-oidc WORKSPACE_CHECKOUT=../linked-archi-workspace` verifies hosted
+  conflict resolution on Git and RDF4J (Req 9.5, WD-66). The signed-in browser selects both sides of
+  a same-field conflict in Review. The same signed fixture verifies catalog delete versus edit, exact
+  quads and graph identities, preserved compatible changes, the pinned assets, unchanged branch heads
+  during staging, separate curator publication, and rejection of stale source and target heads.
+  Both parents, the exact published RDF and the resolver's and publisher's audit attribution survive
+  server restart. Unsupported plans remain in Review with instructions to edit a branch and preview again.
+  Typecheck, build, 131 unit tests, 29 CSP host checks, 57 interoperability checks against the
+  released la-gram and Studio builds, the bearer `test:platform` on both stores, and mock freshness pass.
+- [ ] Qualify pinned Workspace delivery and the hosted two-client publication journey. Versioned
+  metamodel asset serving is tracked with W08/F05. The signed-in proof uses host-provided bundled assets
+  and a signed test issuer.
 - [ ] Server-side inventory query (Req 6.8)
 - [ ] History, comments, to-dos and resources (Req 7.6–7.7)
 - [ ] Home: subscriptions, recent changes, drafts and reviews (Req 5.1–5.2)
@@ -1197,6 +1222,20 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
   [VoiceOver table navigation](https://support.apple.com/en-mide/guide/voiceover/vo27958/10/mac/27).
 
 ## Change log
+
+- **2026-12-08. Hosted merge choices (W05, WD-66).** In Review, an editor chooses the target or source
+  for each supported conflict group. The server validates a new candidate under the pinned metamodel.
+  The publication policy checks the new review and a change to either head requires a fresh preview.
+
+- **2026-12-08. Read-only graph scopes (W05, WD-65).** Open an authorized graph subset with its pinned
+  metamodel. Keep permitted facts visible and identify withheld diagram geometry. Refresh can narrow the
+  display and clears a previous view when its scope can no longer be opened. Background validation
+  preserves stale-draft feedback.
+
+- **2026-12-07. Hosted Workspace sign-in (W05, WD-64).** The platform source can use the OIDC session
+  and fresh CSRF values. The server supplies model action flags, and an observed account change prevents
+  use of the open source. Chromium qualification passes on Git and RDF4J with separate editor and curator
+  sessions and exact published RDF.
 
 - **2026-12-06. GitHub migration preparation.** Ported the install, build, unit and host checks to GitHub
   Actions and documented the published inputs for interoperability from a standalone checkout. Qualified

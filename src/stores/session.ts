@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
 import { toWorkspaceError, WorkspaceError } from '../errors';
-import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformReview, PlatformReviewInspection } from '../sources/model-source';
+import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection } from '../sources/model-source';
+import { isPlatformAccessLost } from '../sources/platform-source';
 import type { EditableModel, EditableSnapshot } from '../model/editor-session';
 import type { SessionOpen, SessionSnapshot } from '@linked.archi/la-gram-session';
 import { stagedEditDiff, stagedEditInput } from '../model/staged-edit';
@@ -22,7 +23,8 @@ import { quadKey, type RdfDiff } from '@linked.archi/kernel/rdf-engine/observabl
 import { addNestedResource, nestedField as readNestedField, removeNestedValue, setNestedValues, type NestedTrail } from '../model/nested-forms';
 import type { SparqlResult, ValidationReport, ValidationResult, ValidationSeverity } from '@linked.archi/kernel/rdf-engine/interfaces.js';
 import { type PropertyShape, type RdfValue } from '@linked.archi/kernel/property-shapes';
-import { formatInfo, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
+import { formatInfo, parseModelText, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
+import { snapshotOf } from '@linked.archi/kernel/model-manager/version-history.js';
 import { assetUrl } from '@linked.archi/kernel/metamodel-manager/bundled-assets.js';
 import type { ElementTypeInfo } from '@linked.archi/kernel/metamodel-manager/interfaces.js';
 import { IRI } from '@linked.archi/kernel/model-manager/vocabulary.js';
@@ -65,6 +67,12 @@ export const useSessionStore=defineStore('session',()=>{
   const metamodels=shallowRef<readonly string[]>([]),elementCount=ref<number|null>(null),draftChanges=ref(0),error=shallowRef<WorkspaceError|null>(null);
   const sourceRows=shallowRef<readonly ElementRow[]>([]);
   const hosted = computed(() => openModel.value?.platform !== undefined);
+  const visibleGraphRoles = computed(() => openModel.value?.platform?.visibleGraphRoles);
+  const scoped = computed(() => visibleGraphRoles.value !== undefined);
+  const canPublishHosted = computed(() => !scoped.value && capabilities.value?.publish === true);
+  function hasGraphRole(role: PlatformGraphRole): boolean {
+    return visibleGraphRoles.value?.includes(role) ?? true;
+  }
   const branches = shallowRef<readonly PlatformBranch[]>([]);
   const activeBranchId = computed(() => openModel.value?.platform?.branch.id ?? '');
   const platformReview = shallowRef<PlatformReview>();
@@ -92,7 +100,7 @@ export const useSessionStore=defineStore('session',()=>{
   const viewDrafts = new WeakMap<ViewDraft, DraftTarget>();
   const stagedEdit = shallowRef<{ input: SessionOpen; target: DraftTarget }>();
   const stagedEditOpen = computed(() => !!stagedEdit.value);
-  const editor=computed(()=>openModel.value?.editor),canWrite=computed(()=>capabilities.value?.write!=='none' && capabilities.value!==null && !openModel.value?.readOnly && (editor.value?.writable??true));
+  const editor=computed(()=>openModel.value?.editor),canWrite=computed(()=>capabilities.value?.write!=='none' && capabilities.value!==null && !openModel.value?.readOnly && !scoped.value && (editor.value?.writable??true));
   const canSaveInventoryCatalog = computed(() => !!editor.value && canWrite.value);
   const savedInventoryViews = shallowRef<readonly SavedInventoryView[]>([]);
   const activeInventoryViewId = ref('');
@@ -547,7 +555,8 @@ export const useSessionStore=defineStore('session',()=>{
     }
     if (opened === openModel.value) return;
 
-    const storage = draftStorageForSource(owner);
+    const projection = opened.platform?.visibleGraphRoles !== undefined;
+    const storage = projection ? undefined : draftStorageForSource(owner);
     pending.add(opened);
     try {
       const [pins, initial, assets, offeredBranches] = await Promise.all([
@@ -558,7 +567,8 @@ export const useSessionStore=defineStore('session',()=>{
       ]);
       if (!isCurrent(request)) return;
       const nextKey = recoveryKey(opened, pins, assets);
-      const savedDraft = opened.editor?.writable && !opened.readOnly ? await storage(nextKey).catch(() => undefined) : undefined;
+      const savedDraft = storage && opened.editor?.writable && !opened.readOnly
+        ? await storage(nextKey).catch(() => undefined) : undefined;
       if (!isCurrent(request)) return;
       const previous = openModel.value;
       if (previous?.editor?.dirty) throw new Error('Save or discard the current draft before opening another file.');
@@ -570,14 +580,18 @@ export const useSessionStore=defineStore('session',()=>{
       branches.value = offeredBranches ?? [];
       platformReview.value = undefined;
       platformReviewDiff.value = undefined;
+      if (projection) {
+        submittedChange.value = undefined;
+        notice.value = '';
+      }
       metamodels.value = pins;
       sourceRows.value = initial?.items ?? [];
       elementCount.value = initial?.total ?? null;
       selected.value = '';
       clearInventoryFilters();
       inventoryView.value = defaultInventoryView();
-      setSavedInventoryViewScope(owner, opened.ref.iri);
-      savedReportScope.value = opened.editor
+      setSavedInventoryViewScope(projection ? undefined : owner, opened.ref.iri);
+      savedReportScope.value = opened.editor && !projection
         ? { assets, reports: savedReportsForModel(owner, opened.ref.iri) }
         : undefined;
       assetPin = assets;
@@ -960,7 +974,38 @@ export const useSessionStore=defineStore('session',()=>{
     const owner = source;
     if (!owner || stopped) return;
     const request = ++openRequest;
-    await attach(await owner.open(ref), request, owner);
+    try {
+      const offered = await owner.capabilities();
+      if (!isCurrent(request)) return;
+      await attach(await owner.open(ref), request, owner);
+      if (isCurrent(request)) capabilities.value = offered;
+    } catch (failure) {
+      if (!isCurrent(request) || !isPlatformAccessLost(failure)) throw failure;
+      const previous = openModel.value;
+      unsubscribe?.();
+      unsubscribe = undefined;
+      openModel.value = null;
+      capabilities.value = null;
+      branches.value = [];
+      platformReview.value = undefined;
+      platformReviewDiff.value = undefined;
+      submittedChange.value = undefined;
+      notice.value = '';
+      models.value = [];
+      metamodels.value = [];
+      selected.value = '';
+      sourceRows.value = [];
+      elementCount.value = null;
+      draftChanges.value = 0;
+      clearInventoryFilters();
+      setSavedInventoryViewScope();
+      savedReportScope.value = undefined;
+      recovery.value = undefined;
+      draftStorage = undefined;
+      updateValidation();
+      fail(failure);
+      if (previous) await release(previous);
+    }
   }
   async function switchBranch(id: string) {
     const model = openModel.value;
@@ -1006,7 +1051,7 @@ export const useSessionStore=defineStore('session',()=>{
   }
   async function loadPlatformReview(id: string) {
     const model = openModel.value;
-    if (!model?.platform || busy.value || stagedEditOpen.value) return;
+    if (!model?.platform || scoped.value || busy.value || stagedEditOpen.value) return;
     await act(async () => {
       platformReview.value = undefined;
       platformReviewDiff.value = undefined;
@@ -1024,12 +1069,46 @@ export const useSessionStore=defineStore('session',()=>{
       showPlatformReview(await platform.previewMerge(sourceBranch), model);
     });
   }
+  const canResolveHostedMerge = computed(() => {
+    const model = openModel.value;
+    const review = platformReview.value;
+    return !!model?.platform?.resolveMerge && review?.state === 'conflicted' && !!review.resolution &&
+      review.branchId === model.platform.branch.id && review.targetVersion === model.base.id &&
+      model.base.id === model.platform.branch.headVersion && capabilities.value?.write === 'propose' &&
+      canWrite.value && !dirty.value && !busy.value && !stagedEditOpen.value;
+  });
+  function platformResolutionOptions(showContactDetails: boolean) {
+    const model = editor.value;
+    const resolution = platformReview.value?.resolution;
+    if (!model || !resolution || scoped.value) return;
+    const visible = (lines: readonly string[]) => {
+      const statements = parseModelText(lines.join('\n'), 'application/n-triples');
+      const allowed = showContactDetails ? statements : withoutContactDetails(model, statements);
+      return { statements: snapshotOf(allowed), hasHiddenContactDetails: allowed.length < statements.length };
+    };
+    try {
+      return resolution.groups.map(group => ({
+        id: group.id, conflictIndexes: group.conflictIndexes,
+        target: visible(group.target), source: visible(group.source),
+      }));
+    } catch { return undefined; }
+  }
+  async function resolveHostedMerge(choices: readonly PlatformResolutionChoice[]) {
+    const model = openModel.value;
+    const platform = model?.platform;
+    const resolveMerge = platform?.resolveMerge;
+    const review = platformReview.value;
+    if (!model || !resolveMerge || !review || !canResolveHostedMerge.value) return;
+    await act(async () => {
+      showPlatformReview(await resolveMerge.call(platform, review, choices), model);
+    });
+  }
   async function publishHosted() {
     const model = openModel.value;
     const platform = model?.platform;
     const review = platformReview.value;
     if (!model || !platform || review?.state !== 'ready' || review.branchId !== platform.branch.id ||
-        !platformReviewDiff.value || !capabilities.value?.publish || dirty.value || busy.value || stagedEditOpen.value) return;
+        !platformReviewDiff.value || !canPublishHosted.value || dirty.value || busy.value || stagedEditOpen.value) return;
     await act(async () => {
       const version = await platform.publish(review);
       if (stopped || openModel.value !== model) return;
@@ -1037,14 +1116,16 @@ export const useSessionStore=defineStore('session',()=>{
       await reopenBranch(model.ref);
     });
   }
-  async function validate() {
+  async function validate(background = false) {
     const model = editor.value;
-    if (!model?.writable) return;
+    if (!model?.writable || scoped.value) return;
     const revision = model.dataRevision;
     if (validationRun.value?.model === model && validationRun.value.revision === revision) return validationRun.value.done;
-    actionError.value = '';
+    // Review can start validation while a hosted proposal is reporting a stale base.
+    if (!background) actionError.value = '';
     const done = model.validate().catch(error => {
-      if (editor.value === model) actionError.value = error instanceof Error ? error.message : String(error);
+      if (editor.value === model && (!background || !actionError.value))
+        actionError.value = error instanceof Error ? error.message : String(error);
       return undefined;
     }).finally(() => {
       if (editor.value === model) updateValidation(model.report);
@@ -1053,7 +1134,7 @@ export const useSessionStore=defineStore('session',()=>{
     validationRun.value = { model, revision, done };
     return done;
   }
-  function downloadChanges(){if(editor.value)download(editor.value.changeSet(`urn:uuid:${crypto.randomUUID()}`),'changes.trig','application/trig');}
+  function downloadChanges(){if(editor.value && !scoped.value)download(editor.value.changeSet(`urn:uuid:${crypto.randomUUID()}`),'changes.trig','application/trig');}
   async function exportCsv(filename: 'inventory.csv' | 'report.csv' | 'data-quality.csv' | 'lifecycle-roadmap.csv' | 'portfolio.csv',
     table: readonly (readonly string[])[]) {
     await act(async () => {
@@ -1102,7 +1183,7 @@ export const useSessionStore=defineStore('session',()=>{
     revision.value;
     return editor.value?.views.getMembers(view) ?? [];
   }
-  function rdf(showContactDetails: boolean) { revision.value; return editor.value?.inspectionRdf(showContactDetails) ?? ''; }
+  function rdf(showContactDetails: boolean) { revision.value; return scoped.value ? '' : editor.value?.inspectionRdf(showContactDetails) ?? ''; }
   function review(showContactDetails: boolean) {
     revision.value;
     return dirty.value ? editor.value?.review(showContactDetails) : undefined;
@@ -1161,6 +1242,7 @@ export const useSessionStore=defineStore('session',()=>{
     elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, privateFinding,
     prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
     elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
-    hosted,branches,activeBranchId,platformReview,platformReviewDiff,submittedChange,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
+    hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,submittedChange,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
+    canResolveHostedMerge,platformResolutionOptions,resolveHostedMerge,
     start,stop,fail,whenStarted:()=>started,act,importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
 });

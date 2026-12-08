@@ -20,12 +20,17 @@ The intended product:
 
 ## Status
 
-**Platform editing is available for local integration (W05).** Select a branch, submit a draft to Review, and
+**Platform editing supports hosted sign-in (W05).** Select a branch, submit a draft to Review, and
 open a review by ID to inspect its candidate. A curator can publish the reviewed RDF, and another session can
-refresh to its version. The host supplies identity and the version's pinned assets. [Platform source setup](docs/embedding.md#platform-source)
+refresh to its version. The hosted source uses the platform's same-origin session and permissions. The host
+serves the version's pinned assets. Graph-scoped versions with visible model metadata open for read-only
+inspection. Review can stage a hosted merge resolution from server-provided branch choices.
+[Platform source setup](docs/embedding.md#platform-source)
 
-Use `npm run test:platform` after building the workspace and the platform JAR. The check uses Java 25,
-Docker and the built la-gram-git CLI with its assets, and runs against disposable Git and RDF4J stores.
+Build the Workspace, then run `make qualify-workspace-oidc WORKSPACE_CHECKOUT=../linked-archi-workspace`
+in the sibling platform checkout to exercise hosted sign-in, review and publication on Git and RDF4J.
+The bearer-host check remains available via `npm run test:platform` after building the platform JAR
+and providing the la-gram-git CLI with its assets. Both qualifications use Java 25 and Docker.
 
 **Local RDF editing and bidirectional la-gram handoff work.** The standalone demo opens the canonical
 ArchiMate 4.0 shop model. Inventory, element fields, permitted relationships, validation, changes, undo/redo,

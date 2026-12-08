@@ -120,8 +120,9 @@ K02a/K02b are stages of the existing K02 ticket; references to K02 in other repo
 
 W05 opens, edits, reviews and reloads a pinned platform model against both Git and RDF4J.
 It passes on the released kernel `0.1.8`, la-gram `0.6.0` packages and la-gram-git `0.1.2`.
-The B exit requires the hosted identity and Git delivery workflow, conflict resolution and the
-outstanding W05 checks. See the [W05 evidence](tasks.md#w05-platform-source).
+The signed-in Workspace opens read-only graph projections and lets authorized editors stage merge
+choices for review on both stores. The B exit still requires hosted Git delivery, pinned host delivery
+and the two-client publication journey. See the [W05 evidence](tasks.md#w05-platform-source).
 
 ## Tickets
 
@@ -237,8 +238,8 @@ in both tools. W05 and F05 own hosted asset persistence and serving.
    and verify a clean clone with the same pins. [Shared migration checklist](https://github.com/linked-archi/platform/blob/main/docs/plan.md#github-migration)
 3. **Continue Phase B with F04.** Use both stores and the deployed release artifacts for a workspace
    fact-sheet edit, la-gram diagram edit, reviewed merge, outbound Git publication and exact reload
-   in both apps. Finish hosted identity and authorization, provenance, scope-filtered opening, conflict
-   resolution and pinned workspace hosting before claiming B. [Platform sequence](https://github.com/linked-archi/platform/blob/main/docs/plan.md#next-editing-track-work)
+   in both apps. Qualify these flows with the hosted identity, provenance, graph scopes, merge review
+   and pinned Workspace build. [Platform sequence](https://github.com/linked-archi/platform/blob/main/docs/plan.md#next-editing-track-work)
 4. **Finish hosted Phase C.** Verify hosted diagrams, shared reports, reviewed import publication and
    versioned assets through W05/F05. Confirm a Studio-authored field in both tools on the same hosted pin.
 5. **Run W03 scroll qualification after server work.** Retest the 10,000-element benchmark on the

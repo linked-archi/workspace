@@ -34,7 +34,14 @@ import { comparePropertyShapes, propertyShapesForType, termOf, valueOf, type Rdf
 import { contactPaths, isContactAddress, isContactField, withoutContactDetails } from './contact-details';
 import { createViewFromPlan } from './view-draft';
 
-export interface ModelOptions { assetBase?: string; assetSource?: AssetSource; assetMode?: AssetMode; locale?: string; software?: { iri: string; name: string; version?: string } }
+export interface ModelOptions {
+  assetBase?: string;
+  assetSource?: AssetSource;
+  assetMode?: AssetMode;
+  locale?: string;
+  software?: { iri: string; name: string; version?: string };
+  readOnlyProjection?: { modelIri: string };
+}
 export interface EditStep extends RdfDiff { label: string }
 export interface EditableSnapshot { model: string; text: string; format: ModelFormat; base: string[]; current: string[]; metamodels: string[]; assets: Record<string,string> }
 const CORE = 'https://meta.linked.archi/core#';
@@ -84,7 +91,7 @@ export class EditableModel {
   name = 'model.ttl';
   originalFile?: Readonly<{ text: string; name: string; format: ModelFormat; bytes?: Blob }>;
   report?: ValidationReport;
-  private unavailableModelIri?: string;
+  private unadoptedModelIri?: string;
   private metamodelPins: string[] = [];
   private readonly metamodelLoads = new Map<string, { asset?: LoadedMetamodel; error?: string }>();
   private core: Partial<Record<BundledAssetRole,string[]>> = {};
@@ -127,6 +134,8 @@ export class EditableModel {
     });
   }
   static async open(text: string, name = 'model.ttl', options: ModelOptions = {}): Promise<EditableModel> {
+    const projection = options.readOnlyProjection;
+    if (projection && !options.assetSource) throw new Error('A scoped model requires a pinned metamodel source.');
     const model = new EditableModel(new ObservableRdfStore(await OxigraphRdfStore.create()), options);
     try {
     const mediaType = detectFormat(null, name);
@@ -135,9 +144,21 @@ export class EditableModel {
     const inputGraphs = inspectInput(text, mediaType);
     model.io.load(text, mediaType); model.name = name; model.format = format.id;
     const before = model.snapshot();
-    const declarations = [T.modelConformsToMetamodel, nn(IRI.legacyConformsToMetamodel)].flatMap(predicate =>
-      model.store.getQuads(null, predicate, null, MODEL_GRAPH).flatMap(q => q.object.termType === 'NamedNode' ? [q.object.value] : []),
-    );
+    if (projection) {
+      const identities = model.store.getQuads(null, T.rdfType, T.Model, MODEL_GRAPH);
+      if (identities.length !== 1 || identities[0]?.subject.termType !== 'NamedNode' ||
+          identities[0].subject.value !== projection.modelIri) {
+        throw new Error('The scoped RDF does not identify the requested model.');
+      }
+      model.unadoptedModelIri = projection.modelIri;
+    }
+    const declarationSubject = projection ? nn(projection.modelIri) : null;
+    const declarationTerms = [T.modelConformsToMetamodel, nn(IRI.legacyConformsToMetamodel)].flatMap(predicate =>
+      model.store.getQuads(declarationSubject, predicate, null, MODEL_GRAPH).map(q => q.object));
+    if (projection && declarationTerms.some(term => term.termType !== 'NamedNode')) {
+      throw new Error('The scoped model contains an invalid metamodel declaration.');
+    }
+    const declarations = declarationTerms.flatMap(term => term.termType === 'NamedNode' ? [term.value] : []);
     model.metamodelPins = declarations.length ? [...new Set(declarations)] : [DEFAULT_METAMODEL.metamodelIri];
     model.core = await model.loader.loadCoreAssets();
     for (const asset of BUNDLED_ASSETS) {
@@ -148,14 +169,14 @@ export class EditableModel {
     for (const iri of model.metamodelPins) await model.loadMetamodel(iri);
     if (model.writable) {
       model.session.adopt({ fallbackLabel: name, metamodelIris: model.metamodelPins });
-    } else {
+    } else if (!projection) {
       // Adoption repairs memberships, reifiers and geometry using the loaded classes. A partial
       // metamodel cannot determine those repairs. Keep the input data and export bytes untouched.
       model.originalFile = { text, name, format: format.id };
-      model.unavailableModelIri = findModelIri(model.store);
-      if (!model.unavailableModelIri) {
+      model.unadoptedModelIri = findModelIri(model.store);
+      if (!model.unadoptedModelIri) {
         const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(before.join('\n')));
-        model.unavailableModelIri = 'urn:sha256:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+        model.unadoptedModelIri = 'urn:sha256:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
       }
     }
     // ModelIO accepts Linked.Archi partitions, not arbitrary RDF datasets. Refuse graph loss explicitly.
@@ -172,6 +193,8 @@ export class EditableModel {
     model.store.giveAll();
     model.base = model.snapshot();
     model.normalization = diffSnapshots(before, model.base);
+    // Adoption and edit provenance never run on a graph-scoped projection.
+    if (projection) return model;
     model.store.setStamper(diff => model.provenance.stamp(diff));
     model.unsubscribe = model.store.subscribe(change => {
       model.validationRevision++;
@@ -187,15 +210,19 @@ export class EditableModel {
     return model;
     } catch (error) { model.dispose(); throw error; }
   }
-  get iri(): string { return this.session.modelIri ?? this.unavailableModelIri!; }
-  get label(): string { return this.iri === this.unavailableModelIri && this.iri.startsWith('urn:sha256:') ? this.name : this.labelOf(this.iri); }
+  get iri(): string { return this.session.modelIri ?? this.unadoptedModelIri!; }
+  get label(): string { return this.iri === this.unadoptedModelIri && this.iri.startsWith('urn:sha256:') ? this.name : this.labelOf(this.iri); }
   metamodelIris(): string[] { return [...this.metamodelPins]; }
   metamodelLoad(iri: string) { return this.metamodelLoads.get(iri); }
   editingAssets(): Array<[string, AssetDocument]> { return [...this.assetDocuments]; }
   get locale(): string { return this.options.locale ?? 'en'; }
   get dataRevision(): number { return this.contentRevision; }
   get dirty(): boolean { const d=this.changes(); return d.added.length+d.removed.length>0; }
-  get writable(): boolean { return this.errors.length === 0; }
+  get writable(): boolean { return !this.options.readOnlyProjection && this.errors.length === 0; }
+
+  private assertCompleteModel(): void {
+    if (this.options.readOnlyProjection) throw new Error('A complete model is required for this operation.');
+  }
   subscribe(fn: () => void): () => void { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   contents() {
     if (!this.contentsCache) {
@@ -337,6 +364,7 @@ export class EditableModel {
   }
 
   inspectionRdf(showContactDetails: boolean): string {
+    this.assertCompleteModel();
     return showContactDetails ? this.serialize('turtle') : this.io.serializeQuads(withoutContactDetails(this, modelQuads(this.store)), this.iri);
   }
 
@@ -372,11 +400,13 @@ export class EditableModel {
     if (iri !== this.iri && !this.store.getQuads(nn(iri),T.inModel,nn(this.iri),DataFactory.defaultGraph() as unknown as NamedNode).length) throw new Error('The resource does not belong to this model.');
   }
   private assertEditableElement(iri: string): void {
+    this.assertCompleteModel();
     this.assertConcept(iri);
     if (!this.writable) throw new Error('Load all declared metamodels before editing.');
     if (!this.canEditElement(iri)) throw new Error('The selected element type has no supported editor.');
   }
   edit<T>(label: string, fn: () => T): T {
+    this.assertCompleteModel();
     if (!this.writable) throw new Error('Load all declared metamodels before editing.');
     const before = this.snapshot();
     try {
@@ -485,11 +515,12 @@ export class EditableModel {
     if (!this.canRemoveRelationship(iri)) throw new Error('This relationship cannot be removed with the loaded metamodels.');
     this.edit('Remove relationship', () => this.relationships.deleteRelationship(iri));
   }
-  undo(): void { const step=this.history.pop();if(step){this.store.applyDiff(step,true);this.future.push(step); for(const fn of this.listeners) fn();} }
-  redo(): void { const step=this.future.pop();if(step){this.store.applyDiff(step,false);this.history.push(step); for(const fn of this.listeners) fn();} }
+  undo(): void { this.assertCompleteModel(); const step=this.history.pop();if(step){this.store.applyDiff(step,true);this.future.push(step); for(const fn of this.listeners) fn();} }
+  redo(): void { this.assertCompleteModel(); const step=this.future.pop();if(step){this.store.applyDiff(step,false);this.history.push(step); for(const fn of this.listeners) fn();} }
   private replace(lines: string[]): void { this.store.applyDiff({removed:modelQuads(this.store),added:quadsOf(lines)}); }
-  discard(): void { this.replace(this.base);this.history.length=0;this.future.length=0;this.provenance.endActivity(); for(const fn of this.listeners) fn(); }
+  discard(): void { this.assertCompleteModel(); this.replace(this.base);this.history.length=0;this.future.length=0;this.provenance.endActivity(); for(const fn of this.listeners) fn(); }
   serialize(format=this.format): string {
+    this.assertCompleteModel();
     if (format === 'json-ld' && modelQuads(this.store).some(q => q.object.termType === 'Quad' || q.subject.termType === 'Quad')) {
       throw new Error('JSON-LD cannot preserve RDF triple terms. Save as Turtle, TriG, N-Triples, N-Quads or RDF/XML.');
     }
@@ -503,14 +534,16 @@ export class EditableModel {
     }
     return text;
   }
-  markSaved(): void { this.base=this.snapshot();this.history.length=0;this.future.length=0;this.provenance.endActivity();for(const fn of this.listeners) fn(); }
+  markSaved(): void { this.assertCompleteModel(); this.base=this.snapshot();this.history.length=0;this.future.length=0;this.provenance.endActivity();for(const fn of this.listeners) fn(); }
   checkpoint(): EditableSnapshot { return {model:this.iri,text:this.serialize('trig'),format:this.format,base:this.base,current:this.snapshot(),metamodels:this.metamodelIris(),assets:{...this.assetDigests}}; }
   recover(checkpoint: EditableSnapshot): void {
+    this.assertCompleteModel();
     if(checkpoint.model!==this.iri || JSON.stringify(checkpoint.base)!==JSON.stringify(this.base) || JSON.stringify(checkpoint.metamodels)!==JSON.stringify(this.metamodelIris()) || JSON.stringify(Object.entries(checkpoint.assets ?? {}).sort())!==JSON.stringify(Object.entries(this.assetDigests).sort())) throw new Error('The saved draft belongs to a different base version or metamodel assets.');
     const diff=diffSnapshots(this.base,checkpoint.current);
     this.edit('Recover draft',()=>this.store.withoutStamps(()=>this.store.applyDiff({removed:quadsOf(diff.removed),added:quadsOf(diff.added)})));
   }
   changeSet(id: string): string {
+    this.assertCompleteModel();
     return serializeChangeSet(this.changes(),id);
   }
 
@@ -539,6 +572,7 @@ export class EditableModel {
   }
 
   async validate(): Promise<ValidationReport | undefined> {
+    this.assertCompleteModel();
     if (!this.writable) throw new Error('Load all declared metamodels before validating.');
     const validator = this.validator ??= this.startValidation();
     const revision = this.validationRevision;
@@ -554,6 +588,7 @@ export class EditableModel {
   }
 
   async validateProposal(diff: RdfDiff): Promise<{ before: ValidationReport; after: ValidationReport }> {
+    this.assertCompleteModel();
     if (!this.writable) throw new Error('Load all declared metamodels before validating.');
     const baseline = modelQuads(this.store);
     const remove = new Set(diff.removed.map(quadKey));

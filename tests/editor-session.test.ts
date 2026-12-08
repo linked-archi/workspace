@@ -49,6 +49,75 @@ describe('the workspace editable session',()=>{
     }
   });
 
+  it('projects only asserted scoped RDF without adopting, repairing or exporting the model', async () => {
+    const text = `
+      @prefix arch: <https://meta.linked.archi/core#> .
+      @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+      @prefix am: <${AM}> .
+      @prefix m: <${ROOT}> .
+      @prefix g: <${ROOT}graph/> .
+      g:model {
+        m:model a arch:Model ; skos:prefLabel "Scoped shop"@en ;
+          arch:modelConformsToMetamodel <https://meta.linked.archi/archimate4/metamodel#ArchiMate4> .
+      }
+      g:semantic {
+        m:payments a am:ApplicationComponent ; skos:prefLabel "Scoped payments"@en ;
+          am:realizes m:service .
+        m:service a am:Service .
+        m:viewscope a arch:Diagram, arch:View ; skos:prefLabel "Scoped diagram"@en .
+      }
+    `;
+    const asserted = snapshotOf(parseModelText(text, 'application/trig'));
+    const model = await EditableModel.open(text, 'scoped.trig', {
+      assetSource: new BundledAssetSource(),
+      readOnlyProjection: { modelIri: ROOT + 'model' },
+    });
+    try {
+      expect(model.errors).toEqual([]);
+      expect(model.iri).toBe(ROOT + 'model');
+      expect(model.label).toBe('Scoped shop');
+      expect(model.writable).toBe(false);
+      expect(model.originalFile).toBeUndefined();
+      expect(model.metamodelIris()).toEqual(['https://meta.linked.archi/archimate4/metamodel#ArchiMate4']);
+      expect(model.contents().elements.find(element => element.iri === ROOT + 'payments')).toMatchObject({
+        label: 'Scoped payments', typeLabel: 'Application Component',
+      });
+      expect(model.fields(ROOT + 'payments').find(field => field.path.endsWith('prefLabel'))?.label).toBe('Name');
+      expect(model.contents().views.map(view => view.label)).toEqual(['Scoped diagram']);
+      expect(model.views.getNodes(ROOT + 'viewscope')).toEqual([]);
+      expect(model.contents().relationships).toEqual([]);
+      const element = parseModelText(model.elementRdf(ROOT + 'payments', false), 'text/turtle');
+      expect(snapshotOf(element)).toEqual(snapshotOf(parseModelText(text, 'application/trig')
+        .filter(quad => quad.subject.value === ROOT + 'payments')));
+      expect(() => model.rename(ROOT + 'payments', 'Changed')).toThrow(/complete model/);
+      expect(() => model.discard()).toThrow(/complete model/);
+      expect(() => model.serialize('trig')).toThrow(/complete model/);
+      expect(() => model.inspectionRdf(false)).toThrow(/complete model/);
+      expect(() => model.checkpoint()).toThrow(/complete model/);
+      expect(() => model.changeSet('urn:test:scope')).toThrow(/complete model/);
+      await expect(model.validate()).rejects.toThrow(/complete model/);
+      await expect(model.validateProposal({ added: [], removed: [] })).rejects.toThrow(/complete model/);
+      expect(model.normalization).toEqual({ added: [], removed: [] });
+      expect(model.snapshot()).toEqual(asserted);
+      expect(model.dirty).toBe(false);
+    } finally {
+      model.dispose();
+    }
+  });
+
+  it('requires the scoped RDF to identify the model supplied by the platform', async () => {
+    const assetSource = new BundledAssetSource();
+    const fetch = vi.spyOn(assetSource, 'fetch');
+    const options = { assetSource, readOnlyProjection: { modelIri: ROOT + 'model' } };
+    const wrongIdentity = `
+      <${ROOT}graph/model> {
+        <${ROOT}other-model> a <https://meta.linked.archi/core#Model> .
+      }
+    `;
+    await expect(EditableModel.open(wrongIdentity, 'scope.trig', options)).rejects.toThrow(/identify the requested model/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('keeps original data and declarations when a required metamodel is unavailable', async () => {
     const canonical = readFileSync(join(fixtures, 'archimate4-demo.trig'), 'utf8');
     const unavailable = 'https://example.invalid/catalog/metamodel#Missing';

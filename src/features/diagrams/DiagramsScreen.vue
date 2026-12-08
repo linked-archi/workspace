@@ -14,8 +14,9 @@ const viewIri = ref('');
 watch(() => route.query.view, iri => { viewIri.value = typeof iri === 'string' ? iri : ''; }, { immediate: true });
 const view = computed(() => session.views.find(item => item.iri === viewIri.value)
   ?? session.views.find(item => item.type === 'Diagram') ?? session.views[0]);
-const nodes = computed(() => view.value?.type === 'Diagram' ? session.placements(view.value.iri) : []);
-const links = computed(() => view.value?.type === 'Diagram' ? session.viewLinks(view.value.iri) : []);
+const geometryVisible = computed(() => session.hasGraphRole('views'));
+const nodes = computed(() => geometryVisible.value && view.value?.type === 'Diagram' ? session.placements(view.value.iri) : []);
+const links = computed(() => geometryVisible.value && view.value?.type === 'Diagram' ? session.viewLinks(view.value.iri) : []);
 const members = computed(() => view.value && view.value.type !== 'Diagram' ? session.viewMembers(view.value.iri) : []);
 const staged = shallowRef<SessionOpen>();
 const editButton = ref<HTMLButtonElement>();
@@ -47,11 +48,12 @@ async function closeEditing() {
     </div>
     <div v-if="view.type === 'Diagram'" class="law-diagrams-canvas">
       <h2>{{ view.label }}</h2>
-      <DiagramPreview v-if="nodes.length || links.length" :view-iri="view.iri" :label="view.label" />
+      <p v-if="!geometryVisible">{{ t('diagrams.scopedGeometry') }}</p>
+      <DiagramPreview v-else-if="nodes.length || links.length" :view-iri="view.iri" :label="view.label" />
       <p v-else>{{ t('diagrams.previewEmpty') }}</p>
-      <p v-if="!session.canWrite">{{ t('diagrams.editElsewhere') }}</p>
+      <p v-if="!session.canWrite && !session.scoped">{{ t('diagrams.editElsewhere') }}</p>
     </div>
-    <div class="law-diagrams-contents">
+    <div v-if="view.type !== 'Diagram' || geometryVisible" class="law-diagrams-contents">
       <h2>{{ t('diagrams.placements') }}</h2>
       <table class="law-table">
         <thead><tr><th>{{ t('inventory.name') }}</th><th>{{ t('inventory.iri') }}</th></tr></thead>
@@ -71,7 +73,7 @@ async function closeEditing() {
       </table>
     </div>
   </div>
-  <p v-else>{{ t('diagrams.noViews') }}</p>
+  <p v-else>{{ t(session.scoped ? 'diagrams.noVisibleViews' : 'diagrams.noViews') }}</p>
   <EditingSessionDialog v-if="staged" :input="staged" @close="closeEditing" />
 </section>
 </template>
