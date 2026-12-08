@@ -21,9 +21,11 @@ export interface PlatformSourceConfig {
   readonly branch?: string;
   readonly assetBase: string;
   readonly assetManifestUrl: string;
-  /** Which actions the host's current identity can offer. The server enforces its own grants. */
+  /** Bearer uses the host's token callback. Session uses the platform's same-origin sign-in. */
+  readonly authentication?: 'bearer' | 'session';
+  /** The host's offered action in bearer mode, or an optional restriction on the session's server grants. */
   readonly access?: 'read' | 'propose' | 'publish';
-  /** Optional non-secret account-specific identity for draft recovery across browser reloads. */
+  /** Optional non-secret account-specific identity for bearer draft recovery across browser reloads. */
   readonly sourceId?: string;
 }
 

@@ -85,6 +85,36 @@ browser storage. Anonymous custom sources retain these settings for the page lif
 Serve the editing API through the host's origin. Use the tenant and opaque model ID from platform
 provisioning. The workspace opens `main` by default, or starts on the branch named by `branch`.
 
+### Hosted sign-in
+
+For the hosted platform, link to `/oauth2/authorization/platform` from the host page. Configure the
+platform's `linked-archi.web.after-sign-in` with the host page's path to land there after OIDC sign-in.
+Serve the page, the platform API and the pinned assets on the same origin.
+
+```js
+workspace.config = {
+  source: {
+    kind: 'platform',
+    authentication: 'session',
+    url: '/api/v1/',
+    tenantId: 'architecture',
+    modelId: 'shop',
+    assetBase: '/pinned-metamodel/',
+    assetManifestUrl: '/pinned-metamodel/files.json',
+  },
+};
+```
+
+The platform session cookie authenticates API calls. The source obtains the current CSRF header and
+token for each POST and shows the actions the server offers for this model. An optional `access`
+setting can narrow the available actions. The server checks its current grants and review policy at
+each operation. If the signed-in account changes, reload the host page to mount a new source. Draft
+recovery for this session mode stays within the page.
+
+### Bearer credentials
+
+Hosts using bearer credentials can supply `getToken` and select the actions to offer.
+
 ```js
 workspace.config = {
   getToken: () => myAuth.accessToken(),
@@ -103,20 +133,31 @@ workspace.config = {
 
 Default access is `read`. Use `propose` for an editor or `publish` for the curator opening a review by ID.
 The server checks bearer permissions on each operation. Set an optional, non-secret and account-specific
-`sourceId` to enable draft recovery across page reloads. Otherwise a hosted draft is scoped to the adapter's
-lifetime in the current page. A version attribute can open a historical revision read-only.
+`sourceId` to enable draft recovery across page reloads. The version attribute opens a historical revision read-only.
+
+### Pinned assets and review
 
 The host publishes `files.json` as `{ "files": { "relative/path.ttl": "<sha256>" } }` and serves each file
 under `<source.assetBase>/assets/`. The digest of the manifest is computed from its ASCII paths in sorted
 order. Each record is the path, a tab, the lowercase hexadecimal SHA-256 of that file, and a newline.
 Include the entire pinned tree. The workspace checks the manifest against the version's bundle digest and
 verifies each RDF document before loading it. The top-level `assetBase` continues to locate the workspace
-runtime and the embedded modeller. The platform source requires a complete Linked.Archi dataset for local
-editing and runs inventory from the opened RDF.
+runtime and the embedded modeller. Inventory reads the RDF the platform authorizes for the opened version.
+
+A graph-scoped version opens read-only with the pinned metamodel when the grant includes the model graph.
+Workspace verifies the digest and graph identities and identifies the visible scope in the toolbar. Diagram
+geometry requires the views graph. Editing, validation, draft recovery, review and whole-model export
+require a complete snapshot. The platform's TriG endpoint continues to serve the exact authorized subset.
 
 The toolbar switches branches and refreshes the current version when the draft is clean. Review submits a
 draft as a proposal and shows its ID. It can inspect a ready candidate, preview a merge from a different
 branch, and let a curator publish. A stale base or unresolved conflict prevents publication.
+
+When a hosted conflict has branch choices, open its current target branch with a clean draft. Choose
+**Keep target changes** or **Use source changes** for each group in Review, then select **Stage resolution
+for review**. The resulting review shows the verified candidate and follows the workspace's publication
+policy. If either branch moves, refresh and preview again. For conflicts that require an edit on a branch,
+make that edit and preview a new merge.
 
 ## Attributes
 

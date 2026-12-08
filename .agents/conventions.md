@@ -34,7 +34,8 @@ metamodels in the Studio; the screens retain the mocks' layout. The demo and tes
 6. **No backend is assumed.** The workspace reads and writes through the model-source interface, and asks a source
    what it can do (its capabilities) before offering an action.
 7. **A guest in the host's page.** No global styles, no `window` globals beyond the custom element's registration,
-   no service worker, no listeners outliving the element. Tokens come from the host and are never stored.
+   no service worker, no listeners outliving the element. Use the host's bearer provider or the platform's
+   same-origin session. Keep bearer and CSRF tokens out of workspace storage.
 8. **Clean room** (PD-03). Nothing is taken from Turbo EA or SAP LeanIX: no code, UI text, documentation, data,
    icons, screenshots or visual design. Navigation follows public documentation; the look is our own.
 

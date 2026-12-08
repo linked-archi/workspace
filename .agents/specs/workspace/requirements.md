@@ -49,7 +49,7 @@ Linked.Archi Platform, so that architects use it where they already work.
 2. The same source builds a standalone static site.
 3. The host supplies:
    - a model source, or the configuration of one of the workspace's own;
-   - an access-token provider (an async function), called before each request that needs a token;
+   - a same-origin hosted platform session or an access-token provider when the source needs authentication;
    - a base path, hash routing or memory routing;
    - the metamodels to load, as bundled identifiers or IRIs;
    - the locale and the enabled features;
@@ -93,6 +93,11 @@ platform or my company's triple store, so that I do not have to move them first.
 3. **Platform.** It reads versions and submits change sets to the Linked.Archi Platform API, and is tested against
    the platform's OpenAPI. A host selects the model and starting branch. The workspace verifies the selected
    version's RDF and metamodel asset digests, and users can switch branches and refresh clean sessions.
+   For hosted sign-in, the platform's current model capabilities determine the available actions.
+   A graph-scoped snapshot with visible model metadata opens for read-only inspection using its pinned
+   metamodel and authorized RDF. Editing, validation, draft recovery and whole-model export require a
+   complete snapshot. If the model graph itself is outside the grant, the Workspace explains the access
+   requirement. A refresh that reports loss of access clears the previously displayed snapshot.
 4. **SPARQL.** It is read-only, against an endpoint and a graph scope the host gives.
 5. A host may give its own source. The interface is versioned and documented, and comes with a conformance test kit.
 6. An action a source's capabilities do not offer is not shown, or is shown disabled with the reason.
@@ -296,7 +301,10 @@ made them.
 
    It offers *Submit*, *Publish* (to those allowed) and *Discard*.
    A curator can open a hosted review by ID and inspect its verified candidate before publishing.
-5. A conflict is shown and must be resolved: a newer version is never overwritten silently.
+5. A conflict is shown and must be resolved: a newer version is never overwritten silently. For a hosted
+   merge with server-provided choices, an authorized editor can select a target or source alternative for
+   each conflict group from Review. The platform stages the resolved RDF against both previewed branch
+   heads and the pinned metamodel. Publication follows the workspace's review policy.
 6. With a local file, *Save* writes the file. The draft is kept in the browser between sessions until it is saved
    or discarded.
 7. Change sets from la-gram (through Git) and from agents appear in review the same way, with their origin.
@@ -457,7 +465,9 @@ made them.
    - no markup from the model is rendered;
    - links are only `http(s)` and `mailto`;
    - pictures follow the host's policy.
-2. Tokens come only from the host's provider and are never stored.
+2. The workspace uses the host's bearer provider or the platform's same-origin hosted session. Each hosted
+   write obtains a current CSRF token. The workspace stores neither bearer nor CSRF tokens, and a hosted
+   session change cannot transfer an open draft to another account.
 3. Personal data, such as subscribers' e-mail addresses, is shown and written only as the host's privacy settings
    allow. Fact-sheet and review previews use the contact visibility setting. The host applies access rules
    to the source's underlying RDF.

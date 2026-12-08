@@ -790,3 +790,26 @@ outside the rendered window. See the [benchmark evidence](tasks.md#w03-inventory
   digest before offering publication. A successful ready proposal moves the exact submitted draft to
   server review. Stale and blocked proposals leave the editable draft in place. Draft recovery records
   both the branch ID and the version and includes the version's asset pin.
+
+- **WD-64 Use the hosted platform session for W05 (2026-12-07, Req 1.3, 2.3 and 16.2).** The host enables
+  session authentication on a same-origin platform source. The source checks the signed-in principal,
+  obtains a fresh CSRF header and value for each mutation, and reads the platform's model-scoped action
+  flags. Host configuration can narrow those actions. The server authorizes each operation using its
+  current grants. A source rejects an observed account switch and session-mode draft storage stays in
+  the page. A host whose platform uses bearer credentials continues using its token callback.
+
+- **WD-65 Inspect graph-scoped versions in read-only sessions (2026-12-08, W05, Req 2.3 and PD-11).**
+  The source checks the server's visible graph manifest and the digest of its TriG. A partial version
+  requires the authorized model graph and exact model identity to select the pinned metamodel. Open the
+  permitted RDF in the Workspace's read-only kernel projection and retain its asserted geometry,
+  memberships and provenance. The existing screens display the visible data with a scope notice. Diagram geometry
+  requires the views graph. Full-model operations and saved preferences from the complete model stay
+  unavailable. A clean refresh can change scopes and clears the previous view after a confirmed access failure.
+
+- **WD-66 Stage a hosted merge resolution in Review (2026-12-08, W05, Req 9.5).** The platform provides a
+  target and source alternative for each group of related conflicts. Review presents the options with
+  contact details filtered according to the host's privacy setting. The editor makes an explicit choice
+  in each group and submits its ID and selected side from a clean, current target session. The platform
+  holds the RDF and recomputes the merge, preserving compatible changes from both branches. A new review
+  links to the original conflict and keeps the same ordered parents. A change to either head requires a
+  fresh preview. Publish via the existing verified-candidate workflow.

@@ -3,7 +3,9 @@ import { createPinia } from 'pinia';
 import { expect, it, vi } from 'vitest';
 import { useSessionStore } from '../src/stores/session';
 import { createStubSource } from '../src/sources/stub-source';
+import { PlatformScopeError } from '../src/sources/platform-source';
 import type { OpenModel, Page, ElementRow } from '../src/sources/model-source';
+import type { EditableModel } from '../src/model/editor-session';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -92,6 +94,51 @@ it('keeps the current handle when the replacement cannot be prepared', async () 
   expect(closeCurrent).not.toHaveBeenCalled();
   await session.stop();
   expect(closeCurrent).toHaveBeenCalledOnce();
+});
+
+it('clears the previous hosted snapshot when refresh can no longer open its graph scope', async () => {
+  const { source, model } = await stubModel();
+  const close = vi.fn(async () => {});
+  const branch = { id: 'main', name: 'main', modelId: 'shop', headVersion: model.base.id };
+  const platform = {
+    branch, assetBundle: { id: 'bundle', sha256: '0'.repeat(64) },
+    branches: async () => [branch], review: vi.fn(), publish: vi.fn(), previewMerge: vi.fn(),
+  };
+  const open = vi.fn(source.open).mockResolvedValueOnce({ ...model, platform, close })
+    .mockRejectedValueOnce(new PlatformScopeError('The model graph is outside your access.'));
+  const session = useSessionStore(createPinia());
+  await session.start({ ...source, open });
+  expect(session.openModel).not.toBeNull();
+
+  await session.refreshVersion();
+
+  expect(session.status).toBe('error');
+  expect(session.error?.message).toBe('The model graph is outside your access.');
+  expect(session.openModel).toBeNull();
+  expect(session.branches).toEqual([]);
+  expect(session.rows).toEqual([]);
+  expect(close).toHaveBeenCalledOnce();
+  await session.stop();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('preserves a stale-draft message when background validation starts', async () => {
+  const { source, model } = await stubModel();
+  const validate = vi.fn(async () => undefined);
+  const editor = {
+    assetDigests: {}, dataRevision: 0, writable: true,
+    contents: () => ({ elements: [] }), changes: () => ({ added: [], removed: [] }),
+    subscribe: () => () => {}, validate,
+  } as unknown as EditableModel;
+  const session = useSessionStore(createPinia());
+  await session.start({ ...source, open: async () => ({ ...model, editor }) });
+  session.actionError = 'The draft is still open.';
+
+  await session.validate(true);
+
+  expect(validate).toHaveBeenCalledOnce();
+  expect(session.actionError).toBe('The draft is still open.');
+  await session.stop();
 });
 
 it('releases both handles if a file import finishes after shutdown', async () => {

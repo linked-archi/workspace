@@ -441,6 +441,11 @@
 }
 .law-panel pre {font:11px/1.6 var(--law-font-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:600px;overflow:auto;}
 .law-diff-removed {color:#9b3225;}.law-diff-added {color:#126b62;}
+.law-review-resolution {min-inline-size:0;margin:0;padding:12px;border:1px solid var(--law-border);border-radius:6px;}
+.law-review-resolution legend {padding-inline:6px;font-weight:600;}
+.law-review-resolution-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:12px;}
+.law-host .law-review-resolution-option {flex-direction:row;align-items:center;gap:8px;font-weight:600;}
+.law-panel .law-review-resolution-rdf {max-block-size:14rem;}
 @media(max-width:900px){.law-columns{grid-template-columns:1fr;}.law-filebar{padding:10px 16px;}.law-cards{gap:8px;}.law-card{padding:16px;}.law-value-row{flex-wrap:wrap;}}
 
 /* Inventory virtual rows use this fixed height in InventoryGrid.vue (Req 6.8). */

@@ -5,6 +5,7 @@ import { useWorkspace } from './context';
 import { MODEL_FORMATS, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
 const session=useSessionStore(),{t}=useWorkspace(),format=ref<ModelFormat>('trig');
 const branchLocked = computed(() => session.dirty || session.busy || session.stagedEditOpen);
+const visibleGraphs = computed(() => session.visibleGraphRoles?.map(role => t(`model.graphRole.${role}`)).join(', '));
 watch(() => session.editor, editor => { if (editor) format.value = editor.format; }, { immediate: true });
 function open(event:Event){const input=event.target as HTMLInputElement;const file=input.files?.[0];if(file)void session.importFile(file);input.value='';}
 async function switchBranch(event: Event) {
@@ -29,7 +30,7 @@ async function switchBranch(event: Event) {
     <button type="button" :disabled="!session.canUndo||session.busy" @click="session.undo">{{t('action.undo')}}</button>
     <button type="button" :disabled="!session.canRedo||session.busy" @click="session.redo">{{t('action.redo')}}</button>
     <RouterLink :to="{name:'review'}" class="law-button">{{t('action.review')}} <span class="law-count">{{session.draftChanges}}</span></RouterLink>
-    <button type="button" :disabled="session.busy || session.validating || !session.editor.writable" @click="session.validate">
+    <button v-if="!session.scoped" type="button" :disabled="session.busy || session.validating || !session.editor.writable" @click="session.validate()">
       {{t(session.validating ? 'action.validating' : 'action.validate')}}
     </button>
     <template v-if="!session.hosted">
@@ -40,6 +41,11 @@ async function switchBranch(event: Event) {
       <button type="button" class="law-primary" :disabled="session.busy||!session.canWrite" @click="session.save(format)">{{t('file.save')}}</button>
     </template>
   </div>
+  <section v-if="session.scoped" class="law-alert law-metamodel-warning" role="status">
+    <strong>{{ t('model.scoped') }}</strong>
+    <p>{{ t('model.scopedAccess') }}</p>
+    <p v-if="visibleGraphs">{{ t('model.scopedGraphs', { graphs: visibleGraphs }) }}</p>
+  </section>
   <section v-if="session.editor?.originalFile" class="law-alert law-metamodel-warning" role="status">
     <strong>{{ t('model.readOnly') }}</strong>
     <ul><li v-for="error in session.editor.errors" :key="error">{{ error }}</li></ul>

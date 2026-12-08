@@ -15,5 +15,5 @@ const { config, t } = useWorkspace();
       <span v-else>{{ view.label }}</span>
     </li>
   </ul>
-  <p v-else class="law-muted">{{ t('element.noViews') }}</p>
+  <p v-else class="law-muted">{{ t(session.scoped ? 'element.noVisibleViews' : 'element.noViews') }}</p>
 </template>
