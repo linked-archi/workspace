@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -12,15 +13,41 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      dist-tag: ${{ steps.release.outputs.dist-tag }}
+      sha256: ${{ steps.package.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           package-manager-cache: false
+
+      - name: Validate release tag
+        id: release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && "$RELEASE_TAG" == "v$version" ]]; then
+            echo "::error::Release tag must match the package.json version."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Release commit must be in main."
+            exit 1
+          fi
+          case "$version" in
+            *-*) dist_tag=next ;;
+            *) dist_tag=latest ;;
+          esac
+          printf 'version=%s\ndist-tag=%s\n' "$version" "$dist_tag" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
       - run: npm run build
@@ -40,3 +67,71 @@ jobs:
             dist/
             dist-site/
           retention-days: 7
+
+      - name: Pack and verify the npm archive
+        id: package
+        if: steps.release.outputs.version != ''
+        run: |
+          release_dir="$RUNNER_TEMP/workspace-npm"
+          bash scripts/prepare-npm-release.sh "$release_dir"
+          read -r sha256 _ < "$release_dir/SHA256SUMS"
+          printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
+          {
+            echo '### Workspace npm archive'
+            echo
+            echo 'SHA-256'
+            cat "$release_dir/SHA256SUMS"
+            echo
+            echo 'npm integrity'
+            cat "$release_dir/npm-integrity.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the tested npm archive
+        if: steps.release.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-npm
+          path: ${{ runner.temp }}/workspace-npm/
+          retention-days: 7
+          if-no-files-found: error
+
+  npm:
+    needs: check
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.check.outputs.version != ''
+    runs-on: ubuntu-24.04
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@linked.archi/workspace/v/${{ needs.check.outputs.version }}
+    concurrency:
+      group: workspace-npm-release
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      DIST_TAG: ${{ needs.check.outputs.dist-tag }}
+      EXPECTED_SHA256: ${{ needs.check.outputs.sha256 }}
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-npm
+          path: ${{ runner.temp }}/workspace-npm
+
+      - run: npm install --global npm@11.20.0 --ignore-scripts --registry=https://registry.npmjs.org/
+
+      - name: Verify and stage the tested archive
+        working-directory: ${{ runner.temp }}/workspace-npm
+        run: |
+          archive="linked.archi-workspace-$VERSION.tgz"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$archive" | sha256sum --check -
+          sha256sum --check SHA256SUMS
+          integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+          test "$(cat npm-integrity.txt)" = "$integrity"
+          npm stage publish "./$archive" --ignore-scripts --access public --tag "$DIST_TAG" \
+            --provenance --registry=https://registry.npmjs.org/
