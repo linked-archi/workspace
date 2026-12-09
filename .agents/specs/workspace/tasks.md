@@ -1223,6 +1223,10 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
 
 ## Change log
 
+- **2026-12-08. Workspace npm release workflow.** Version tags run the Workspace checks and package
+  the tested build. The `npm` environment approves staging through trusted publishing. A maintainer
+  verifies the archive and approves publication on npm. [Release task](../../tasks/workspace-npm-release/tasks.md)
+
 - **2026-12-08. Hosted merge choices (W05, WD-66).** In Review, an editor chooses the target or source
   for each supported conflict group. The server validates a new candidate under the pinned metamodel.
   The publication policy checks the new review and a change to either head requires a fresh preview.

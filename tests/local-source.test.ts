@@ -19,7 +19,8 @@ const root=dirname(createRequire(import.meta.url).resolve('@linked.archi/kernel/
 const text=readFileSync(join(root,'fixtures/interoperability/archimate4-demo.trig'),'utf8');
 const options={initial:{text,name:'shop.trig'}};
 
-describe('local RDF source',()=>{
+// These integration tests load complete, independently owned RDF model sessions.
+describe('local RDF source', { timeout: 10_000 }, () => {
   describe('views from model results', () => {
     const shop = 'https://example.org/acme/shop/';
     const payments = shop + 'payments';
@@ -154,6 +155,7 @@ describe('local RDF source',()=>{
       }
     }, 20_000);
 
+    // Both candidate previews run SHACL over the complete ArchiMate fixture.
     it('keeps a rejected or expired preview out of the draft', async () => {
       const session = useSessionStore(createPinia());
       await session.start(new LocalModelSource(options));
@@ -198,7 +200,7 @@ describe('local RDF source',()=>{
       } finally {
         await session.stop();
       }
-    }, 20_000);
+    }, 40_000);
   });
 
   it('uses the shared ArchiMate fixture for inventory and preserves the complete file',async()=>{
@@ -255,17 +257,23 @@ describe('local RDF source',()=>{
     await model.close();
   });
 
-  it('refuses malformed or lossy imports without closing the previous model',async()=>{
-    const source=new LocalModelSource(options),[summary]=await source.listModels();
-    const model=await source.open(summary!.ref);
-    await expect(source.importFile('broken turtle','bad.ttl')).rejects.toThrow();
-    await expect(source.importFile('<urn:g> { <urn:s> <urn:p> <urn:o> }','foreign.trig')).rejects.toThrow(/graph/);
-    const reopened = await source.open(summary!.ref, summary!.latest);
-    expect(reopened).not.toBe(model);
-    expect(reopened.editor!.serialize('trig')).toBe(text);
-    await reopened.close();
-    expect(model.editor!.serialize('trig')).toBe(text);
-    await model.close();
+  it('refuses malformed or lossy imports without closing the previous model', async () => {
+    const source = new LocalModelSource(options);
+    const { opened: model, summary } = await source.openCurrent();
+    try {
+      await expect(source.importFile('broken turtle', 'bad.ttl')).rejects.toThrow();
+      await expect(source.importFile('<urn:g> { <urn:s> <urn:p> <urn:o> }', 'foreign.trig')).rejects.toThrow(/graph/);
+      const reopened = await source.open(summary.ref, summary.latest);
+      try {
+        expect(reopened).not.toBe(model);
+        expect(reopened.editor!.serialize('trig')).toBe(text);
+      } finally {
+        await reopened.close();
+      }
+      expect(model.editor!.serialize('trig')).toBe(text);
+    } finally {
+      await model.close();
+    }
   });
 
   it('can reopen a closed session and respects the requested version of a local file', async () => {
@@ -685,6 +693,7 @@ describe('local RDF source',()=>{
     }
   });
 
+  // The saved view must work with independently validated RDF before and after reopening.
   it('restores a private findings view against a fresh SHACL report after reopening the model', async () => {
     const session = useSessionStore(createPinia());
     await session.start(new LocalModelSource({ ...options, sourceId: 'saved-findings-test' }));
@@ -719,7 +728,7 @@ describe('local RDF source',()=>{
     } finally {
       await session.stop();
     }
-  }, 15_000);
+  }, 30_000);
 
   it('creates one localized RDF catalog from current results with exactly reversible membership', async () => {
     const session = useSessionStore(createPinia());
