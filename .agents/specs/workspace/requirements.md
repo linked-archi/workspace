@@ -300,7 +300,13 @@ made them.
    - the origin of each change.
 
    It offers *Submit*, *Publish* (to those allowed) and *Discard*.
-   A curator can open a hosted review by ID and inspect its verified candidate before publishing.
+   A curator chooses a submission from the active branch and inspects its verified candidate before
+   publishing. The list identifies pending and published changes and retains submissions from older
+   clients. Editors can give a submission a title and find their own submissions after reloading.
+   Local and hosted reviews name the changed concepts, fields, values, endpoints and diagram edits.
+   Each changed view offers before and after versions. Diagrams open with a common frame and the model’s
+   notation. Catalogs and matrices list the members on each side. An added or removed view identifies
+   the side where it exists. The underlying RDF is available on request.
 5. A conflict is shown and must be resolved: a newer version is never overwritten silently. For a hosted
    merge with server-provided choices, an authorized editor can select a target or source alternative for
    each conflict group from Review. The platform stages the resolved RDF against both previewed branch
@@ -311,6 +317,12 @@ made them.
 8. Changing the source, model, version or element configuration cannot silently discard a draft. Recovery is
    keyed by source identity, model, base version and asset pins; workspace checkpoint storage is isolated from
    la-gram's. After saving, further edits use the new base revision/hash.
+9. Workspace administrators can set the hosted review policy in Administration. The default requires
+   a different curator to publish. A workspace can also permit curators to publish their own reviewed
+   changes, or make review optional for editors’ own Workspace edits. Under optional review, editors
+   inspect their draft and choose **Submit to branch** to publish against the expected head after
+   validation, or **Submit for review** to leave it pending for a curator. Changes to permissions,
+   policy or branch head must be respected at publication.
 
 ### Requirement 10: Validation
 

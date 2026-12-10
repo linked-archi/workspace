@@ -7,6 +7,7 @@ import { ObservableRdfStore, quadKey, type RdfDiff } from '@linked.archi/kernel/
 import { N3TtlParser } from '@linked.archi/kernel/rdf-engine/ttl-parser.js';
 import { NAMESPACES } from '@linked.archi/kernel/rdf-engine/namespaces.js';
 import { selectLocalizedLiteral } from '@linked.archi/kernel/rdf-engine/localized-text.js';
+import { SingleValued } from '@linked.archi/kernel/rdf-engine/single-valued.js';
 import { encodeQuads } from '@linked.archi/kernel/rdf-engine/term-codec.js';
 import type { ValidationReport } from '@linked.archi/kernel/rdf-engine/interfaces.js';
 import { createValidationService, type ValidationService } from '@linked.archi/kernel/rdf-engine/validation-service.js';
@@ -104,6 +105,7 @@ export class EditableModel {
   private contentsCache?: ReturnType<typeof readModelContents>;
   private elementTypes?: Map<string, string>;
   private authoredShapes = new Map<string, readonly PropertyShape[]>();
+  private reviewCardinality?: SingleValued;
   private snapshotCache?: string[];
   private listeners = new Set<() => void>();
   private unsubscribe?: () => void;
@@ -233,11 +235,20 @@ export class EditableModel {
   }
   snapshot(): string[] { return (this.snapshotCache ??= snapshotOf(modelQuads(this.store))).slice(); }
   changes() { return diffSnapshots(this.base, this.snapshot()); }
+  compareVersions(before: readonly string[], after: readonly string[]) {
+    this.reviewCardinality ??= SingleValued.from({
+      getQuads: (s, p, o) => this.store.getQuads(s, p, o).filter(q => q.graph.termType !== 'DefaultGraph'),
+    });
+    const diff = diffByElement(before, after, { language: this.locale, singleValued: this.reviewCardinality });
+    return { before, after, diff };
+  }
+  draftComparison(showContactDetails: boolean) {
+    if (showContactDetails) return this.compareVersions(this.base, this.snapshot());
+    return this.compareVersions(snapshotOf(withoutContactDetails(this, quadsOf(this.base))),
+      snapshotOf(withoutContactDetails(this, modelQuads(this.store))));
+  }
   review(showContactDetails = true) {
-    if (showContactDetails) return diffByElement(this.base, this.snapshot(), { language: this.locale });
-    const before = snapshotOf(withoutContactDetails(this, quadsOf(this.base)));
-    const after = snapshotOf(withoutContactDetails(this, modelQuads(this.store)));
-    return diffByElement(before, after, { language: this.locale });
+    return this.draftComparison(showContactDetails).diff;
   }
   labelOf(iri: string, language = this.locale): string { return labelOf(this.store, iri, language); }
   types() { return this.palette.elementGroups.flatMap(g => g.elements).filter(e => !e.isAbstract); }
@@ -265,6 +276,7 @@ export class EditableModel {
       this.errors.push(`${iri}: ${message}`);
     }
     finally {
+      this.reviewCardinality = undefined;
       this.contentRevision++;
       this.contentsCache = undefined;
       this.elementTypes = undefined;

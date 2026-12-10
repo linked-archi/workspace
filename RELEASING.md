@@ -11,8 +11,8 @@ job and a maintainer approves publication on npm with 2FA.
    admits `v*` tags only. With one maintainer, allow that reviewer to approve their own run.
 2. From a signed-in npm maintainer session, stage a distinct Workspace prerelease such as
    `0.1.0-alpha.0` under `next`. This creates the npm package entry and its public `0.0.0-stage`
-   placeholder. Reject the staged prerelease after the package entry is available. The first
-   stable version remains available for the tag-driven workflow.
+   placeholder. Keep the prerelease staged until the first stable version is installable.
+   Rejecting the only staged version can remove the package entry before trust is configured.
 3. In npm, open the settings for `@linked.archi/workspace`. Add a GitHub Actions trusted publisher
    with organization `linked-archi`, repository `workspace`, workflow `ci.yml` and environment `npm`.
    Leave direct publishing and dist-tag management disabled. Configure trust just before the
@@ -38,7 +38,8 @@ npm stage publish "$bootstrap_dir/linked.archi-workspace-0.1.0-alpha.0.tgz" --ac
 npm stage list @linked.archi/workspace --registry=https://registry.npmjs.org/
 ```
 
-Set `bootstrap_stage_id` to the ID for `0.1.0-alpha.0` and run
+Once the stable version is publicly installable, reject the bootstrap prerelease if it is still
+staged. Set `bootstrap_stage_id` to the ID for `0.1.0-alpha.0` and run
 `npm stage reject "$bootstrap_stage_id" --registry=https://registry.npmjs.org/`.
 [npm staged publishing](https://docs.npmjs.com/staged-publishing/)
 

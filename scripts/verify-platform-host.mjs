@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 import { CSP } from './serve.mjs';
+import { inspectListedReview } from './review-inbox-checks.mjs';
+import { checkShopDiagramComparison, stageShopDiagramMove } from './review-diagram-checks.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../', import.meta.url));
 const platformRoot = resolve(workspaceRoot, '../linked-archi-platform');
@@ -250,8 +252,11 @@ async function exercise(browser, origin, upstream, tokens, seed, assetBundle) {
   await name(reader, 'Payments').waitFor();
 
   await rename(editor, 'Payments', renamed);
+  const positions = await stageShopDiagramMove(editor.workspace);
   await editor.workspace.getByRole('link', { name: /^Review\b/ }).click();
   const branchPath = `${modelPath}/branches/${seed.id}`;
+  const title = 'Update Payments and reposition Online ordering';
+  await editor.workspace.getByRole('textbox', { name: 'Review title', exact: true }).fill(title);
   const review = await fromClick(editor.page, `${branchPath}/change-sets`, 'POST', 201,
     editor.workspace.getByRole('button', { name: 'Submit for review', exact: true }));
   assert.equal(review.authorId, 'editor');
@@ -265,12 +270,24 @@ async function exercise(browser, origin, upstream, tokens, seed, assetBundle) {
   assert(candidate.includes(Buffer.from(`"${renamed}"`)));
 
   await curator.workspace.getByRole('link', { name: /^Review\b/ }).click();
-  await curator.workspace.getByRole('textbox', { name: 'Review ID', exact: true }).fill(review.id);
-  const loaded = await fromClick(curator.page, reviewPath, 'GET', 200,
-    curator.workspace.getByRole('button', { name: 'Load review', exact: true }));
+  const loaded = await inspectListedReview(curator, reviewPath, review.id, title);
   assert.equal(loaded.id, review.id);
   await curator.workspace.getByRole('heading', { name: 'Ready to publish', exact: true }).waitFor();
   await curator.workspace.getByText(review.candidateSha256, { exact: true }).waitFor();
+  await curator.workspace.getByRole('heading', { name: 'Changes by element', exact: true }).waitFor();
+  const paymentChange = curator.workspace.locator('.law-review-change').filter({
+    has: curator.page.getByRole('heading', { name: renamed, exact: true }),
+  });
+  const nameChange = paymentChange.getByRole('row').filter({
+    has: curator.page.getByRole('rowheader', { name: 'Name (en)', exact: true }),
+  });
+  await nameChange.waitFor();
+  assert.deepEqual(await nameChange.getByRole('cell').allTextContents(), ['“Payments”', `“${renamed}”`]);
+  const statements = curator.workspace.locator('summary').filter({ hasText: /^RDF statements$/ });
+  assert.ok(await statements.count());
+  assert.ok(await statements.evaluateAll(items => items.every(summary => !summary.parentElement.open)),
+    'The curator must be able to inspect the proposed values while the RDF is collapsed');
+  await checkShopDiagramComparison(curator.workspace, positions);
   const published = await fromClick(curator.page, `${reviewPath}/publish`, 'POST', 201,
     curator.workspace.getByRole('button', { name: 'Publish', exact: true }));
   assert.deepEqual(published.parents, [seed.headVersion]);
@@ -339,7 +356,7 @@ async function qualify(backend, browser, assetTree, fixture) {
     host = await startHost(upstream, assetTree);
     const origin = `http://127.0.0.1:${host.address().port}`;
     await exercise(browser, origin, upstream, tokens, seeded.main, assetBundle);
-    console.log(`PASS ${backend} workspace browser review, publication, version reload and stale draft retention (${assetBundle.sha256})`);
+    console.log(`PASS ${backend} workspace browser property and diagram review, publication, version reload and stale draft retention (${assetBundle.sha256})`);
   } catch (error) {
     if (platform) console.error(platform.output());
     throw error;

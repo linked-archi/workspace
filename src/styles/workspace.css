@@ -441,6 +441,15 @@
 }
 .law-panel pre {font:11px/1.6 var(--law-font-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:600px;overflow:auto;}
 .law-diff-removed {color:#9b3225;}.law-diff-added {color:#126b62;}
+.law-review-change {padding-block:14px;border-block-start:1px solid var(--law-border);overflow-wrap:anywhere;}
+.law-review-change h4,.law-review-panes figure {margin:0;}
+.law-review-change header {align-items:baseline;}
+.law-review-values {table-layout:fixed;margin-block:8px;}
+.law-review-values th,.law-review-values td {vertical-align:top;white-space:pre-wrap;}
+.law-review-panes {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:16px;margin-block:12px;}
+.law-review-panes > * {min-width:0;}
+.law-review-panes figcaption {font-weight:600;margin-block-end:6px;}
+.law-review-comparison,.law-review-rdf {margin-block-start:12px;}
 .law-review-resolution {min-inline-size:0;margin:0;padding:12px;border:1px solid var(--law-border);border-radius:6px;}
 .law-review-resolution legend {padding-inline:6px;font-weight:600;}
 .law-review-resolution-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:12px;}

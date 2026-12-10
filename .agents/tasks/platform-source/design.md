@@ -6,8 +6,7 @@ bytes before handing it to the kernel loader. Server versions remain opaque and 
 local snapshots.
 
 The source diffs the kernel's partitioned TriG and sends separate added and removed RDF payloads.
-The branch and review controls use the existing file toolbar and Review screen. The host can hand
-off a review by its ID. Published versions are reloaded from the server with the same pin checks.
+The branch and review controls use the existing file toolbar and Review screen. The built-in source lists reviews by branch and loads the selected candidate by its ID. Published versions are reloaded from the server with the same pin checks.
 
 Session authentication uses the hosted origin's cookie and CSRF endpoint. Server capabilities and
 optional host limits determine the offered actions. The source checks for a principal change and keeps

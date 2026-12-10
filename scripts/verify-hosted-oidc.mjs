@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { DataFactory, Parser, Writer } from 'n3';
 import { chromium } from 'playwright';
 import { CSP } from './serve.mjs';
+import { inspectListedReview } from './review-inbox-checks.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -162,7 +163,7 @@ async function clickApi(actor, button, path, method, status, checkRequest) {
   assert.equal(response.status(), status, `${method} ${path}: ${JSON.stringify(body)}`);
   const headers = await response.request().allHeaders();
   assert.equal(headers.authorization, undefined, 'The browser must authenticate with its OIDC session');
-  if (method === 'POST') {
+  if (method === 'POST' || method === 'PATCH') {
     assert(headers[actor.session.csrfHeader.toLowerCase()], `${method} ${path} did not send the session CSRF header`);
     assert.match(headers.cookie ?? '', /(?:^|;\s*)JSESSIONID=/, 'The browser write did not include its session cookie');
   }
@@ -347,8 +348,7 @@ async function qualifyMerge(editor, curator, viewer, base, mainVersion, mainRdf)
   await switchToBranch(curator, target.id, targetLabel);
   await curator.review.click();
   const resolvedReview = `${model}/reviews/${takeSource.ready.id}`;
-  await curator.workspace.getByRole('textbox', { name: 'Review ID', exact: true }).fill(takeSource.ready.id);
-  await clickApi(curator, button(curator, 'Load review'), resolvedReview, 'GET', 200);
+  await inspectListedReview(curator, resolvedReview, takeSource.ready.id);
   await curator.workspace.getByText(takeSource.ready.candidateSha256, { exact: true }).waitFor();
   const merged = await clickApi(curator, button(curator, 'Publish'), `${resolvedReview}/publish`, 'POST', 201);
   assert.deepEqual(merged.parents, [target.version, source.version]);
@@ -442,6 +442,7 @@ async function assertScopedWorkspace(actor) {
   }
   const reviewId = actor.workspace.getByRole('textbox', { name: 'Review ID', exact: true });
   assert(await reviewId.count() === 0 || await reviewId.isDisabled(), 'Scoped Workspace offered review loading');
+  assert.equal(await actor.workspace.getByRole('combobox', { name: 'Review to inspect', exact: true }).count(), 0);
   await actor.inventory.click();
 }
 
@@ -462,7 +463,8 @@ async function qualify(browser, config, assets, backend) {
   assert.equal(sha256(original), seed.sha256);
   assert.equal(seed.assetBundle.sha256, assets.digest);
   const scoped = await openWorkspace(browser, config, assets, modelId, 'scoped-editor');
-  assert.deepEqual(await api(scoped, base, `${model}/editing-access`), { propose: true, publish: false });
+  const scopedAccess = await api(scoped, base, `${model}/editing-access`);
+  assert(scopedAccess.propose && !scopedAccess.publish && !scopedAccess.directSave);
   await assertScope(scoped, base, initial, ['model', 'semantic'], seed, original);
   await assertScopedWorkspace(scoped);
   const missingModel = await openWorkspace(browser, config, assets, modelId, 'scoped-curator',
@@ -483,6 +485,7 @@ async function qualify(browser, config, assets, backend) {
   const renamed = 'Payments OIDC browser qualification';
   await rename(editor, 'Payments', renamed);
   await editor.review.click();
+  await editor.workspace.getByRole('textbox', { name: 'Review title', exact: true }).fill(renamed);
   const review = await clickApi(editor, button(editor, 'Submit for review'), `${branch}/change-sets`, 'POST', 201);
   const { issuer, subject } = editor.session;
   assert.equal(review.authorId, `oidc-${sha256(JSON.stringify([issuer, subject]))}`);
@@ -497,8 +500,7 @@ async function qualify(browser, config, assets, backend) {
   assert.equal(sha256(candidate), review.candidateSha256);
   assert(candidate.includes(Buffer.from(`"${renamed}"`)));
   await curator.review.click();
-  await curator.workspace.getByRole('textbox', { name: 'Review ID', exact: true }).fill(review.id);
-  const loaded = await clickApi(curator, button(curator, 'Load review'), reviewPath, 'GET', 200);
+  const loaded = await inspectListedReview(curator, reviewPath, review.id, renamed);
   assert.equal(loaded.id, review.id);
   await curator.workspace.getByText(review.candidateSha256, { exact: true }).waitFor();
   const published = await clickApi(curator, button(curator, 'Publish'), `${reviewPath}/publish`, 'POST', 201);
@@ -513,7 +515,7 @@ async function qualify(browser, config, assets, backend) {
   await viewer.inventory.click();
   await name(viewer, 'Payments').waitFor();
   const refreshedAccess = await clickApi(viewer, button(viewer, 'Refresh version'), `${model}/editing-access`, 'GET', 200);
-  assert.deepEqual(refreshedAccess, { propose: false, publish: false });
+  assert(!refreshedAccess.propose && !refreshedAccess.publish && !refreshedAccess.directSave);
   await name(viewer, renamed).waitFor();
   await button(scoped, 'Refresh version').click();
   await name(scoped, renamed).waitFor();

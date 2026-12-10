@@ -1,5 +1,11 @@
 # Tasks
 
+- [x] Open a submitted or published review from the current branch by its display label. Preserve the
+  original target and candidate for diagram comparisons. Load the effective review policy from the
+  hosted source. Workspace administrators can change it. With optional review, editors inspect the
+  draft and select **Submit to branch** to publish it themselves or **Submit for review** to request
+  publication by a curator. See the [W05 qualification](../../specs/workspace/tasks.md#w05-platform-source).
+
 - [x] Resolve the platform source and verify exact RDF and bundled assets.
 - [x] Connect branch switching, refresh, submit, inspect, merge preview and publish through Review.
 - [x] Browser qualification on 2026-12-05 passed on disposable Git and RDF4J stores. See
@@ -13,6 +19,9 @@
 - [x] Resolve a hosted merge by choosing the target or source for each supported conflict group, then
   stage the validated result for review on Git and RDF4J (2026-12-08). The signed-in browser run
   verifies both conflict types, publication policy and stale heads. See [W05 evidence](../../specs/workspace/tasks.md#w05-platform-source).
+- [x] Compare the verified target and candidate by concept and changed view before publication (2026-12-10,
+  Req 9.4, WD-67). A separate curator inspects the actual la-gram geometry and field edit in the
+  browser on Git and RDF4J. See [W05 evidence](../../specs/workspace/tasks.md#w05-platform-source).
 - [ ] Qualify outbound Git delivery and the full two-tool reload.
 
 ## Companion platform files

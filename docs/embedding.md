@@ -131,7 +131,15 @@ workspace.config = {
 };
 ```
 
-Default access is `read`. Use `propose` for an editor or `publish` for the curator opening a review by ID.
+On a hosted Platform source, **Review** lists the proposals and publication history visible to the
+signed-in account on its selected branch. A submission can have a title. The curator selects the
+proposal to inspect its target and candidate. **Refresh reviews** reloads the branch list.
+A workspace administrator manages **Administration → Review policy**. Optional review enables
+eligible editors to inspect their draft and choose **Submit to branch** to publish it themselves.
+**Submit for review** leaves the candidate pending for a curator. The server validates the candidate,
+rechecks permission and policy, and compares the branch head before publication.
+
+Default access is `read`. Use `propose` for an editor or `publish` for a curator inspecting proposals in the branch review list.
 The server checks bearer permissions on each operation. Set an optional, non-secret and account-specific
 `sourceId` to enable draft recovery across page reloads. The version attribute opens a historical revision read-only.
 

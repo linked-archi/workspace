@@ -29,8 +29,18 @@ export interface SourceIdentity {
   readonly name: string;
 }
 
+export type ReviewPolicy = 'four-eyes' | 'self-publish' | 'optional';
+
+export interface WorkspaceReviewSettings {
+  readonly workspaceId: string;
+  readonly policy: ReviewPolicy;
+  readonly directSave: boolean;
+}
+
 /** What a source can do. The UI offers an action only when its capability says so (WD-5, Req 2.6). */
 export interface SourceCapabilities {
+  /** The hosted workspace's current policy and the signed-in member's ability to save directly. */
+  readonly reviewSettings?: WorkspaceReviewSettings;
   /** none: read only; save: written directly, as a file; propose: change sets for review. */
   readonly write: 'none' | 'save' | 'propose';
   /** May this user publish a reviewed change set. */
@@ -167,6 +177,7 @@ export interface PlatformReview {
   readonly origin: string;
   readonly authorId: string;
   readonly candidateSha256?: string;
+  readonly message?: string;
   readonly conflicts?: readonly { kind: string; subject: string; graph: string; predicate?: string }[];
   readonly findings?: readonly { severity?: string; message?: string }[];
   readonly resolution?: {
@@ -177,10 +188,23 @@ export interface PlatformReview {
   readonly resolvedFrom?: string;
 }
 
+export interface PlatformReviewSummary {
+  readonly id: string;
+  readonly branchId: string;
+  readonly targetVersion: string;
+  readonly authorId: string;
+  readonly origin: string;
+  readonly state: PlatformReview['state'] | 'published' | 'stale';
+  readonly createdAt?: string;
+  readonly message?: string;
+}
+
 export interface PlatformReviewInspection {
   readonly review: PlatformReview;
   readonly added?: readonly Quad[];
   readonly removed?: readonly Quad[];
+  /** Complete, digest-verified RDF for the review's target version and candidate. */
+  readonly snapshots?: { readonly before: readonly Quad[]; readonly after: readonly Quad[] };
 }
 
 export type PlatformGraphRole = 'model' | 'semantic' | 'views' | 'provenance';
@@ -191,8 +215,11 @@ export interface PlatformBranchSession {
   /** Present when this session exposes a read-only subset of the model's graphs. */
   readonly visibleGraphRoles?: readonly PlatformGraphRole[];
   branches(): Promise<readonly PlatformBranch[]>;
+  /** A legacy source can still offer inspections by ID without listing reviews. */
+  reviews?(): Promise<readonly PlatformReviewSummary[] | undefined>;
+  setReviewPolicy?(current: WorkspaceReviewSettings, policy: ReviewPolicy): Promise<void>;
   review(id: string): Promise<PlatformReviewInspection>;
-  publish(review: PlatformReview): Promise<VersionRef>;
+  publish(review: PlatformReview, mode?: 'direct'): Promise<VersionRef>;
   previewMerge(source: PlatformBranch): Promise<PlatformReviewInspection>;
   resolveMerge?(review: PlatformReview, choices: readonly PlatformResolutionChoice[]): Promise<PlatformReviewInspection>;
 }

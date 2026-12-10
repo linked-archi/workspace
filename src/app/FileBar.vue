@@ -33,6 +33,9 @@ async function switchBranch(event: Event) {
     <button v-if="!session.scoped" type="button" :disabled="session.busy || session.validating || !session.editor.writable" @click="session.validate()">
       {{t(session.validating ? 'action.validating' : 'action.validate')}}
     </button>
+    <button v-if="session.canSaveDirect && $route.name !== 'review'" type="button" class="law-primary"
+      :disabled="!session.dirty || session.busy || session.stagedEditOpen"
+      @click="session.submitHosted(undefined, true)">{{ t('review.saveDirect') }}</button>
     <template v-if="!session.hosted">
       <span class="law-toolbar-spacer"></span>
       <select v-model="format" :aria-label="t('file.format')">

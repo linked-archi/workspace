@@ -64,6 +64,8 @@ function prepare(version = VERSION, trig = '') {
   const afterAccess = { work: () => {} };
   const failure = { read: 0, write: 0 };
   const review = { conflicted: CONFLICT, resolved: RESOLUTION, candidateRdf: CANDIDATE_RDF };
+  const history = new Map<string, { manifest: typeof VERSION; rdf: string }>();
+  history.set(version.id, { manifest: version, rdf: trig });
   const fetcher = vi.fn(async (url: string, request: RequestInit) => {
     const path = new URL(url).pathname;
     if (path === API + '/session') {
@@ -79,8 +81,11 @@ function prepare(version = VERSION, trig = '') {
       return Response.json({ branches: [BRANCH] });
     }
     if (path === MODEL + '/branches/' + BRANCH.id) return Response.json(BRANCH);
-    if (path === MODEL + '/versions/first') return Response.json(version);
-    if (path === MODEL + '/versions/first/rdf') return new Response(trig, { headers: { 'Content-Type': 'application/trig' } });
+    for (const [id, snapshot] of history) {
+      if (path === MODEL + '/versions/' + id) return Response.json(snapshot.manifest);
+      if (path === MODEL + '/versions/' + id + '/rdf')
+        return new Response(snapshot.rdf, { headers: { 'Content-Type': 'application/trig' } });
+    }
     if (path === MODEL + '/reviews/conflict-review') return Response.json(review.conflicted);
     if (path === MODEL + '/reviews/conflict-review/resolve') {
       writes.push({ request, expectedCsrf: `token-${sessionRequests}` });
@@ -100,7 +105,7 @@ function prepare(version = VERSION, trig = '') {
   vi.stubGlobal('fetch', fetcher);
   const bearer = vi.fn(async () => 'host-token');
   const source = (settings: Partial<PlatformSourceConfig> = {}) => new PlatformModelSource({ ...config, ...settings }, bearer);
-  return { access, afterAccess, bearer, failure, fetcher, identity, review, source, writes };
+  return { access, afterAccess, bearer, failure, fetcher, history, identity, review, source, writes };
 }
 
 afterEach(() => {
@@ -180,6 +185,37 @@ describe('platform session transport', () => {
     } finally {
       await opened.close();
     }
+  });
+
+  it('inspects immutable target and candidate snapshots when the opened branch has another head', async () => {
+    const { source, history, review } = prepare();
+    const base = `${MODEL_QUAD}\n<${VERSION.graphs[1].iri}> { ${TARGET_STATEMENT} }`;
+    history.set('original', { manifest: { ...VERSION, id: 'original', sha256: sha(base) }, rdf: base });
+    review.candidateRdf = `${MODEL_QUAD}\n${CANDIDATE_RDF}`;
+    review.resolved = { ...RESOLUTION, targetVersion: 'original', candidateSha256: sha(review.candidateRdf) };
+    const opened = await source().open(modelRef);
+    try {
+      const { snapshots, removed, added } = await opened.platform!.review(RESOLUTION.id);
+      const identity = { subject: { value: MODEL_IRI }, graph: { value: GRAPH_MODEL } };
+      const target = { object: { value: 'target' }, graph: { value: VERSION.graphs[1].iri } };
+      const candidate = { object: { value: 'source' }, graph: { value: VERSION.graphs[1].iri } };
+      expect(snapshots?.before).toMatchObject([identity, target]);
+      expect(snapshots?.after).toMatchObject([identity, candidate]);
+      expect(removed).toMatchObject([target]);
+      expect(added).toMatchObject([candidate]);
+    } finally { await opened.close(); }
+  });
+
+  it('does not request candidate RDF when the target version is only partially visible', async () => {
+    const { source, history, review, fetcher } = prepare();
+    history.set('restricted', { manifest: { ...VERSION, id: 'restricted', complete: false,
+      graphs: VERSION.graphs.slice(0, 1) }, rdf: '' });
+    review.resolved = { ...RESOLUTION, targetVersion: 'restricted' };
+    const opened = await source().open(modelRef);
+    try {
+      await expect(opened.platform!.review(RESOLUTION.id)).rejects.toBeInstanceOf(PlatformScopeError);
+      expect(fetcher.mock.calls.some(([url]) => url.endsWith('/reviews/resolved-review/rdf'))).toBe(false);
+    } finally { await opened.close(); }
   });
 
   it('rejects invalid groups, unverifiable RDF, and a resolution of a different review', async () => {
@@ -339,5 +375,63 @@ describe('platform graph-scoped snapshots', () => {
     const { source } = prepare({ ...VERSION, complete: false, graphs: VERSION.graphs.slice(0, 1), sha256: sha(foreign) }, foreign);
     await expect(source().open(modelRef)).rejects.toThrow('model identity does not match');
     expect(EditableModel.open).not.toHaveBeenCalled();
+  });
+});
+
+describe('branch review directory and policy', () => {
+  const settings = { workspaceId: 'architecture', reviewPolicy: 'optional', manageReviewPolicy: true, directSave: true };
+
+  it('lists only valid entries for the selected branch and distinguishes publication history', async () => {
+    const { source, fetcher } = prepare();
+    const previous = fetcher.getMockImplementation()!;
+    const summary = { ...REVIEW, state: 'published', message: 'Move the checkout service', createdAt: '2026-12-10T12:00:00Z' };
+    fetcher.mockImplementation(async (url, request) => new URL(url).pathname === MODEL + '/branches/' + BRANCH.id + '/reviews'
+      ? Response.json({ reviews: [summary] }) : previous(url, request));
+    const opened = await source().open(modelRef);
+    try {
+      await expect(opened.platform!.reviews!()).resolves.toEqual([summary]);
+      summary.branchId = 'other-branch';
+      await expect(opened.platform!.reviews!()).rejects.toThrow('invalid list');
+    } finally { await opened.close(); }
+  });
+
+  it('uses the bound workspace and fresh CSRF on an administrator policy change', async () => {
+    const { source, fetcher, access } = prepare();
+    Object.assign(access, settings);
+    const previous = fetcher.getMockImplementation()!;
+    let patch: RequestInit | undefined;
+    fetcher.mockImplementation(async (url, request) => {
+      if (new URL(url).pathname !== API + '/tenants/team/workspaces/architecture') return previous(url, request);
+      patch = request;
+      return Response.json({ id: 'architecture', reviewPolicy: 'four-eyes' });
+    });
+    const adapter = source();
+    const offered = await adapter.capabilities();
+    expect(offered).toMatchObject({ administer: true, reviewSettings: { policy: 'optional', directSave: true } });
+    expect(await source({ access: 'read' }).capabilities()).toMatchObject({
+      administer: false, reviewSettings: { directSave: false },
+    });
+    const opened = await adapter.open(modelRef);
+    try {
+      await opened.platform!.setReviewPolicy!(offered.reviewSettings!, 'four-eyes');
+      expect(patch?.method).toBe('PATCH');
+      expect(new Headers(patch?.headers).get('X-Test-CSRF')).toMatch(/^token-/);
+      expect(JSON.parse(String(patch?.body))).toEqual({ reviewPolicy: 'four-eyes', expectedReviewPolicy: 'optional' });
+    } finally { await opened.close(); }
+  });
+
+  it('distinguishes deliberate direct publication from curator publication and honors host limits', async () => {
+    const { source, writes } = prepare();
+    const editor = await source({ access: 'propose' }).open(modelRef);
+    const reader = await source({ access: 'read' }).open(modelRef);
+    try {
+      await expect(editor.platform!.publish(REVIEW)).rejects.toThrow('publication');
+      await expect(reader.platform!.publish(REVIEW, 'direct')).rejects.toThrow('publication');
+      expect(writes).toHaveLength(0);
+      await editor.platform!.publish(REVIEW, 'direct');
+      expect(JSON.parse(String(writes[0].request.body))).toEqual({
+        expectedHeadVersion: 'first', candidateSha256: EMPTY_SHA, mode: 'direct',
+      });
+    } finally { await editor.close(); await reader.close(); }
   });
 });

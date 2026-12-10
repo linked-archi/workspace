@@ -971,6 +971,42 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
 
 ## W05 Platform source
 
+- [x] 2026-12-10, select open and previous reviews on the active branch and manage the hosted
+  workspace's review policy (Req 9.9, WD-68). New reviews can carry a title. The packaged OIDC
+  browser run on Git and RDF4J used separate accounts to submit, select, publish and reopen a
+  review. The previous and proposed SVG positions matched the editor's move both before and after
+  publication. On a separate branch an administrator enabled optional review, an editor saved a
+  validated change directly and the administrator restored independent review. The editor's saved
+  version was verified against its parent, branch and RDF digest. The final typecheck, build,
+  145 unit tests, 30 strict-CSP host checks, 57 interoperability checks, mock freshness and both
+  bearer editing backends passed. The source OIDC run also passed both stores, including merge
+  resolution and scoped access. On staging, the public module for `0.1.1-staging.20261210.1`
+  matches the qualified archive (archive SHA-256 `e30e367a032db416871794f6f558986ffb149143d38c661c54a46062c556ce86`).
+  The Shop main-branch review retained its successful publication record under the initial
+  `four-eyes` policy. The two-account browser exercise used disposable OIDC identities.
+- [x] Later on 2026-12-10, the staging landing model changed to `staging/shop-diagram-test` and
+  its workspace policy changed to `optional`. In Review, **Submit to branch** publishes the
+  editor's validated changes. **Submit for review** sends them to a curator. Verified the public
+  `0.1.1-staging.20261210.2` module, live landing settings and the Shop curator's four graph
+  grants. Typecheck, build, 145 unit tests, 30 host checks and the packaged OIDC flow on Git and
+  RDF4J passed.
+
+- [x] 2026-12-10, inspect a local draft or submitted candidate by element and changed view
+  (Req 9.4, WD-67). The Chromium host and separate editor and curator browsers on Git and RDF4J
+  move Online ordering in the embedded la-gram session. The curator sees the old and new Payments
+  names and both SVG placements in the same frame before publishing. The published TriG matches
+  the reviewed candidate. Coverage includes a historical target, contact filtering, a removed
+  catalog, a restricted target and superseded preview loads.
+  Typecheck, build, 140 unit tests, 30 Chromium host checks, both bearer backends, both hosted
+  OIDC backends, 57 interoperability checks with la-gram and Studio, and mock freshness passed.
+  A separate Chromium run on the synthetic Shop model with 160,000 extra statements verified the
+  original and moved SVG positions. Opening Review, expanding the diagram and fitting both panes
+  took 3.5 seconds on the development machine in that run.
+- [x] Independently verified the managed-OIDC staging Shop diagram review on the released Workspace
+  (2026-12-10). An editor submitted a diagram move and a different curator published it. The main
+  branch advanced from the seed to the exact candidate (SHA-256 `6adeb308…3bfd5fbed`). The
+  side-by-side Review UI was qualified separately on disposable backends.
+
 - [x] Open a complete branch snapshot from the editing API with exact RDF and bundled asset verification
   (Req 2.3, WD-63). `npm run test:platform` exercises real Git and RDF4J NativeStore under the same-origin
   host CSP. Both use pinned assets `5bfcc619375bf871a1c9c29c2a6e0181b34d359b76dc91cc669af3bc1d4a2062`.
@@ -1222,6 +1258,19 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
   [VoiceOver table navigation](https://support.apple.com/en-mide/guide/voiceover/vo27958/10/mac/27).
 
 ## Change log
+
+- **2026-12-10. Select branch reviews and configure optional publication (W05, WD-68).** The Review
+  screen lists open and previous reviews. Curators can reopen a published diagram and compare the two
+  saved drawings. Administration exposes the workspace review policy. Optional review gives editors a
+  choice between saving their own validated draft to the branch and submitting it to a curator.
+
+- **2026-12-10. Review model edits and compare views (W04/W05, WD-67).** Show named field values,
+  relationship endpoints and diagram edits using the shared kernel. Open the reviewed view versions
+  side by side with their pinned notation. Preserve each hosted statement’s graph in the RDF disclosure.
+
+- **2026-12-09. Workspace 0.1.0 published.** The registry archive matches the tagged CI build and
+  passed Platform's pinned delivery and two-tool browser checks on Git and RDF4J.
+  [Release evidence](../../tasks/workspace-npm-release/tasks.md#2026-12-09)
 
 - **2026-12-08. Workspace npm release workflow.** Version tags run the Workspace checks and package
   the tested build. The `npm` environment approves staging through trusted publishing. A maintainer

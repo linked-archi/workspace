@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
 import { toWorkspaceError, WorkspaceError } from '../errors';
-import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection } from '../sources/model-source';
+import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef } from '../sources/model-source';
 import { isPlatformAccessLost } from '../sources/platform-source';
 import type { EditableModel, EditableSnapshot } from '../model/editor-session';
 import type { SessionOpen, SessionSnapshot } from '@linked.archi/la-gram-session';
@@ -75,8 +75,24 @@ export const useSessionStore=defineStore('session',()=>{
   }
   const branches = shallowRef<readonly PlatformBranch[]>([]);
   const activeBranchId = computed(() => openModel.value?.platform?.branch.id ?? '');
-  const platformReview = shallowRef<PlatformReview>();
-  const platformReviewDiff = shallowRef<{ added: readonly string[]; removed: readonly string[] }>();
+  const reviewsOnBranch = shallowRef<readonly PlatformReviewSummary[]>([]);
+  const reviewListStatus = ref<'idle' | 'loading' | 'available' | 'unavailable' | 'error'>('idle');
+  const reviewListError = ref('');
+  let reviewListRequest = 0;
+  let settingsRequest = 0;
+  const reviewSettings = computed(() => capabilities.value?.reviewSettings);
+  const canSaveDirect = computed(() => canWrite.value && reviewSettings.value?.directSave === true);
+  const inspectedPlatformReview = shallowRef<{
+    review: PlatformReview;
+    statements?: { added: readonly string[]; removed: readonly string[] };
+    comparison?: ReturnType<EditableModel['compareVersions']>;
+  }>();
+  const platformReview = computed(() => inspectedPlatformReview.value?.review);
+  const platformReviewDiff = computed(() => inspectedPlatformReview.value?.statements);
+  const listedReview = computed(() => reviewsOnBranch.value.find(item => item.id === platformReview.value?.id));
+  const finishedReview = computed(() => listedReview.value?.state === 'published' || listedReview.value?.state === 'stale');
+  const reviewStateKnown = computed(() => !openModel.value?.platform?.reviews || reviewListStatus.value === 'unavailable'
+    || (reviewListStatus.value === 'available' && !!listedReview.value));
   const submittedChange = shallowRef<{ changeSet: string; reviewId: string }>();
   const revision=ref(0),busy=ref(false),actionError=ref(''),notice=ref(''),search=ref(''),selected=ref('');
   const selectedTypes = ref<string[]>([]);
@@ -577,9 +593,9 @@ export const useSessionStore=defineStore('session',()=>{
       unsubscribe?.();
       pending.delete(opened);
       openModel.value = opened;
+      clearReviewList();
       branches.value = offeredBranches ?? [];
-      platformReview.value = undefined;
-      platformReviewDiff.value = undefined;
+      inspectedPlatformReview.value = undefined;
       if (projection) {
         submittedChange.value = undefined;
         notice.value = '';
@@ -987,8 +1003,8 @@ export const useSessionStore=defineStore('session',()=>{
       openModel.value = null;
       capabilities.value = null;
       branches.value = [];
-      platformReview.value = undefined;
-      platformReviewDiff.value = undefined;
+      clearReviewList();
+      inspectedPlatformReview.value = undefined;
       submittedChange.value = undefined;
       notice.value = '';
       models.value = [];
@@ -1019,33 +1035,120 @@ export const useSessionStore=defineStore('session',()=>{
   }
   function showPlatformReview(inspected: PlatformReviewInspection, model: OpenModel) {
     if (stopped || openModel.value !== model) return;
-    platformReview.value = inspected.review;
     const current = model.editor;
-    platformReviewDiff.value = current && inspected.added && inspected.removed ? {
+    const statements = current && inspected.added && inspected.removed ? {
       added: withoutContactDetails(current, inspected.added).map(quadKey),
       removed: withoutContactDetails(current, inspected.removed).map(quadKey),
     } : undefined;
+    const comparison = current && inspected.snapshots && inspected.review.state === 'ready'
+      ? current.compareVersions(snapshotOf(withoutContactDetails(current, inspected.snapshots.before)),
+          snapshotOf(withoutContactDetails(current, inspected.snapshots.after)))
+      : undefined;
+    inspectedPlatformReview.value = { review: inspected.review, statements, comparison };
   }
-  async function submitHosted() {
+  function clearReviewList() {
+    reviewListRequest++;
+    reviewsOnBranch.value = [];
+    reviewListError.value = '';
+    reviewListStatus.value = 'idle';
+  }
+  async function refreshPlatformReviews() {
+    const model = openModel.value;
+    const platform = model?.platform;
+    const request = ++reviewListRequest;
+    if (!platform?.reviews || scoped.value) {
+      reviewsOnBranch.value = [];
+      reviewListStatus.value = 'unavailable';
+      return;
+    }
+    const current = () => !stopped && model === openModel.value && request === reviewListRequest;
+    reviewListStatus.value = 'loading';
+    reviewListError.value = '';
+    try {
+      const [reviews] = await Promise.all([platform.reviews(), refreshReviewSettings()]);
+      if (!current()) return;
+      reviewsOnBranch.value = reviews ?? [];
+      reviewListStatus.value = reviews ? 'available' : 'unavailable';
+      if (reviews && platformReview.value?.branchId === platform.branch.id &&
+          !reviews.some(item => item.id === platformReview.value?.id)) inspectedPlatformReview.value = undefined;
+    } catch (error) {
+      if (!current()) return;
+      reviewsOnBranch.value = [];
+      if (isPlatformAccessLost(error)) inspectedPlatformReview.value = undefined;
+      reviewListStatus.value = 'error';
+      reviewListError.value = error instanceof Error ? error.message : String(error);
+    }
+  }
+  async function refreshReviewSettings() {
+    const model = openModel.value;
+    if (!model?.platform || !source || !reviewSettings.value) return;
+    const request = ++settingsRequest;
+    const offered = await source.capabilities();
+    if (!stopped && model === openModel.value && request === settingsRequest) capabilities.value = offered;
+  }
+  async function setReviewPolicy(policy: ReviewPolicy) {
+    const platform = openModel.value?.platform;
+    const current = reviewSettings.value;
+    if (!platform?.setReviewPolicy || !current || current.policy === policy || !capabilities.value?.administer ||
+        scoped.value || busy.value || stagedEditOpen.value) return;
+    await act(async () => {
+      try {
+        await platform.setReviewPolicy!(current, policy);
+      } finally {
+        await refreshReviewSettings();
+      }
+    });
+  }
+  async function submitHosted(message?: string, direct = false) {
     const model = openModel.value;
     const current = model?.editor;
     if (!model?.platform || !current || capabilities.value?.write !== 'propose' || !canWrite.value ||
-        !dirty.value || busy.value || stagedEditOpen.value) return;
+        !dirty.value || busy.value || stagedEditOpen.value || (direct && !canSaveDirect.value)) return;
     await act(async () => {
       const id = `urn:uuid:${crypto.randomUUID()}`;
       const trig = current.changeSet(id);
       const result = await model.submit({ id, model: model.ref, base: model.base, origin: 'workspace',
-        intent: 'propose', trig, sha256: await digest(trig) });
+        intent: 'propose', trig, sha256: await digest(trig), ...(message?.trim() ? { message: message.trim() } : {}) });
       if (stopped || openModel.value !== model) return;
       if (result.status === 'conflict') throw new Error(`The branch is now at ${result.newer.id}. The draft is still open.`);
       if (result.status !== 'proposed') throw new Error(result.status === 'refused' ? result.reason : 'Proposal submission failed.');
       submittedChange.value = { changeSet: id, reviewId: result.reviewId };
-      notice.value = `Review ${result.reviewId} was submitted.`;
+      inspectedPlatformReview.value = undefined;
+      notice.value = model.platform!.reviews && reviewListStatus.value !== 'unavailable'
+        ? 'Changes submitted. Open Reviews on this branch to inspect them.'
+        : `Review ${result.reviewId} was submitted.`;
       const inspected = await model.platform!.review(result.reviewId);
       showPlatformReview(inspected, model);
-      if (!stopped && openModel.value === model && inspected.review.state === 'ready' && current.changeSet(id) === trig) {
+      if (stopped || openModel.value !== model) return;
+      if (inspected.review.state !== 'ready') {
+        if (direct) notice.value = 'The changes need attention before they can be published. Your draft is still open.';
+        await refreshPlatformReviews();
+        return;
+      }
+      if (direct && (!platformReviewDiff.value || !inspected.review.candidateSha256)) {
+        await refreshPlatformReviews();
+        throw new Error('The review candidate could not be verified. Your draft is still open.');
+      }
+      if (current.changeSet(id) === trig) {
         current.discard();
         await persist();
+      }
+      if (direct) {
+        if (stopped || openModel.value !== model) return;
+        let version: VersionRef;
+        try {
+          version = await model.platform!.publish(inspected.review, 'direct');
+        } catch (error) {
+          if (stopped || openModel.value !== model) return;
+          notice.value = 'Open Reviews on this branch to check the status of your submitted changes.';
+          await refreshPlatformReviews();
+          throw error;
+        }
+        if (stopped || openModel.value !== model) return;
+        notice.value = `Saved to branch ${model.platform!.branch.name} · ${version.id}`;
+        if (!current.dirty) await reopenBranch(model.ref);
+      } else {
+        await refreshPlatformReviews();
       }
     });
   }
@@ -1053,8 +1156,7 @@ export const useSessionStore=defineStore('session',()=>{
     const model = openModel.value;
     if (!model?.platform || scoped.value || busy.value || stagedEditOpen.value) return;
     await act(async () => {
-      platformReview.value = undefined;
-      platformReviewDiff.value = undefined;
+      inspectedPlatformReview.value = undefined;
       showPlatformReview(await model.platform!.review(id.trim()), model);
     });
   }
@@ -1064,15 +1166,15 @@ export const useSessionStore=defineStore('session',()=>{
     const sourceBranch = branches.value.find(branch => branch.id === sourceId && branch.id !== platform?.branch.id);
     if (!model || !platform || !sourceBranch || !canWrite.value || dirty.value || busy.value || stagedEditOpen.value) return;
     await act(async () => {
-      platformReview.value = undefined;
-      platformReviewDiff.value = undefined;
+      inspectedPlatformReview.value = undefined;
       showPlatformReview(await platform.previewMerge(sourceBranch), model);
+      if (openModel.value === model) await refreshPlatformReviews();
     });
   }
   const canResolveHostedMerge = computed(() => {
     const model = openModel.value;
     const review = platformReview.value;
-    return !!model?.platform?.resolveMerge && review?.state === 'conflicted' && !!review.resolution &&
+    return !!model?.platform?.resolveMerge && review?.state === 'conflicted' && reviewStateKnown.value && !finishedReview.value && !!review.resolution &&
       review.branchId === model.platform.branch.id && review.targetVersion === model.base.id &&
       model.base.id === model.platform.branch.headVersion && capabilities.value?.write === 'propose' &&
       canWrite.value && !dirty.value && !busy.value && !stagedEditOpen.value;
@@ -1101,6 +1203,7 @@ export const useSessionStore=defineStore('session',()=>{
     if (!model || !resolveMerge || !review || !canResolveHostedMerge.value) return;
     await act(async () => {
       showPlatformReview(await resolveMerge.call(platform, review, choices), model);
+      if (openModel.value === model) await refreshPlatformReviews();
     });
   }
   async function publishHosted() {
@@ -1108,7 +1211,7 @@ export const useSessionStore=defineStore('session',()=>{
     const platform = model?.platform;
     const review = platformReview.value;
     if (!model || !platform || review?.state !== 'ready' || review.branchId !== platform.branch.id ||
-        !platformReviewDiff.value || !canPublishHosted.value || dirty.value || busy.value || stagedEditOpen.value) return;
+        !platformReviewDiff.value || !reviewStateKnown.value || finishedReview.value || !canPublishHosted.value || dirty.value || busy.value || stagedEditOpen.value) return;
     await act(async () => {
       const version = await platform.publish(review);
       if (stopped || openModel.value !== model) return;
@@ -1185,8 +1288,13 @@ export const useSessionStore=defineStore('session',()=>{
   }
   function rdf(showContactDetails: boolean) { revision.value; return scoped.value ? '' : editor.value?.inspectionRdf(showContactDetails) ?? ''; }
   function review(showContactDetails: boolean) {
+    return reviewComparison('local', showContactDetails)?.diff;
+  }
+  function reviewComparison(origin: 'local' | 'platform', showContactDetails: boolean) {
+    if (scoped.value) return;
+    if (origin === 'platform') return inspectedPlatformReview.value?.comparison;
     revision.value;
-    return dirty.value ? editor.value?.review(showContactDetails) : undefined;
+    return dirty.value ? editor.value?.draftComparison(showContactDetails) : undefined;
   }
   function privateFinding(result: ValidationResult, showContactDetails: boolean) {
     const iri = result.focusNode.value;
@@ -1218,6 +1326,8 @@ export const useSessionStore=defineStore('session',()=>{
   function stop(): Promise<void> {
     if (stopping) return stopping;
     stopped = true;
+    clearReviewList();
+    inspectedPlatformReview.value = undefined;
     stagedEdit.value = undefined;
     markStarted();
     unsubscribe?.();
@@ -1239,10 +1349,10 @@ export const useSessionStore=defineStore('session',()=>{
     savedReportScope, reportBindings, exportReportImage,
     elementViews, elementSources, elementHeader, elementLifecycle, lifecycleRoadmapAvailable, lifecycleRoadmap,
     portfolioAxes, verticalPortfolioAxes, portfolio,
-    elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, privateFinding,
+    elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, privateFinding,
     prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
     elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
-    hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,submittedChange,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
+    hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canSaveDirect,setReviewPolicy,submittedChange,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
     canResolveHostedMerge,platformResolutionOptions,resolveHostedMerge,
     start,stop,fail,whenStarted:()=>started,act,importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
 });

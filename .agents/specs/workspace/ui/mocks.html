@@ -207,6 +207,9 @@ table.grid{width:100%;border-collapse:collapse;min-width:860px}
 .change{background:var(--page-surface);border:1px solid var(--page-line);border-radius:4px;margin-bottom:12px}
 .change > header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--page-line);flex-wrap:wrap}
 .change > header b{font-weight:600}
+.change > details{padding:10px 14px}
+.review-versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:12px}
+.review-versions figure{margin:8px 0}.review-versions svg{display:block;width:100%;height:auto}
 .origin{margin-left:auto;font-size:12px;border:1px solid var(--page-line);border-radius:3px;padding:1px 8px;color:var(--page-muted)}
 .origin.lagram{border-color:#b8e8de;background:var(--page-teal-soft);color:var(--page-ink)}
 .diff{display:grid;grid-template-columns:200px minmax(0,1fr);}
@@ -464,13 +467,14 @@ pre.trig .g{color:#7fd6c9} pre.trig .r{color:#f0a39a} pre.trig .c{color:#8ea3b6}
     <div class="rv">
       <div class="rvhead">
         <div>
+          <label>Review to inspect <select aria-label="Review to inspect"><option>Describe the shop and clarify payment services · Ready to publish</option></select></label>
           <div class="muted">Draft against <b>v7</b> of Acme online shop <span class="illus">illustrative</span></div>
           <h1>Describe the shop and clarify payment services</h1>
           <div class="muted">Jane Doe · changes from the workspace and la-gram</div>
         </div>
       </div>
       <div class="strip">
-        <div><div class="big">3</div><div class="lbl">Changed</div></div>
+        <div><div class="big">4</div><div class="lbl">Changed</div></div>
         <div><div class="big">5</div><div class="lbl">changes</div></div>
         <div><div class="big ok" id="review-violations"></div><div class="lbl">violations in baseline</div></div>
         <div><div class="big" id="review-info"></div><div class="lbl">information findings in baseline</div></div>
@@ -483,11 +487,19 @@ pre.trig .g{color:#7fd6c9} pre.trig .r{color:#f0a39a} pre.trig .c{color:#8ea3b6}
       </article>
       <article class="change">
         <header><b>Payments</b><span class="muted">Application Component</span><span class="origin lagram">la-gram · via Git</span></header>
-        <div class="diff"><div class="k">Name</div><div><del>Payments</del> → <ins>Payment processing</ins></div><div class="k">View</div><div>Moved in <ins>How the shop serves its customers</ins> · geometry only</div></div>
+        <div class="diff"><div class="k">Name</div><div><del>Payments</del> → <ins>Payment processing</ins></div></div>
       </article>
       <article class="change">
         <header><b>Gift wrapping</b><span class="muted">Service</span><span class="origin">Workspace · you</span></header>
         <div class="diff"><div class="k">Definition</div><div><ins>Wrap an ordered item as a gift.</ins></div></div>
+      </article>
+      <article class="change">
+        <header><b id="review-view-name"></b><span class="muted" id="review-view-type"></span><span class="origin lagram">la-gram</span></header>
+        <div class="diff"><div class="k">Position</div><div>Moved Payment processing</div></div>
+        <details><summary>Compare diagram</summary>
+          <div class="review-versions"><figure><figcaption>Before</figcaption><div id="review-view-before"></div></figure>
+            <figure><figcaption>After · illustrative draft</figcaption><div id="review-view-after"></div></figure></div>
+        </details>
       </article>
       <button class="btn" id="trigbtn" aria-expanded="false" aria-controls="trig">Show the change set as TriG</button>
       <pre class="trig" id="trig"><span class="c"># Illustrative excerpt: rename only</span>

@@ -15,7 +15,7 @@ application dependency matrix, interface flow, SHACL data quality findings, life
 | Home | Shop model counts, domain taxonomy and validation findings. The subscription area has an empty state. | 5 |
 | Inventory | Ten elements, type facets, definitions, findings and view membership. Type and available content filters update the grid. | 4, 6 |
 | Element | Header, tabs, Overview and Documentation sections, lifecycle and subscriptions empty states, incoming and outgoing relationships, permitted targets and provenance rail. The running browser suite uses the Studio extension to check populated header fields, language choices, dated lifecycle phases and privacy-aware subscriptions. | 7, 8, 10 |
-| Review | Illustrative Workspace and la-gram changes against the shop. The TriG control reveals a rename excerpt. | 9, 11 |
+| Review | Illustrative Workspace and la-gram changes against the shop. Compare diagram shows the original and proposed placements. The TriG control reveals a rename excerpt. | 9, 11 |
 | Reports | ArchiMate viewpoints and deliverable names, the realization and application dependency projections, the authored capability and orphans questions, and data quality findings from the loaded shapes. Interface flow, lifecycle roadmap and portfolio reflect what the pinned profile supplies. The running browser uses a Studio extension to check dated phases and numeric axes. | 12 |
 | Diagrams | Both stored views, the selected diagram's stored node bounds and relationship links, and a palette excerpt from the metamodel. | 13 |
 

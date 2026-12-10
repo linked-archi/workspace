@@ -21,10 +21,18 @@ The intended product:
 ## Status
 
 **Platform editing supports hosted sign-in (W05).** Select a branch, submit a draft to Review, and
-open a review by ID to inspect its candidate. A curator can publish the reviewed RDF, and another session can
-refresh to its version. The hosted source uses the platform's same-origin session and permissions. The host
+choose its title in **Review → Review to inspect**. Editors see their submissions and curators can also see other editors’ proposals on the selected branch. Review shows changed fields with old and new values,
+relationship endpoints, and named changes to diagram shapes and connections. Select **Compare diagram**
+on a changed view to see the reviewed versions side by side at the same scale. **Compare view** lists
+each version’s members for catalogs and matrices. The **RDF statements** disclosure gives the underlying
+changes. Local drafts use the same presentation. A curator can publish the reviewed RDF, and another
+session can refresh to its version. The hosted source uses the platform's same-origin session and permissions. The host
 serves the version's pinned assets. Graph-scoped versions with visible model metadata open for read-only
-inspection. Review can stage a hosted merge resolution from server-provided branch choices.
+inspection. Under **Administration → Review policy**, a workspace administrator can require a second
+reviewer, allow curators to publish their own reviewed changes, or make review optional. With optional
+review, inspect your draft and choose **Submit to branch** to publish your validated changes yourself.
+Choose **Submit for review** to leave them pending for a curator. Review can also stage a hosted merge
+resolution from server-provided branch choices.
 [Platform source setup](docs/embedding.md#platform-source)
 
 Build the Workspace, then run `make qualify-workspace-oidc WORKSPACE_CHECKOUT=../linked-archi-workspace`

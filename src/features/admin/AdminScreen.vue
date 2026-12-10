@@ -1,13 +1,34 @@
 <script setup lang="ts">
+import { ref, watch } from 'vue';
+import type { ReviewPolicy } from '../../sources/model-source';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
 
 const session = useSessionStore();
 const { t } = useWorkspace();
+const policies: readonly ReviewPolicy[] = ['four-eyes', 'self-publish', 'optional'];
+const selectedPolicy = ref<ReviewPolicy>();
+watch(() => session.reviewSettings?.policy, policy => { selectedPolicy.value = policy; }, { immediate: true });
 </script>
 <template>
   <section class="law-screen law-wide">
     <h1 tabindex="-1">{{ t('admin.title') }}</h1>
+    <section v-if="session.reviewSettings && session.capabilities?.administer && !session.scoped" class="law-panel law-stack">
+      <h2>{{ t('admin.reviewSettings') }}</h2>
+      <p>{{ t('admin.policyScope') }}</p>
+      <form class="law-stack" @submit.prevent="selectedPolicy && session.setReviewPolicy(selectedPolicy)">
+        <label class="law-stack">
+          {{ t('admin.reviewPolicy') }}
+          <select v-model="selectedPolicy" :aria-label="t('admin.reviewPolicy')" :disabled="session.busy || session.stagedEditOpen">
+            <option v-for="policy in policies" :key="policy" :value="policy">{{ t(`admin.policy.${policy}`) }}</option>
+          </select>
+        </label>
+        <p v-if="selectedPolicy" class="law-muted">{{ t(`review.policy.${selectedPolicy}`) }}</p>
+        <div><button type="submit" class="law-primary" :disabled="!selectedPolicy || selectedPolicy === session.reviewSettings.policy || session.busy || session.stagedEditOpen">
+          {{ t('admin.saveReviewPolicy') }}
+        </button></div>
+      </form>
+    </section>
     <p class="law-lede">{{ t('admin.lede.loaded') }}</p>
     <p v-if="!session.metamodelInventory.length">{{ t('admin.none') }}</p>
     <section v-for="entry in session.metamodelInventory" :key="entry.iri" class="law-panel">

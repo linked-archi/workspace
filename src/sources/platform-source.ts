@@ -9,7 +9,7 @@ import { makePlatformAssetSource } from './platform-assets';
 import {
   MODEL_SOURCE_INTERFACE_VERSION,
   type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGraphRole,
-  type PlatformReview, type SourceCapabilities, type VersionRef,
+  type PlatformReview, type PlatformReviewSummary, type ReviewPolicy, type WorkspaceReviewSettings, type SourceCapabilities, type VersionRef,
 } from './model-source';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -21,6 +21,8 @@ const INVALID_CSRF_TOKEN = /[^\x21-\x7e]/;
 const SESSION_CHANGED = 'The platform sign-in changed. Reopen the workspace for the current account.';
 const SCOPED_READ_ONLY = 'This graph scope is read-only in Workspace.';
 const MAX_RESOLUTION_GROUPS = 128;
+const POLICIES: readonly ReviewPolicy[] = ['four-eyes', 'self-publish', 'optional'];
+const REVIEW_STATES: readonly PlatformReviewSummary['state'][] = ['ready', 'blocked', 'conflicted', 'stale', 'published'];
 
 interface VersionManifest {
   readonly id: string;
@@ -117,7 +119,9 @@ function indexedQuads(text: string, graphs: ReadonlySet<string>): Map<string, Qu
 }
 
 function difference(before: ReadonlyMap<string, Quad>, after: ReadonlyMap<string, Quad>): Quad[] {
-  return Array.from(before).filter(([key]) => !after.has(key)).map(([, quad]) => quad);
+  const result: Quad[] = [];
+  for (const [key, quad] of before) if (!after.has(key)) result.push(quad);
+  return result;
 }
 
 /** W05 uses the same workspace editor for each qualified backend. Storage identity stays in the source. */
@@ -125,6 +129,8 @@ export class PlatformModelSource implements ModelSource {
   readonly interfaceVersion = MODEL_SOURCE_INTERFACE_VERSION;
   readonly sourceId?: string;
   private readonly modelUrl: string;
+  private readonly tenantUrl: string;
+  private policyAdvertised = false;
   private readonly assetManifestUrl: string;
   private readonly assetBase: string;
   private readonly sessionUrl?: string;
@@ -134,8 +140,8 @@ export class PlatformModelSource implements ModelSource {
   constructor(private readonly config: PlatformSourceConfig,
     private readonly token: () => Promise<string | null>, private readonly locale?: string) {
     const apiBase = appUrl(config.url, true);
-    this.modelUrl = new URL(`tenants/${opaqueId(config.tenantId)}/models/${opaqueId(config.modelId)}`,
-      apiBase).href;
+    this.tenantUrl = new URL(`tenants/${opaqueId(config.tenantId)}`, apiBase).href;
+    this.modelUrl = `${this.tenantUrl}/models/${opaqueId(config.modelId)}`;
     this.assetManifestUrl = appUrl(config.assetManifestUrl).href;
     this.assetBase = appUrl(config.assetBase, true).href;
     if (config.authentication === 'session') {
@@ -150,16 +156,28 @@ export class PlatformModelSource implements ModelSource {
   async capabilities(): Promise<SourceCapabilities> {
     let propose = this.allows('propose');
     let publish = this.allows('publish');
+    let administer = false;
+    let reviewSettings: WorkspaceReviewSettings | undefined;
     if (this.sessionUrl) {
-      const access = await this.json<{ propose: boolean; publish: boolean }>('/editing-access');
+      const access = await this.json<{ propose: boolean; publish: boolean; reviewPolicy?: ReviewPolicy;
+        workspaceId?: string; manageReviewPolicy?: boolean; directSave?: boolean }>('/editing-access');
       if (typeof access?.propose !== 'boolean' || typeof access.publish !== 'boolean')
         throw new Error('The platform returned invalid editing access.');
       propose = propose && access.propose;
       publish = publish && access.publish;
+      if (access.reviewPolicy !== undefined) {
+        if (!POLICIES.includes(access.reviewPolicy) || typeof access.workspaceId !== 'string' ||
+            typeof access.directSave !== 'boolean' || typeof access.manageReviewPolicy !== 'boolean')
+          throw new Error('The platform returned invalid workspace review settings.');
+        this.policyAdvertised = true;
+        administer = this.config.access === undefined && access.manageReviewPolicy;
+        reviewSettings = { workspaceId: opaqueId(access.workspaceId), policy: access.reviewPolicy,
+          directSave: propose && access.directSave && access.reviewPolicy === 'optional' };
+      }
     }
     return {
       write: propose ? 'propose' : 'none', publish,
-      administer: false, history: false, comments: false, todos: false, resources: false, serverQuery: false, live: false,
+      administer, ...(reviewSettings ? { reviewSettings } : {}), history: false, comments: false, todos: false, resources: false, serverQuery: false, live: false,
     };
   }
 
@@ -185,11 +203,16 @@ export class PlatformModelSource implements ModelSource {
     return session;
   }
 
-  private async request(path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  private request(path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+    return this.authenticatedRequest(this.modelUrl + path, body === undefined ? 'GET' : 'POST', body, signal);
+  }
+
+  private async authenticatedRequest(url: string, method: 'GET' | 'POST' | 'PATCH', body?: unknown, signal?: AbortSignal): Promise<Response> {
     const session = this.sessionUrl && await this.session(this.sessionUrl, signal);
     const token = session ? null : await this.token();
-    const response = await this.fetchPlatform(this.modelUrl + path, {
-      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+    const response = await this.fetchPlatform(url, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -217,6 +240,23 @@ export class PlatformModelSource implements ModelSource {
   private async json<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await this.request(path, body, signal);
     return response.json() as Promise<T>;
+  }
+
+  private async reviews(branchId: string, signal: AbortSignal): Promise<readonly PlatformReviewSummary[] | undefined> {
+    let list: { reviews: PlatformReviewSummary[] };
+    try {
+      list = await this.json(`/branches/${opaqueId(branchId)}/reviews`, undefined, signal);
+    } catch (error) {
+      if (!this.policyAdvertised && error instanceof PlatformError && error.status === 404) return undefined;
+      throw error;
+    }
+    if (!Array.isArray(list?.reviews) || list.reviews.some(review => !review || typeof review.id !== 'string' ||
+        !ID.test(review.id) || review.branchId !== branchId || typeof review.targetVersion !== 'string' ||
+        !ID.test(review.targetVersion) || !REVIEW_STATES.includes(review.state) || typeof review.origin !== 'string' ||
+        typeof review.authorId !== 'string' || (review.message !== undefined && typeof review.message !== 'string') ||
+        (review.createdAt !== undefined && (typeof review.createdAt !== 'string' || !Number.isFinite(Date.parse(review.createdAt))))))
+      throw new Error('The platform returned an invalid list of reviews for this branch.');
+    return list.reviews;
   }
 
   private async branches(signal?: AbortSignal): Promise<readonly PlatformBranch[]> {
@@ -310,18 +350,32 @@ export class PlatformModelSource implements ModelSource {
           branch, assetBundle: manifest.assetBundle,
           ...(scoped ? { visibleGraphRoles: Object.freeze(manifest.graphs.map(graph => graph.role)) } : {}),
           branches: () => this.branches(signal),
+          reviews: async () => {
+            if (scoped) throw new PlatformScopeError(SCOPED_READ_ONLY);
+            return this.reviews(branch.id, signal);
+          },
+          ...(this.sessionUrl && this.config.access === undefined && !scoped ? {
+            setReviewPolicy: async (current: WorkspaceReviewSettings, policy: ReviewPolicy) => {
+              const response = await this.authenticatedRequest(`${this.tenantUrl}/workspaces/${opaqueId(current.workspaceId)}`, 'PATCH', {
+                reviewPolicy: policy, expectedReviewPolicy: current.policy,
+              }, signal);
+              const workspace = await response.json();
+              if (workspace?.id !== current.workspaceId || workspace.reviewPolicy !== policy)
+                throw new Error('The platform returned different workspace review settings.');
+            },
+          } : {}),
           review: async id => {
             if (scoped) throw new Error(SCOPED_READ_ONLY);
             return this.loadReview(id, manifest, signal);
           },
-          publish: async review => {
+          publish: async (review, mode) => {
             if (scoped) throw new Error(SCOPED_READ_ONLY);
-            if (this.sessionUrl && !this.allows('publish'))
+            if (mode === 'direct' ? (!this.sessionUrl || !this.allows('propose')) : (this.sessionUrl && !this.allows('publish')))
               throw new Error('This host does not offer platform publication.');
             if (review.branchId !== branch.id || review.state !== 'ready' || !review.candidateSha256)
               throw new Error('Open the branch for this ready review before publishing it.');
             const published = await this.json<VersionManifest>(`/reviews/${opaqueId(review.id)}/publish`, {
-              expectedHeadVersion: review.targetVersion, candidateSha256: review.candidateSha256,
+              expectedHeadVersion: review.targetVersion, candidateSha256: review.candidateSha256, ...(mode ? { mode } : {}),
             }, signal);
             if (published.modelId !== manifest.modelId || published.sha256 !== review.candidateSha256)
               throw new Error('The publication response does not match the reviewed model and digest.');
@@ -422,6 +476,8 @@ export class PlatformModelSource implements ModelSource {
     reviewResolution(review);
     if (review.state !== 'ready') return { review };
     const target = await this.version(review.targetVersion, signal);
+    if (!target.complete) throw new PlatformScopeError(SCOPED_READ_ONLY);
+    if (target.modelIri !== opened.modelIri) throw new Error('The review target belongs to a different RDF model.');
     if (target.assetBundle.id !== opened.assetBundle.id || target.assetBundle.sha256 !== opened.assetBundle.sha256)
       throw new Error('Open the pinned metamodel bundle for the review before inspecting it.');
     const [before, after] = await Promise.all([
@@ -431,6 +487,9 @@ export class PlatformModelSource implements ModelSource {
     const graphs = new Set(target.graphs.map(graph => graph.iri));
     const left = indexedQuads(before, graphs);
     const right = indexedQuads(after, graphs);
-    return { review, added: difference(right, left), removed: difference(left, right) };
+    return {
+      review, added: difference(right, left), removed: difference(left, right),
+      snapshots: { before: [...left.values()], after: [...right.values()] },
+    };
   }
 }

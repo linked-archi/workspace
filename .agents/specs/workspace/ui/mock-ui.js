@@ -330,12 +330,12 @@ function edge(bounds, toward) {
   return Number.isFinite(scale) ? { x: point.x + dx * scale, y: point.y + dy * scale } : point;
 }
 
-function diagram(view) {
+function diagram(view, marker = 'mock-arrow', labels = new Map()) {
   const nodes = new Map(view.nodes.map(node => [node.nodeIri, node]));
   const width = Math.max(...view.nodes.map(node => node.bounds.x + node.bounds.width)) + 35;
   const height = Math.max(...view.nodes.map(node => node.bounds.y + node.bounds.height)) + 35;
   let svg = '<svg viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + esc(view.label) + '">'
-    + '<defs><marker id="mock-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"'
+    + '<defs><marker id="' + marker + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"'
     + ' orient="auto"><path d="M0,1 L9,5 L0,9" fill="none" stroke="#52677b"/></marker></defs>';
   for (const link of view.links) {
     const relation = relationships.get(link.relationshipIri);
@@ -345,7 +345,7 @@ function diagram(view) {
     const start = edge(a, center(b));
     const end = edge(b, center(a));
     const color = relation.sourceIri === selected.iri || relation.targetIri === selected.iri ? '#00a08c' : '#9aa9b7';
-    const arrow = local(relation.typeIri) === 'Association' ? '' : ' marker-end="url(#mock-arrow)"';
+    const arrow = local(relation.typeIri) === 'Association' ? '' : ' marker-end="url(#' + marker + ')"';
     svg += '<line x1="' + start.x + '" y1="' + start.y + '" x2="' + end.x + '" y2="' + end.y
       + '" stroke="' + color + '"' + arrow + '/><text x="' + (start.x + end.x) / 2
       + '" y="' + ((start.y + end.y) / 2 - 6) + '" text-anchor="middle" font-size="10" fill="#52677b">'
@@ -360,12 +360,21 @@ function diagram(view) {
     svg += '<g><rect x="' + b.x + '" y="' + b.y + '" width="' + b.width + '" height="' + b.height
       + '" rx="4" fill="' + esc(type?.fillColor || '#eef1f7') + '" stroke="' + (active ? '#00a08c' : '#52677b')
       + '" stroke-width="' + (active ? 2.5 : 1) + '"/>'
-      + '<text x="' + (b.x + 8) + '" y="' + (b.y + b.height / 2 + 4) + '" font-size="12">' + esc(element.label) + '</text>'
+      + '<text x="' + (b.x + 8) + '" y="' + (b.y + b.height / 2 + 4) + '" font-size="12">' + esc(labels.get(element.iri) ?? element.label) + '</text>'
       + (type?.glyph ? '<image href="' + esc(type.glyph) + '" x="' + (b.x + b.width - 19) + '" y="' + (b.y + 4) + '" width="14" height="14"/>' : '')
       + '</g>';
   }
   return svg + '</svg>';
 }
+
+const payment = data.elements.find(element => local(element.iri) === 'payments');
+const reviewView = { ...mainView, nodes: mainView.nodes.map(node => node.elementIri === payment.iri
+  ? { ...node, bounds: { ...node.bounds, y: node.bounds.y + 48 } } : node) };
+text('review-view-name', mainView.label);
+text('review-view-type', mainView.type);
+html('review-view-before', diagram(mainView, 'review-before-arrow'));
+html('review-view-after', diagram(reviewView, 'review-after-arrow',
+  new Map([[selected.iri, 'Online shop'], [payment.iri, 'Payment processing']])));
 
 html('mock-views', data.views.map(view => '<a href="#"' + (view === mainView ? ' class="is-on"' : '') + '><span>'
   + esc(view.label) + '</span><small>' + esc(view.type) + '</small></a>').join(''));

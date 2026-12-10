@@ -7,6 +7,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
 import { start } from './serve.mjs';
 import { checkReportImages, checkReportSvg } from './report-image-checks.mjs';
+import { checkShopDiagramComparison, stageShopDiagramMove } from './review-diagram-checks.mjs';
 
 const shopFindings = JSON.parse(await readFile(new URL(
   '../node_modules/@linked.archi/kernel/fixtures/interoperability/expected-findings.json', import.meta.url,
@@ -250,6 +251,22 @@ try {
       await editing.getByRole('button', { name: 'Cancel', exact: true }).press('Enter');
       await editing.waitFor({ state: 'detached' });
       assert.equal(await edit.evaluate(button => button.getRootNode().activeElement === button), true);
+    } finally {
+      await localPage.close();
+    }
+  });
+
+  await check('compares the saved diagram with an edit applied from la-gram in Review', async () => {
+    const localPage = await open('/host-test/');
+    const local = localPage.locator('#first');
+    try {
+      await local.evaluate(element => {
+        element.config = { source: { kind: 'local', assetMode: 'offline' }, assetBase: new URL('/dist/', location.href).href };
+      });
+      await local.getByText('Acme online shop', { exact: false }).first().waitFor();
+      const positions = await stageShopDiagramMove(local);
+      await local.getByRole('link', { name: /^Review\b/ }).click();
+      await checkShopDiagramComparison(local, positions);
     } finally {
       await localPage.close();
     }

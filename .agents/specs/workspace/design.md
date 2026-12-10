@@ -813,3 +813,20 @@ outside the rendered window. See the [benchmark evidence](tasks.md#w03-inventory
   holds the RDF and recomputes the merge, preserving compatible changes from both branches. A new review
   links to the original conflict and keeps the same ordered parents. A change to either head requires a
   fresh preview. Publish via the existing verified-candidate workflow.
+
+- **WD-67 Compare views at the versions under review (2026-12-10, W04/W05, Req 9.4).** The local
+  draft and the hosted candidate use the kernel’s comparison by concept and its descriptions of shape
+  changes. Show old and new field values under their authored labels. For a hosted review, verify the
+  immutable target and candidate against their digests and keep both complete snapshots for inspection.
+  Apply the existing contact policy before grouping changes or drawing a view. Keep the graph-aware
+  statement delta in a disclosure. Expand a changed view to open each side read-only with its pinned
+  assets. Fit diagram previews to their combined bounds so movement is visible even for a single node.
+  The source still publishes the independently verified candidate.
+
+- **WD-68 Select branch reviews and configure optional publication (2026-12-10, W05, Req 9.4, 9.9).**
+  Populate the Review selector from the active branch’s authorized collection. The selected ID
+  opens the immutable target and candidate using WD-67. List entries retain their publication
+  status after a reload. Administration reads the workspace policy from the hosted source and
+  sends the expected policy when an administrator saves a new choice. Under optional review,
+  an editor can publish their own validated Workspace proposal in one action. Direct publication
+  carries the expected head and candidate digest and rechecks the current policy on the server.

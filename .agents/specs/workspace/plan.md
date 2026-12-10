@@ -119,6 +119,8 @@ K02a/K02b are stages of the existing K02 ticket; references to K02 in other repo
 | **D: live collaboration** | B, F06, W09 | Two tools edit one draft live, reconnect without loss and publish one reviewed version; proposals preserve actor/origin |
 
 W05 opens, edits, reviews and reloads a pinned platform model against both Git and RDF4J.
+Its Review screen lists submissions by branch and compares the pinned target and submitted candidate
+by element and view. Administrators can configure optional review for Workspace edits (WD-67–68).
 It passes on the released kernel `0.1.8`, la-gram `0.6.0` packages and la-gram-git `0.1.2`.
 The signed-in Workspace opens read-only graph projections and lets authorized editors stage merge
 choices for review on both stores. The B exit still requires hosted Git delivery, pinned host delivery
