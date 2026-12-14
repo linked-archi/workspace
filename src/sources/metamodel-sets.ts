@@ -1,0 +1,134 @@
+/** A document of a published set, as its index lists it. */
+export interface PublishedSetDocument {
+  readonly iri: string;
+  readonly sha256: string;
+}
+
+/** A metamodel the platform's kernel loaded from a published set: what a model declares to conform to it. */
+export interface PublishedMetamodel {
+  readonly iri: string;
+  readonly name: string;
+  /** The language version its manifest states. */
+  readonly version: string;
+}
+
+/**
+ * A metamodel set the hosted workspace published (Req 14.5): the documents of an extension, kept by the
+ * platform as they were sent and answered at their IRIs. A model version pins one by `id` and `sha256`.
+ */
+export interface PublishedSet {
+  readonly id: string;
+  readonly sha256: string;
+  /** The address every document of the set is under. */
+  readonly namespace: string;
+  readonly documents: readonly PublishedSetDocument[];
+  readonly metamodels: readonly PublishedMetamodel[];
+  readonly publishedAt: string;
+}
+
+export interface PublishedSetList {
+  /** May the account publish a set for this workspace, as the platform said with the list. */
+  readonly publish: boolean;
+  /** The address the sets of this workspace are under. Absent where the installation answers none. */
+  readonly namespace?: string;
+  readonly sets: readonly PublishedSet[];
+}
+
+/** What the account may do with the workspace's sets beyond reading the list, as the editing access says it. */
+export interface MetamodelSetAccess {
+  readonly publish: boolean;
+  /** May the account put the open model on a set, by a change that names it (Req 14.6). */
+  readonly adopt: boolean;
+}
+
+/** A document as it is sent: the IRI the kernel asks for it at, its file's name and its Turtle. */
+export interface SetDocument {
+  readonly iri: string;
+  readonly name: string;
+  readonly content: string;
+}
+
+/**
+ * The sets of the open model's workspace. A set is published once and never changed: sending the same
+ * documents again answers the stored set, with `created` false.
+ */
+export interface MetamodelSets {
+  list(): Promise<PublishedSetList>;
+  /** Publishes the documents of one set. Anyone who has a document's address can read it afterwards. */
+  publish(documents: readonly SetDocument[]): Promise<{ readonly set: PublishedSet; readonly created: boolean }>;
+}
+
+/** The file names the platform takes: a Turtle file, in no folder. */
+export const SET_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.ttl$/;
+/** The platform's limits for one set. */
+export const SET_DOCUMENT_LIMIT = 64;
+export const SET_DOCUMENT_BYTES = 4 * 1024 * 1024;
+export const SET_BYTES = 8 * 1024 * 1024;
+
+const SHA = /^[a-f0-9]{64}$/;
+const ADDRESS = /^https?:\/\/[^\s/]+\/\S*$/;
+
+/** Why the platform did not store a set. `refused`: it gave a reason, about the documents or about what the kernel reads from them. */
+export type SetRefusal = 'refused' | 'taken' | 'forbidden' | 'gone' | 'unavailable';
+/** How a publication ended. `failed`: no answer from the platform, or one that says nothing of the set. */
+export type SetPublication =
+  | { readonly outcome: 'published' | 'unchanged'; readonly set: PublishedSet }
+  | { readonly outcome: SetRefusal | 'failed'; readonly reason?: string };
+
+/**
+ * How opening a draft on a set ended (Req 14.6). `failed`: the set, or the model on it, could not be opened;
+ * the reason is the platform's or the kernel's own sentence.
+ */
+export type SetAdoption =
+  | { readonly outcome: 'adopting' }
+  | { readonly outcome: 'forbidden' | 'gone' | 'failed'; readonly reason?: string };
+
+export function setRefusal(error: unknown): { readonly outcome: SetRefusal; readonly reason?: string } | undefined {
+  const { status, code, message } = (error ?? {}) as { status?: unknown; code?: unknown; message?: unknown };
+  // The reason is the platform's own sentence, about this account's documents. It is shown as text.
+  if (status === 422 || status === 400) return { outcome: 'refused', ...(typeof message === 'string' && message ? { reason: message } : {}) };
+  if (status === 409 && code === 'asset_namespace_taken') return { outcome: 'taken' };
+  if (status === 403) return { outcome: 'forbidden' };
+  if (status === 404) return { outcome: 'gone' };
+  if (status === 503) return { outcome: 'unavailable' };
+}
+
+const invalid = () => new Error('The platform returned an invalid list of metamodel sets.');
+
+/** One stored set. Its names come from documents another account published: checked here, rendered as text. */
+export function readPublishedSet(result: unknown): PublishedSet {
+  const { id, sha256, namespace, documents, metamodels, publishedAt } = (result ?? {}) as Record<string, unknown>;
+  if (typeof id !== 'string' || !SHA.test(id) || typeof sha256 !== 'string' || !SHA.test(sha256)
+    || typeof namespace !== 'string' || !ADDRESS.test(namespace) || !namespace.endsWith('/')
+    || !Array.isArray(documents) || !documents.length || documents.length > SET_DOCUMENT_LIMIT
+    || !Array.isArray(metamodels) || !metamodels.length || metamodels.length > 16
+    || typeof publishedAt !== 'string' || !Number.isFinite(Date.parse(publishedAt))) throw invalid();
+  const seen = new Set<string>();
+  return {
+    id, sha256, namespace, publishedAt,
+    documents: documents.map((item: unknown): PublishedSetDocument => {
+      const { iri, sha256: digest } = (item ?? {}) as Record<string, unknown>;
+      if (typeof iri !== 'string' || !iri.startsWith(namespace) || /\s/.test(iri) || seen.has(iri)
+        || typeof digest !== 'string' || !SHA.test(digest)) throw invalid();
+      seen.add(iri);
+      return { iri, sha256: digest };
+    }),
+    metamodels: metamodels.map((item: unknown): PublishedMetamodel => {
+      const { iri, name, version } = (item ?? {}) as Record<string, unknown>;
+      if (typeof iri !== 'string' || !iri.startsWith(namespace) || /\s/.test(iri)
+        || typeof name !== 'string' || !name.trim() || typeof version !== 'string') throw invalid();
+      return { iri, name, version };
+    }),
+  };
+}
+
+/** The platform's list, with what the account may do there. */
+export function readPublishedSetList(result: unknown): PublishedSetList {
+  const { publish, namespace, bundles } = (result ?? {}) as Record<string, unknown>;
+  if (typeof publish !== 'boolean' || !Array.isArray(bundles)
+    || (namespace !== undefined && (typeof namespace !== 'string' || !ADDRESS.test(namespace) || !namespace.endsWith('/')))) throw invalid();
+  const sets = bundles.map(readPublishedSet);
+  if (new Set(sets.map(set => set.id)).size !== sets.length
+    || (namespace !== undefined && sets.some(set => !set.namespace.startsWith(namespace)))) throw invalid();
+  return { publish, ...(namespace === undefined ? {} : { namespace }), sets };
+}

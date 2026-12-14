@@ -1,6 +1,6 @@
 import type { ConceptChange, ModelDiff } from '@linked.archi/kernel/model-manager/model-diff.js';
 import { conceptName, endsText, shapeText, shownType, termLabel } from '@linked.archi/kernel/model-manager/model-diff-text.js';
-import { labelOf } from '@linked.archi/kernel/model-manager/model-queries.js';
+import { labelOf, typeClosure } from '@linked.archi/kernel/model-manager/model-queries.js';
 import { propertyShapesForType } from '@linked.archi/kernel/property-shapes';
 import type { RdfStore } from '@linked.archi/kernel/rdf-engine/interfaces.js';
 import type { EditableModel } from './editor-session';
@@ -24,10 +24,23 @@ export function reviewPresenter(model: EditableModel, diff: ModelDiff) {
     }
     return labels;
   }
+  const ancestors = typeClosure(assets);
   return (change: ConceptChange) => {
-    const type = shownType(diff, change.subject);
-    const labels = type ? labelsFor(type) : undefined;
-    const words = { typeName, propertyName: (path: string) => labels?.get(path) ?? typeName(path) };
+    // A concept of several types (a type an extension adds beside the one it specializes) is named by its most
+    // specific type, as the inventory lists it (Req 9.4); among equals the kernel's choice stands. A field is
+    // named by that type's form first, then by the form of another type the concept has.
+    const types = diff.about[change.subject]?.types ?? [];
+    const type = types.reduce<string | undefined>((listed, each) =>
+      listed === undefined || ancestors(each).length > ancestors(listed).length ? each : listed, shownType(diff, change.subject));
+    const forms = [...new Set(type ? [type, ...types] : types)];
+    function propertyName(path: string) {
+      for (const each of forms) {
+        const label = labelsFor(each).get(path);
+        if (label !== undefined) return label;
+      }
+      return typeName(path);
+    }
+    const words = { typeName, propertyName };
     function value(term: string, language = true) {
       if (term.startsWith('<') && !term.startsWith('<<')) {
         const iri = term.slice(1, -1);

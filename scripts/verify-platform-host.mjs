@@ -12,7 +12,10 @@ import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 import { CSP } from './serve.mjs';
 import { inspectListedReview } from './review-inbox-checks.mjs';
+import { checkPublishedReports, checkSeedReports } from './report-version-checks.mjs';
 import { checkShopDiagramComparison, stageShopDiagramMove } from './review-diagram-checks.mjs';
+import { checkImportInReview, checkImportedNames, importShopNames, importedNames } from './spreadsheet-import-checks.mjs';
+import { checkShopDiagram, checkShopDiagramInReview, createShopDiagram, createdDiagram } from './view-creation-checks.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../', import.meta.url));
 const platformRoot = resolve(workspaceRoot, '../linked-archi-platform');
@@ -252,6 +255,10 @@ async function exercise(browser, origin, upstream, tokens, seed, assetBundle) {
   await name(reader, 'Payments').waitFor();
 
   await rename(editor, 'Payments', renamed);
+  // A reviewed spreadsheet import and a diagram made from Inventory rows are part of the same change set
+  // (Req 6.6, 13.3).
+  await importShopNames(editor.workspace);
+  const created = await createShopDiagram(editor.workspace);
   const positions = await stageShopDiagramMove(editor.workspace);
   await editor.workspace.getByRole('link', { name: /^Review\b/ }).click();
   const branchPath = `${modelPath}/branches/${seed.id}`;
@@ -267,7 +274,9 @@ async function exercise(browser, origin, upstream, tokens, seed, assetBundle) {
   const reviewPath = `${modelPath}/reviews/${review.id}`;
   const candidate = await api(`${upstream}${reviewPath}/rdf`, tokens.curator, 200);
   assert.equal(sha256(candidate), review.candidateSha256);
-  assert(candidate.includes(Buffer.from(`"${renamed}"`)));
+  for (const literal of [renamed, createdDiagram.name, ...Object.values(importedNames)]) {
+    assert(candidate.includes(Buffer.from(`"${literal}"`)), `The candidate holds ${literal}`);
+  }
 
   await curator.workspace.getByRole('link', { name: /^Review\b/ }).click();
   const loaded = await inspectListedReview(curator, reviewPath, review.id, title);
@@ -288,6 +297,8 @@ async function exercise(browser, origin, upstream, tokens, seed, assetBundle) {
   assert.ok(await statements.evaluateAll(items => items.every(summary => !summary.parentElement.open)),
     'The curator must be able to inspect the proposed values while the RDF is collapsed');
   await checkShopDiagramComparison(curator.workspace, positions);
+  await checkImportInReview(curator.workspace);
+  await checkShopDiagramInReview(curator.workspace);
   const published = await fromClick(curator.page, `${reviewPath}/publish`, 'POST', 201,
     curator.workspace.getByRole('button', { name: 'Publish', exact: true }));
   assert.deepEqual(published.parents, [seed.headVersion]);
@@ -299,8 +310,18 @@ async function exercise(browser, origin, upstream, tokens, seed, assetBundle) {
   assert.deepEqual(await api(`${upstreamModel}/versions/${seed.headVersion}/rdf`, tokens.reader, 200), initialRdf);
   assert.equal((await api(`${upstreamModel}/branches/${independent.id}`, tokens.reader, 200)).headVersion, seed.headVersion);
 
+  // The reader still has the seed open: its reports answer from that version, not from the new head (Req 12.2).
+  await checkSeedReports(reader.workspace);
+  // A host that signs in with a bearer token is offered neither the shared definitions nor sharing (Req 12.15).
+  assert.equal(await reader.workspace.getByRole('region', { name: 'Shared reports', exact: true }).count(), 0);
+  assert.equal(await reader.workspace.getByRole('button', { name: 'Share report', exact: true }).count(), 0);
+  await reader.workspace.getByRole('link', { name: 'Inventory', exact: true }).click();
   await reader.workspace.getByRole('button', { name: 'Refresh version', exact: true }).click();
   await name(reader, renamed).waitFor();
+  // After the refresh the imported names, the new diagram and the reports come from the published version.
+  await checkImportedNames(reader.workspace);
+  await checkShopDiagram(reader.workspace, created);
+  await checkPublishedReports(reader.workspace, renamed);
   const reloaded = await openWorkspace(browser, origin, 'read', tokens.reader);
   await name(reloaded, renamed).waitFor();
   const historical = await openWorkspace(browser, origin, 'propose', tokens.editor, seed.headVersion);
@@ -356,7 +377,7 @@ async function qualify(backend, browser, assetTree, fixture) {
     host = await startHost(upstream, assetTree);
     const origin = `http://127.0.0.1:${host.address().port}`;
     await exercise(browser, origin, upstream, tokens, seeded.main, assetBundle);
-    console.log(`PASS ${backend} workspace browser property and diagram review, publication, version reload and stale draft retention (${assetBundle.sha256})`);
+    console.log(`PASS ${backend} workspace browser property, import and diagram review, publication, version reload, reports per version and stale draft retention (${assetBundle.sha256})`);
   } catch (error) {
     if (platform) console.error(platform.output());
     throw error;

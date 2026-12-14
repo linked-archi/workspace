@@ -93,6 +93,9 @@ platform or my company's triple store, so that I do not have to move them first.
 3. **Platform.** It reads versions and submits change sets to the Linked.Archi Platform API, and is tested against
    the platform's OpenAPI. A host selects the model and starting branch. The workspace verifies the selected
    version's RDF and metamodel asset digests, and users can switch branches and refresh clean sessions.
+   A version pinned to an extension of the metamodel that the platform stores opens with that extension:
+   the workspace reads the extension's documents for that version through the signed-in session, checks
+   them against the version's pin and refuses a set that differs. Nothing else is fetched for it.
    For hosted sign-in, the platform's current model capabilities determine the available actions.
    A graph-scoped snapshot with visible model metadata opens for read-only inspection using its pinned
    metamodel and authorized RDF. Editing, validation, draft recovery and whole-model export require a
@@ -139,7 +142,9 @@ see their familiar types and categories with the names their metamodel provides.
 
 1. The top bar shows Home, Inventory, Reports and Diagrams, plus Administration for those allowed.
 2. *Jump to…* (Ctrl/⌘+K, or the search field in the top bar):
-   - finds elements by any label in any language, alternative labels and identifier (`skos:notation`);
+   - finds elements by any label in any language, alternative labels and identifier: the one its source gave an
+     element, its `dcterms:identifier`, and its `skos:notation`, which is its identifier in a model converted
+     before the converters wrote the first;
    - shows each result's glyph, type and name;
    - opens the fact sheet with Enter.
 3. With history or hash routing, every screen has an address under the host's base path that can be bookmarked and
@@ -179,7 +184,8 @@ the landscape.
 2. The grid lists matching elements:
    - its columns are name, type, lifecycle when declared, and other properties chosen from the shown types' shapes;
    - columns sort, resize, reorder and freeze.
-3. A text filter matches names, labels and identifiers.
+3. A text filter matches names, labels and identifiers (Req 4.2). The grid's *Identity* column shows an element's
+   `dcterms:identifier`, else its `skos:notation`, else its IRI.
 4. Where the source can write, a cell can be edited in place. Its editor comes from the property's shape, and the
    edit goes into the draft.
 5. With several editable rows selected, a compatible property can be set across the selection. A shared
@@ -304,6 +310,8 @@ made them.
    publishing. The list identifies pending and published changes and retains submissions from older
    clients. Editors can give a submission a title and find their own submissions after reloading.
    Local and hosted reviews name the changed concepts, fields, values, endpoints and diagram edits.
+   A concept of several types is named by the type the inventory lists it under, and each of its fields by
+   the name the form of one of its types gives it.
    Each changed view offers before and after versions. Diagrams open with a common frame and the model’s
    notation. Catalogs and matrices list the members on each side. An added or removed view identifies
    the side where it exists. The underlying RDF is available on request.
@@ -323,6 +331,15 @@ made them.
    inspect their draft and choose **Submit to branch** to publish against the expected head after
    validation, or **Submit for review** to leave it pending for a curator. Changes to permissions,
    policy or branch head must be respected at publication.
+10. With a hosted source, a member who may propose starts a branch at the open version with *New branch*,
+    by giving its name, and the workspace opens it. For a model the platform has bound to Git, Review
+    shows, for the open branch, what its published branch and its working branch in Git hold, with the
+    repository, the branch and the model file to open in a modeller. A member the platform lets deliver
+    publishes the branch's current version to Git with *Publish to Git*. A member it lets submit sends the
+    commit saved on the working branch into review with *Submit Git changes for review*, where it appears
+    as any other submission, with its origin. Both act on the current version of the branch with no
+    draft, and on the state of the Git branches that is on screen. A model without a Git binding, a
+    graph-scoped session and a host that limits the element's access show no Git controls.
 
 ### Requirement 10: Validation
 
@@ -422,6 +439,17 @@ made them.
     Use the displayed result, including authored labels, filters, collapsed cards, plot geometry
     and partial-result notices. Include the base version and draft context. Export the same redacted
     findings shown in Data quality. Both files open independently of the workspace.
+15. With a hosted source, the members who read a whole model share report definitions for it. Reports lists
+    the model's shared definitions beside the private ones, each with whether the account shared it and
+    when. A member the platform lets share adds a private definition to the list under its name; a model
+    has one shared definition of a name. The account that shared a definition removes it, and a member the
+    platform lets manage the list removes any, each after a second step. A shared definition opens under
+    the rule for a private one (12.13) and runs on the version and draft that are open. A definition whose
+    kind or settings this version of the workspace does not read is listed and not opened. The list is the
+    platform's: the workspace keeps nothing of it, and reads the account's access with it, so an account
+    whose role changed is offered what it may do now. A change the platform refuses is said as such, with
+    the list as it is then. An account limited to part of a model, and a source that keeps no such list,
+    get no shared list and make no request for one.
 
 ### Requirement 13: Diagrams
 
@@ -456,6 +484,64 @@ made them.
    metamodel authoring engine (platform decision PD-16). The platform stores and versions the assets the engine
    generates, and they appear in both tools after a reload.
 3. In the same way, it edits tag groups and subscription roles as metamodel data.
+4. With a hosted source, a member the platform lets manage members sees the workspace's members: each account, its
+   role and, for each model of the workspace, its access to that model and what that allows in the workspace
+   (opening the model, editing diagrams, submitting changes, publishing reviews). Access is given per model:
+   none, read, or read and change; a member with no access set follows the model's own rule. Access to a part
+   of a model, set by the platform operator, is shown and kept as it is. Each member is shown with the e-mail
+   address its identity provider verified at its last sign-in, and that time, where the platform has recorded
+   them. That member invites an e-mail address or adds an account by its identity-provider subject, changes a
+   role or the access to a model, and removes a member. An invitation names the role and the access to each
+   model the account gets; its link is shown once, to copy and send, and is not kept by the workspace. Pending
+   invitations are listed with their expiry, and each can be revoked. The platform makes the invited account
+   a member when it accepts the link with that address verified by its identity provider. A change is made
+   against the list on screen: when the list changed in the meantime the platform refuses it, and the workspace
+   shows the refusal with the current list. A member who gives up their own administration loses the section
+   with that change. An account given administration, or relieved of it, by someone else while its workspace
+   is open gains or loses the section when the workspace next reads its access (opening Review, refreshing
+   reviews or the version), without reloading the page. Without the capability there is no member section and
+   no member request.
+5. With a hosted source on a platform that keeps metamodel sets, Administration lists the sets the model's
+   workspace published: for each, the metamodels the platform loaded from it with their language versions,
+   the address its documents are under, the number of documents and the time it was published, with a mark
+   on the set the open version is pinned to. A member the platform lets publish chooses the Turtle files of
+   one metamodel in one version, as an authoring tool exported them. Before anything is sent the workspace
+   reads the files as the kernel reads an uploaded metamodel and shows the metamodels they declare, the
+   address of the set, and each file with the address its document is answered at. It says what stands in
+   the way: more files or bytes than the platform takes, a file name the platform does not take, a file that
+   is empty, is not UTF-8 text, is not read as Turtle, holds a model or names no document, two files of one
+   name or of one address, files that declare no metamodel, documents that are not under one address, and a
+   document outside the workspace's address. A choice over the limits is told and not loaded. The workspace
+   says that anyone who has a document's address can read the document there without signing in, and that a
+   published set cannot be changed or removed on the screen. The member confirms this for the chosen files
+   before **Publish** is offered, and another choice asks again. The files are sent as they are. The platform
+   decides: a refusal is told with the platform's reason as text, the same set again is told as already
+   published, and an address that holds other documents keeps them. The workspace accepts the stored set
+   only when it holds the documents that were sent, by IRI and SHA-256, and reads the list again after a
+   publication and after any refusal that is not about the documents. Publishing a set changes no model. An
+   account the platform does not let publish sees the list and is told so. Without the capability there is
+   no section and no request for the sets.
+6. With a hosted source, a member the platform lets adopt puts the open model on a set its workspace
+   published. The model is complete and on the bundled metamodel, at the current version of its branch, with
+   no draft and no edit in progress, in a session of the platform's own sign-in that the host has not
+   narrowed. Beside each listed set, **Adopt** opens a draft of that version on the set. The workspace reads
+   the set's documents through the member's session, accepts them only when they are the set's pin, and
+   declares every metamodel of the set in the draft as its first change, which is no step to undo. Before
+   **Adopt** is used the section says what adopting does; afterwards it says what follows, and marks the set
+   the open draft adopts. Nothing is sent until the draft is submitted. Review changes says, above its
+   actions, that the draft adopts the set. The submitted change names the set, and the platform checks the
+   model against it. A review of an adoption says that the change puts the model on the set, and that until
+   it is published the terms of the set are shown by their addresses. Both name the set by its address where
+   the workspace's list gives it. The model is on the set once the change is published: the new version is
+   pinned to the set, the section marks the set, and no other set is offered for that model. The draft of an
+   adoption ends with the version that replaces it. Discarding it opens the version as published; submitting
+   it does too, with the submitted review shown over that version; a change published at once opens the new
+   version. Where that version does not open, or the draft was edited in the meantime, the draft stays open.
+   A draft kept for recovery is offered again when the same set is adopted on the same version. When the
+   platform no longer lets the account adopt, or no longer has the set for it, the section says which, and
+   the workspace reads the account's access and the list again. Any other failure keeps the open model and
+   is told with its reason as text. An account the platform does not let adopt sees no **Adopt** and makes
+   no request for a set's documents.
 
 ### Requirement 15: Accessibility and languages
 

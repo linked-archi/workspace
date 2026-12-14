@@ -1,11 +1,7 @@
-import type { ValidationSeverity } from '@linked.archi/kernel/rdf-engine/interfaces.js';
+import type { ReportDefinition } from '../model/report-definition';
 import { savedViewList, type SavedViewList } from './saved-view-list';
 
-export type ReportDefinition =
-  | { kind: 'question'; iri: string; bindings: Readonly<Record<string, string>>; tableOnly: boolean }
-  | { kind: 'quality'; severity: ValidationSeverity | '' }
-  | { kind: 'roadmap'; tableOnly: boolean }
-  | { kind: 'portfolio'; horizontal: string; vertical: string };
+export type { ReportDefinition };
 
 export interface SavedReport {
   readonly id: string;

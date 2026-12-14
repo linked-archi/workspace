@@ -4,6 +4,7 @@ import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
 import type { PlatformMergeSide, PlatformReviewSummary } from '../../sources/model-source';
 import ReviewChanges from './ReviewChanges.vue';
+import GitPanel from './GitPanel.vue';
 
 const session = useSessionStore();
 const { config, t } = useWorkspace();
@@ -55,6 +56,9 @@ const resolutionSourceBranch = computed(() => {
 });
 const canStageResolution = computed(() => session.canResolveHostedMerge && !!resolutionOptions.value?.length
   && resolutionOptions.value.every(group => resolutionChoices.value[group.id] !== undefined));
+// A change that puts the model on a metamodel set names it (Req 14.6). The workspace's list gives its address.
+const setAddress = (id?: string) => session.metamodelSets?.sets.find(set => set.id === id)?.namespace;
+const reviewedSet = computed(() => session.platformReview?.assetBundle?.id);
 
 watch(() => session.openModel, () => {
   reviewId.value = '';
@@ -62,6 +66,9 @@ watch(() => session.openModel, () => {
   if (session.hosted && !session.scoped) void session.refreshPlatformReviews();
 }, { immediate: true });
 watch(() => session.activeBranchId, () => { mergeSource.value = ''; });
+watch(() => [session.openModel, reviewedSet.value ?? session.adoption?.id] as const, ([, set]) => {
+  if (set && session.listsMetamodelSets && session.metamodelSetStatus === 'idle') void session.loadMetamodelSets();
+}, { immediate: true });
 watch(() => session.platformReview, () => { resolutionChoices.value = {}; });
 
 function loadReview() {
@@ -86,7 +93,10 @@ function stageResolution() {
     <h1 tabindex="-1">{{t('review.title')}}</h1>
     <p class="law-lede">{{t('review.lede')}}</p>
     <p v-if="session.scoped" role="status">{{t('review.scoped')}}</p>
-    <div v-else class="law-actions">
+    <p v-if="session.adoption && session.dirty" class="law-review-adoption">
+      {{ setAddress(session.adoption.id) ? t('review.adoption.draft', { namespace: setAddress(session.adoption.id)! }) : t('review.adoption.draftUnnamed') }}
+    </p>
+    <div v-if="!session.scoped" class="law-actions">
       <label v-if="session.hosted && session.canWrite && session.dirty" class="law-stack">
         {{ t('review.proposalTitle') }}
         <input v-model.trim="proposalTitle" :aria-label="t('review.proposalTitle')" :placeholder="t('review.optionalTitle')" maxlength="200" :disabled="hostedLocked">
@@ -138,6 +148,7 @@ function stageResolution() {
         <button type="submit" :disabled="!canPreviewMerge">{{t('review.previewMerge')}}</button>
       </form>
     </section>
+    <GitPanel v-if="session.hosted && !session.scoped" />
     <section v-if="session.hosted && !session.scoped && session.platformReview" class="law-panel">
       <h2 v-if="displayedState">{{t(`review.platformState.${displayedState}`)}}</h2>
       <p v-if="session.platformReview.message"><strong>{{ session.platformReview.message }}</strong></p>
@@ -152,6 +163,10 @@ function stageResolution() {
       </div>
       <p v-if="session.platformReview.resolvedFrom">
         {{t('review.resolvedFrom', { id: session.platformReview.resolvedFrom })}}
+      </p>
+      <p v-if="reviewedSet" class="law-review-adoption">
+        {{ setAddress(reviewedSet) ? t('review.adoption.named', { namespace: setAddress(reviewedSet)! }) : t('review.adoption.unnamed') }}
+        {{ t('review.adoption.effect') }}
       </p>
       <p v-if="session.platformReview.candidateSha256">
         {{t('review.candidate')}} <code class="law-iri">{{session.platformReview.candidateSha256}}</code>

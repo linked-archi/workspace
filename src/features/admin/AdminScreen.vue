@@ -3,6 +3,8 @@ import { ref, watch } from 'vue';
 import type { ReviewPolicy } from '../../sources/model-source';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
+import MembersPanel from './MembersPanel.vue';
+import MetamodelSetsPanel from './MetamodelSetsPanel.vue';
 
 const session = useSessionStore();
 const { t } = useWorkspace();
@@ -13,7 +15,7 @@ watch(() => session.reviewSettings?.policy, policy => { selectedPolicy.value = p
 <template>
   <section class="law-screen law-wide">
     <h1 tabindex="-1">{{ t('admin.title') }}</h1>
-    <section v-if="session.reviewSettings && session.capabilities?.administer && !session.scoped" class="law-panel law-stack">
+    <section v-if="session.reviewSettings && session.canManageReviewPolicy" class="law-panel law-stack">
       <h2>{{ t('admin.reviewSettings') }}</h2>
       <p>{{ t('admin.policyScope') }}</p>
       <form class="law-stack" @submit.prevent="selectedPolicy && session.setReviewPolicy(selectedPolicy)">
@@ -29,6 +31,8 @@ watch(() => session.reviewSettings?.policy, policy => { selectedPolicy.value = p
         </button></div>
       </form>
     </section>
+    <MembersPanel v-if="session.canManageMembers" />
+    <MetamodelSetsPanel v-if="session.listsMetamodelSets" />
     <p class="law-lede">{{ t('admin.lede.loaded') }}</p>
     <p v-if="!session.metamodelInventory.length">{{ t('admin.none') }}</p>
     <section v-for="entry in session.metamodelInventory" :key="entry.iri" class="law-panel">

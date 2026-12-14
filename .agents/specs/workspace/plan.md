@@ -11,7 +11,8 @@ This is the workspace's detailed part of the platform's
 declared metamodels. The workspace opens the ArchiMate 4.0 demo. Browser checks cover the default, declared
 ArchiMate 3.2 and a Studio-generated extension, including form and canvas edits and exact reopen.
 Local W06 opens Diagram, Catalog and Matrix edits in the staged workbench and applies them to the draft.
-W05 supplies hosted persistence.
+W05 supplies hosted persistence: a hosted session publishes a created diagram, a staged edit and a
+reviewed import through review, and la-gram draws the created diagram as the preview does (2026-12-10).
 See [tasks.md](tasks.md) for current evidence.
 The [24 November review](../../tasks/archimate-interoperability/README.md) records the earlier shell baseline.
 
@@ -229,7 +230,9 @@ The Saved reports section keeps private definitions by source and model. It rest
 bindings and display settings with matching asset pins and uses the open model and draft to run.
 The report-view image export uses the current result to produce SVG and PNG with version context.
 W08 lists versions, load status and digests. The local Studio case opens the same exported extension
-in both tools. W05 and F05 own hosted asset persistence and serving.
+in both tools. W05 and F05 own hosted asset persistence and serving. Hosted Administration manages the
+workspace's members and their model access on the platform's members requests, and invites addresses
+with a link shown once (Req 14.4, WD-69, WD-71).
 
 1. **Keep the released baseline.** The [Phase C package gate](../../tasks/phase-c-release/tasks.md#published-2026-12-06)
    closed on 2026-12-06. The release evidence uses the registry kernel `0.1.8`, la-gram canvas and
@@ -242,8 +245,37 @@ in both tools. W05 and F05 own hosted asset persistence and serving.
    fact-sheet edit, la-gram diagram edit, reviewed merge, outbound Git publication and exact reload
    in both apps. Qualify these flows with the hosted identity, provenance, graph scopes, merge review
    and pinned Workspace build. [Platform sequence](https://github.com/linked-archi/platform/blob/main/docs/plan.md#next-editing-track-work)
+   The forge run passed on GitLab.com on 2026-12-10. Open: the same round trip on staging with deployed
+   sign-in and la-gram's own GitLab connection. Staging's editable Shop model is bound to repositories
+   of its own there since 2026-12-10 ([task](../../tasks/staging-round-trip/tasks.md)). The round trip
+   is taken on the tools' own screens: Workspace starts the branch, publishes it to Git and submits the
+   commit saved by la-gram (Req 9.10, WD-70), and the platform starts the working branch on delivery.
 4. **Finish hosted Phase C.** Verify hosted diagrams, shared reports, reviewed import publication and
    versioned assets through W05/F05. Confirm a Studio-authored field in both tools on the same hosted pin.
+   Hosted diagrams, the reviewed import and reports on the open version passed on Git and RDF4J on
+   2026-12-10 ([task](../../tasks/hosted-phase-c/tasks.md)). Shared report definitions followed on
+   2026-12-11 (Req 12.15, WD-72): the platform keeps them per model, and the packaged delivery run shares,
+   opens and removes one on both stores. The authored extension goes in the three steps of that task's
+   design. The first is done since 2026-12-11 (Req 2.3, WD-73): a version pinned to an extension the
+   platform stores opens in the hosted workspace, which reads the extension's documents for that version,
+   checks them against the pin, shows the extension's type and field, and submits a change the platform
+   validates against the extension. The platform's side of the second followed the same day: an
+   administrator publishes a generated set through the platform's API, which checks it through the kernel,
+   keeps it in its database and answers its documents at their IRIs. Administration's side followed too
+   (Req 14.5, WD-75): the section **Metamodel sets** lists the workspace's sets and publishes the Turtle
+   files an authoring tool exported, named as the kernel names them, after the administrator confirms that
+   anyone may read them. The packaged delivery run publishes a generated set this way. A model is put on
+   a published set since the same day (Req 14.6, WD-76): **Adopt** in Administration opens a draft of the
+   open model on the set, the submitted change names the set, and the platform pins the published version
+   to it. The delivery run adopts the published set on a model of each store. The two-tool run ends on the
+   set since the same day: the released la-gram reads the set's documents at their addresses from the file
+   Git was delivered, the workspace adds an element with the set's field, la-gram changes the value through
+   Git, and the reviewed version keeps the pin. A Studio-authored field is so in both tools on the same
+   hosted pin. Open: the authoring screens (Req 14.2, 14.3), and a later set for a model that has one. Their
+   decisions were confirmed on 2026-12-11 but for what the version in an extension's namespace stands for.
+   To agree with la-gram: how `la-gram-git`, which has the bundled metamodels alone, is given a published
+   set. Staging runs all of this since 2026-12-11 (preview `0.1.1-staging.20261211.7`), with sets off: the
+   platform there has no public origin until the version in a set's address is decided.
 5. **Run W03 scroll qualification after server work.** Retest the 10,000-element benchmark on the
    released stack. The previous pin met opening and filtering targets and measured 59 rAF/s with
    one estimated missed refresh. Native spoken feedback stays in the accessibility backlog.

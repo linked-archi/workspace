@@ -18,8 +18,11 @@ export async function digest(text: string): Promise<string> {
   return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
 }
 export const LOCAL_CAPABILITIES: SourceCapabilities = {write:'save',publish:false,administer:true,history:false,comments:false,todos:false,resources:false,serverQuery:false,live:false};
+// An element's identifier is the one its source gave it, its dcterms:identifier. A model converted before the
+// converters wrote that holds it as its skos:notation, which is read where there is no identifier (Req 4.2, 6.3).
+const identifier = NAMESPACES.dcterms + 'identifier';
 const notation = NAMESPACES.skos + 'notation';
-const searchPaths = [IRI.prefLabel, IRI.rdfsLabel, IRI.dctermsTitle, IRI.altLabel, notation];
+const searchPaths = [IRI.prefLabel, IRI.rdfsLabel, IRI.dctermsTitle, IRI.altLabel, identifier, notation];
 const defaultGraph = DataFactory.defaultGraph() as unknown as NamedNode;
 const inventories = new WeakMap<EditableModel, { revision: number; entries: { row: ElementRow; search: string[] }[] }>();
 
@@ -36,7 +39,8 @@ function inventoryFor(editor: EditableModel) {
       const entry = byIri.get(subject.value);
       if (!entry) continue;
       entry.search.push(object.value.toLocaleLowerCase());
-      if (path === notation) entry.notation ??= object.value;
+      // The identifier's path is read before the notation's, so the first value found is the identifier's.
+      if (path === identifier || path === notation) entry.notation ??= object.value;
     }
   }
   const labelOwners = new Map<string, string[]>();

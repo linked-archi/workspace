@@ -1334,6 +1334,9 @@ mg:semantic {
       await save.press('Enter');
       await saved.getByText('Saved Payments detail.', { exact: true }).waitFor();
       assert.equal(await choice.evaluate(element => element.getRootNode().activeElement === element), true);
+      // A source that keeps no shared definitions offers neither their list nor sharing (Req 12.15).
+      assert.equal(await local.getByRole('region', { name: 'Shared reports', exact: true }).count(), 0);
+      assert.equal(await saved.getByRole('button', { name: 'Share report', exact: true }).count(), 0);
       await name.fill('PAYMENTS DETAIL');
       await save.click();
       await saved.getByRole('alert').filter({ hasText: 'A saved report already has this name.' }).waitFor();

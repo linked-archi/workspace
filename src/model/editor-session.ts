@@ -186,11 +186,7 @@ export class EditableModel {
     if ([...inputGraphs].some(graph => !graphs.has(graph))) {
       throw new Error('This dataset contains named graphs outside the Linked.Archi model partitions. Importing it would lose their identities.');
     }
-    model.palette = new SparqlPaletteGenerator(model.store).generatePalette(undefined, {
-      metamodelIris: model.metamodelIris(),
-      defaultNotationSetIris: model.loaded.flatMap(metamodel => metamodel.notationSetIri ? [metamodel.notationSetIri] : []),
-      preferredLanguage: model.locale,
-    });
+    model.palette = model.generatePalette();
     // Finish the kernel's pending local writes before the inventory becomes interactive (Req 6.8).
     model.store.giveAll();
     model.base = model.snapshot();
@@ -258,6 +254,34 @@ export class EditableModel {
   typeOf(iri: string): string {
     return this.elementTypeIndex().get(iri) ?? this.contents().relationships.find(row => row.iri === iri)?.typeIri
       ?? this.contents().unclassified.find(row => row.iri === iri)?.typeIri ?? '';
+  }
+  private generatePalette(): PaletteDefinition {
+    return new SparqlPaletteGenerator(this.store).generatePalette(undefined, {
+      metamodelIris: this.metamodelIris(),
+      defaultNotationSetIris: this.loaded.flatMap(metamodel => metamodel.notationSetIri ? [metamodel.notationSetIri] : []),
+      preferredLanguage: this.locale,
+    });
+  }
+  /**
+   * Declare further metamodels, which this session's asset source serves, beside those the model declares
+   * (Req 14.6). Each is loaded as at opening. The statement is the kernel's, as la-gram writes it, and it is no
+   * step of the history: undo keeps it, and discarding the draft takes it back with every other change.
+   * A metamodel that does not load is the error, and leaves this session for its caller to dispose.
+   */
+  async declareMetamodels(iris: readonly string[]): Promise<void> {
+    this.assertCompleteModel();
+    if (!this.writable) throw new Error('Load all declared metamodels before editing.');
+    const identity = (iri: string) => getBundledMetamodel(iri)?.metamodelIri ?? iri;
+    const declared = new Set(this.metamodelPins.map(identity));
+    const further = [...new Set(iris)].filter(iri => !declared.has(identity(iri)));
+    if (!further.length) throw new Error('The model declares these metamodels already.');
+    for (const iri of further) await this.loadMetamodel(iri);
+    if (this.errors.length) throw new Error(`The metamodel could not be loaded. ${this.errors[0]}`);
+    this.metamodelPins = [...this.metamodelPins, ...further];
+    this.palette = this.generatePalette();
+    this.store.batch(() => this.session.setMetamodels(this.metamodelPins));
+    // As at opening: the kernel's pending writes are finished before the inventory reads the model again.
+    this.store.giveAll();
   }
   async loadMetamodel(iri: string): Promise<void> {
     this.resetValidation();
@@ -551,7 +575,9 @@ export class EditableModel {
   recover(checkpoint: EditableSnapshot): void {
     this.assertCompleteModel();
     if(checkpoint.model!==this.iri || JSON.stringify(checkpoint.base)!==JSON.stringify(this.base) || JSON.stringify(checkpoint.metamodels)!==JSON.stringify(this.metamodelIris()) || JSON.stringify(Object.entries(checkpoint.assets ?? {}).sort())!==JSON.stringify(Object.entries(this.assetDigests).sort())) throw new Error('The saved draft belongs to a different base version or metamodel assets.');
-    const diff=diffSnapshots(this.base,checkpoint.current);
+    // The draft as it was saved, in place of what this session holds: its own edits, and the stamps of a
+    // declaration made at opening (Req 14.6), would stand beside the saved ones otherwise. One step, which undo takes back.
+    const diff=diffSnapshots(this.snapshot(),checkpoint.current);
     this.edit('Recover draft',()=>this.store.withoutStamps(()=>this.store.applyDiff({removed:quadsOf(diff.removed),added:quadsOf(diff.added)})));
   }
   changeSet(id: string): string {

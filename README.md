@@ -27,12 +27,28 @@ on a changed view to see the reviewed versions side by side at the same scale. *
 each version’s members for catalogs and matrices. The **RDF statements** disclosure gives the underlying
 changes. Local drafts use the same presentation. A curator can publish the reviewed RDF, and another
 session can refresh to its version. The hosted source uses the platform's same-origin session and permissions. The host
-serves the version's pinned assets. Graph-scoped versions with visible model metadata open for read-only
-inspection. Under **Administration → Review policy**, a workspace administrator can require a second
+serves the version's pinned assets. A version pinned to an extension of the metamodel that the platform stores
+opens with that extension: the workspace reads its documents for that version from the platform, checks them
+against the version's pin, and shows the extension's types and fields like any others. Graph-scoped versions
+with visible model metadata open for read-only inspection. Under **Administration → Review policy**, a workspace administrator can require a second
 reviewer, allow curators to publish their own reviewed changes, or make review optional. With optional
 review, inspect your draft and choose **Submit to branch** to publish your validated changes yourself.
 Choose **Submit for review** to leave them pending for a curator. Review can also stage a hosted merge
-resolution from server-provided branch choices.
+resolution from server-provided branch choices. Under **Administration → Members and access**, a workspace
+administrator sees each member's role, access to each model, verified e-mail address and last sign-in. The
+administrator invites an address or adds an account, changes a role or the access to a model (none, read, or
+read and change), and removes a member. An invitation's link is shown once, to copy and send; pending
+invitations can be revoked. A change applies to the member's next request. Under **Administration →
+Metamodel sets**, the administrator sees the metamodel sets the workspace published on the platform and
+publishes a generated one: the Turtle files of one metamodel in one version, shown with the address each
+document is answered at before they are sent. Anyone who has a document's address can read it there, which
+the administrator confirms first. Beside a published set, **Adopt** opens a draft of the open model on that
+set. Submitted under Review changes and published, the change puts the model on the set, and every later
+version of the branch is read and checked with it. **New branch** starts a branch at the open version. For a model the platform has bound to Git,
+Review shows the branch's published and working branches in Git, with **Publish to Git** and **Submit Git
+changes for review** for a change made in a modeller. In **Reports**, the members who can open the whole
+model find its **Shared reports**: an editor shares a saved definition with **Share report**, and its author
+or a curator removes it.
 [Platform source setup](docs/embedding.md#platform-source)
 
 Build the Workspace, then run `make qualify-workspace-oidc WORKSPACE_CHECKOUT=../linked-archi-workspace`
@@ -119,7 +135,8 @@ and version shown on the image. The downloads use the current result and its fil
 Use **Saved reports** to name and reopen a definition for the model. It restores the question,
 parameters and display choice, or the supplemental report's filter or axes. Choose **Run report**
 after opening a saved question. The current draft supplies the result and the saved metamodel
-assets must match.
+assets must match. With a model the platform hosts, **Share report** adds a saved definition to the model's
+**Shared reports**, where the other members who can open the model open it under the same rule.
 
 To try the capability map, open [the Acme capabilities RDF file](tests/fixtures/capability-report.ttl).
 Choose the loaded question **What realizes each capability?** and select **Run report**. The map groups
@@ -177,7 +194,7 @@ If required assets are missing, the model opens for inspection and the workspace
 The [mock layouts](.agents/specs/workspace/ui/README.md) use the same shop fixture and remain the implementation
 reference. The local browser suite covers an extension authored in Studio alongside the pinned ArchiMate 4.0 base.
 E1/A still requires scroll qualification and verification on the shared kernel release.
-Staged la-gram editing and reports use the local RDF draft. Hosted Administration, shared API/Git
+Staged la-gram editing and reports use the local RDF draft. Hosted metamodel authoring, shared API/Git
 persistence and live collaboration remain open.
 See the [plan](.agents/specs/workspace/plan.md) and [executed checks](.agents/tasks/complete-workspace/tasks.md).
 

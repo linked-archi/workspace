@@ -1,8 +1,15 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
 import { toWorkspaceError, WorkspaceError } from '../errors';
-import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef } from '../sources/model-source';
+import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformGitStatus, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef } from '../sources/model-source';
 import { isPlatformAccessLost } from '../sources/platform-source';
+import { isMemberListStale, type MemberDirectory, type WorkspaceMembers } from '../sources/workspace-members';
+import {
+  canRemoveSharedReport, sharedReportRefusal, type NewSharedReport, type SharedReportList, type SharedReportOutcome, type SharedReports,
+} from '../sources/shared-reports';
+import {
+  setRefusal, type PublishedSet, type PublishedSetList, type SetAdoption, type SetDocument, type SetPublication,
+} from '../sources/metamodel-sets';
 import type { EditableModel, EditableSnapshot } from '../model/editor-session';
 import type { SessionOpen, SessionSnapshot } from '@linked.archi/la-gram-session';
 import { stagedEditDiff, stagedEditInput } from '../model/staged-edit';
@@ -81,6 +88,41 @@ export const useSessionStore=defineStore('session',()=>{
   let reviewListRequest = 0;
   let settingsRequest = 0;
   const reviewSettings = computed(() => capabilities.value?.reviewSettings);
+  const canManageReviewPolicy = computed(() => !!reviewSettings.value && !scoped.value &&
+    (reviewSettings.value.manage ?? capabilities.value?.administer === true));
+  // The hosted workspace's members (Req 14.4). The list is the platform's; nothing of it is kept between sessions.
+  const memberDirectory = shallowRef<MemberDirectory>();
+  const memberStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const memberError = ref('');
+  let memberRequest = 0;
+  // The hosted model's shared report definitions (Req 12.15). The list is the platform's; nothing of it is kept here.
+  const sharedReports = shallowRef<SharedReportList>();
+  const sharedReportStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const sharedReportBusy = ref(false);
+  let sharedReportRequest = 0;
+  // The metamodel sets the hosted workspace published (Req 14.5). The list is the platform's; nothing of it is kept here.
+  const metamodelSets = shallowRef<PublishedSetList>();
+  const metamodelSetStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const metamodelSetBusy = ref(false);
+  let metamodelSetRequest = 0;
+  /** Whether the open model's workspace lists its published sets to this session. */
+  const listsMetamodelSets = computed(() => !!openModel.value?.platform?.metamodelSets && !!capabilities.value?.metamodelSets);
+  /** The published set the open draft adopts: its submission names the set (Req 14.6). */
+  const adoption = computed(() => openModel.value?.platform?.adoption);
+  /** Whether the open model can take a set of its workspace, and the platform offers that to the account (Req 14.6). */
+  const offersSetAdoption = computed(() => listsMetamodelSets.value && capabilities.value?.metamodelSets?.adopt === true &&
+    !!openModel.value?.platform?.adoptMetamodelSet && canWrite.value);
+  /** What the account may do with the shared list beyond reading it. Absent where the session does not read it. */
+  const sharedReportAccess = computed(() => scoped.value || !openModel.value?.platform?.sharedReports
+    ? undefined : capabilities.value?.sharedReports);
+  const gitStatus = shallowRef<PlatformGitStatus>();
+  const gitStatusState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const gitError = ref('');
+  let gitRequest = 0;
+  /** The open branch's Git controls, for a model with a Git binding (Req 9.10). */
+  const git = computed(() => scoped.value ? undefined : openModel.value?.platform?.git);
+  const canManageMembers = computed(() => capabilities.value?.manageMembers === true && !scoped.value &&
+    !!openModel.value?.platform?.members);
   const canSaveDirect = computed(() => canWrite.value && reviewSettings.value?.directSave === true);
   const inspectedPlatformReview = shallowRef<{
     review: PlatformReview;
@@ -564,7 +606,12 @@ export const useSessionStore=defineStore('session',()=>{
     });
   }
 
-  async function attach(opened: OpenModel, request: number, owner: ModelSource) {
+  /**
+   * `endsDraft`: the model replaces a draft that ends with it, the draft of an adoption (WD-76). That draft is
+   * given up when the replacement is ready and not before, so that a replacement that fails leaves it open.
+   * The function says, at that moment, whether the draft is still the one to give up.
+   */
+  async function attach(opened: OpenModel, request: number, owner: ModelSource, endsDraft?: () => boolean) {
     if (!isCurrent(request)) {
       if (opened !== openModel.value) await release(opened);
       return;
@@ -587,7 +634,14 @@ export const useSessionStore=defineStore('session',()=>{
         ? await storage(nextKey).catch(() => undefined) : undefined;
       if (!isCurrent(request)) return;
       const previous = openModel.value;
-      if (previous?.editor?.dirty) throw new Error('Save or discard the current draft before opening another file.');
+      if (previous?.editor?.dirty) {
+        if (!endsDraft) throw new Error('Save or discard the current draft before opening another file.');
+        // Edited since: the draft stays open, and the replacement is released below.
+        if (!endsDraft()) return;
+        // Its checkpoint goes with it: the editor's notice of the discard records the draft as ended.
+        recovery.value = undefined;
+        previous.editor.discard();
+      }
 
       // Publish the candidate only after its source calls succeed. The current editor remains usable meanwhile.
       unsubscribe?.();
@@ -968,7 +1022,20 @@ export const useSessionStore=defineStore('session',()=>{
     return editor.value?.classReferences(classIri, contents.value?.elements) ?? [];
   }
   async function undo(){await act(()=>editor.value?.undo());}async function redo(){await act(()=>editor.value?.redo());}
-  async function discard(){await act(async()=>{editor.value?.discard();recovery.value=undefined;await persist();});}
+  async function discard(){await act(async()=>{
+    const model=openModel.value;
+    if(model?.platform?.adoption){await endAdoption(model);return;}
+    editor.value?.discard();recovery.value=undefined;await persist();
+  });}
+  /**
+   * Open the branch as it is published in place of the draft of an adoption, which ends with it: the draft holds
+   * the set's declaration, which the model needs while it is open on the set (Req 14.6, WD-76). The draft stays
+   * open if the version cannot be opened, or if `unchanged` says that it has been edited since.
+   */
+  async function endAdoption(model: OpenModel, unchanged: () => boolean = () => true) {
+    await reopenBranch(model.ref, unchanged);
+    await persistence;
+  }
   async function recover(){await act(()=>{if(recovery.value)editor.value!.recover(recovery.value);recovery.value=undefined;});}
   function download(content:string|Blob,name:string,type='text/plain'){const url=URL.createObjectURL(new Blob([content],{type}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function downloadOriginal() {
@@ -986,14 +1053,14 @@ export const useSessionStore=defineStore('session',()=>{
     download(text,e.name.replace(/\.[^.]+$/,'')+'.'+info.extension,info.mediaType);
     notice.value='Model downloaded. Open this file in la-gram to continue editing.';await persistence;
   });}
-  async function reopenBranch(ref: ModelRef) {
+  async function reopenBranch(ref: ModelRef, endsDraft?: () => boolean) {
     const owner = source;
     if (!owner || stopped) return;
     const request = ++openRequest;
     try {
       const offered = await owner.capabilities();
       if (!isCurrent(request)) return;
-      await attach(await owner.open(ref), request, owner);
+      await attach(await owner.open(ref), request, owner, endsDraft);
       if (isCurrent(request)) capabilities.value = offered;
     } catch (failure) {
       if (!isCurrent(request) || !isPlatformAccessLost(failure)) throw failure;
@@ -1047,6 +1114,22 @@ export const useSessionStore=defineStore('session',()=>{
     inspectedPlatformReview.value = { review: inspected.review, statements, comparison };
   }
   function clearReviewList() {
+    gitRequest++;
+    gitStatus.value = undefined;
+    gitStatusState.value = 'idle';
+    gitError.value = '';
+    memberRequest++;
+    memberDirectory.value = undefined;
+    memberStatus.value = 'idle';
+    memberError.value = '';
+    sharedReportRequest++;
+    sharedReports.value = undefined;
+    sharedReportStatus.value = 'idle';
+    sharedReportBusy.value = false;
+    metamodelSetRequest++;
+    metamodelSets.value = undefined;
+    metamodelSetStatus.value = 'idle';
+    metamodelSetBusy.value = false;
     reviewListRequest++;
     reviewsOnBranch.value = [];
     reviewListError.value = '';
@@ -1081,7 +1164,8 @@ export const useSessionStore=defineStore('session',()=>{
   }
   async function refreshReviewSettings() {
     const model = openModel.value;
-    if (!model?.platform || !source || !reviewSettings.value) return;
+    if (!model?.platform || !source || (!reviewSettings.value && !capabilities.value?.manageMembers &&
+        !capabilities.value?.sharedReports && !capabilities.value?.metamodelSets)) return;
     const request = ++settingsRequest;
     const offered = await source.capabilities();
     if (!stopped && model === openModel.value && request === settingsRequest) capabilities.value = offered;
@@ -1089,8 +1173,8 @@ export const useSessionStore=defineStore('session',()=>{
   async function setReviewPolicy(policy: ReviewPolicy) {
     const platform = openModel.value?.platform;
     const current = reviewSettings.value;
-    if (!platform?.setReviewPolicy || !current || current.policy === policy || !capabilities.value?.administer ||
-        scoped.value || busy.value || stagedEditOpen.value) return;
+    if (!platform?.setReviewPolicy || !current || current.policy === policy || !canManageReviewPolicy.value ||
+        busy.value || stagedEditOpen.value) return;
     await act(async () => {
       try {
         await platform.setReviewPolicy!(current, policy);
@@ -1098,6 +1182,201 @@ export const useSessionStore=defineStore('session',()=>{
         await refreshReviewSettings();
       }
     });
+  }
+  async function loadMembers() {
+    const model = openModel.value;
+    const members = model?.platform?.members;
+    const request = ++memberRequest;
+    if (!members || !canManageMembers.value) return;
+    const current = () => !stopped && model === openModel.value && request === memberRequest;
+    memberStatus.value = 'loading';
+    memberError.value = '';
+    try {
+      const directory = await members.list();
+      if (!current()) return;
+      memberDirectory.value = directory;
+      memberStatus.value = 'ready';
+    } catch (error) {
+      if (!current()) return;
+      memberDirectory.value = undefined;
+      memberStatus.value = 'error';
+      memberError.value = error instanceof Error ? error.message : String(error);
+      // The account's own role may be what changed.
+      await refreshReviewSettings().catch(() => undefined);
+    }
+  }
+  /** Apply one change against the list on screen. Resolves to whether the platform accepted it. */
+  async function changeMembers(change: (members: WorkspaceMembers, revision: string) => Promise<MemberDirectory>): Promise<boolean> {
+    const model = openModel.value;
+    const members = model?.platform?.members;
+    const shown = memberDirectory.value;
+    if (!members || !shown || !canManageMembers.value || busy.value) return false;
+    let accepted = false;
+    await act(async () => {
+      try {
+        const directory = await change(members, shown.revision);
+        accepted = true;
+        if (model !== openModel.value) return;
+        memberRequest++;
+        memberDirectory.value = directory;
+        // A change to the account's own membership changes what this session offers.
+        if (directory.members.find(member => member.self)?.role !== shown.members.find(member => member.self)?.role)
+          await refreshReviewSettings();
+      } catch (error) {
+        // Someone else changed the list: show theirs beside the refusal.
+        if (isMemberListStale(error)) await loadMembers();
+        throw error;
+      }
+    });
+    return accepted;
+  }
+  async function loadSharedReports() {
+    const model = openModel.value;
+    const reports = model?.platform?.sharedReports;
+    const request = ++sharedReportRequest;
+    if (!reports || !sharedReportAccess.value) return;
+    const current = () => !stopped && model === openModel.value && request === sharedReportRequest;
+    sharedReportStatus.value = 'loading';
+    try {
+      // The account's role may have changed since its access was read: what the list offers follows the latest.
+      const [list] = await Promise.all([reports.list(), refreshReviewSettings()]);
+      if (!current()) return;
+      sharedReports.value = list;
+      sharedReportStatus.value = 'ready';
+    } catch {
+      if (!current()) return;
+      sharedReports.value = undefined;
+      sharedReportStatus.value = 'error';
+      await refreshReviewSettings().catch(() => undefined);
+    }
+  }
+  /**
+   * Apply one change to the shared list on screen and say how the platform answered. A list that changed since
+   * it was read is read again and the change repeated once: a definition is never changed in place, so adding
+   * one, or removing one by its identifier, means the same whatever else was shared meanwhile (WD-72).
+   */
+  async function changeSharedReports(change: (reports: SharedReports, revision: string) => Promise<SharedReportList>):
+    Promise<SharedReportOutcome> {
+    const model = openModel.value;
+    const reports = model?.platform?.sharedReports;
+    const shown = sharedReports.value;
+    if (!reports || !shown || !sharedReportAccess.value || sharedReportBusy.value || sharedReportStatus.value !== 'ready')
+      return 'failed';
+    const current = () => !stopped && model === openModel.value;
+    sharedReportBusy.value = true;
+    try {
+      let list: SharedReportList;
+      try {
+        list = await change(reports, shown.revision);
+      } catch (error) {
+        if (sharedReportRefusal(error) !== 'changed') throw error;
+        const latest = await reports.list();
+        if (current()) sharedReports.value = latest;
+        list = await change(reports, latest.revision);
+      }
+      if (current()) {
+        sharedReportRequest++;
+        sharedReports.value = list;
+        sharedReportStatus.value = 'ready';
+      }
+      return 'done';
+    } catch (error) {
+      const refusal = sharedReportRefusal(error);
+      // The list, or the account's role, is not what this session showed: read both again.
+      if (refusal && refusal !== 'invalid' && current()) await loadSharedReports();
+      return refusal ?? 'failed';
+    } finally {
+      if (current()) sharedReportBusy.value = false;
+    }
+  }
+  async function loadMetamodelSets() {
+    const model = openModel.value;
+    const sets = model?.platform?.metamodelSets;
+    const request = ++metamodelSetRequest;
+    if (!sets || !listsMetamodelSets.value) return;
+    const current = () => !stopped && model === openModel.value && request === metamodelSetRequest;
+    metamodelSetStatus.value = 'loading';
+    try {
+      const list = await sets.list();
+      if (!current()) return;
+      metamodelSets.value = list;
+      metamodelSetStatus.value = 'ready';
+    } catch {
+      if (!current()) return;
+      metamodelSets.value = undefined;
+      metamodelSetStatus.value = 'error';
+      // The account's own role may be what changed.
+      await refreshReviewSettings().catch(() => undefined);
+    }
+  }
+  /**
+   * Publish the documents of one set for the workspace (Req 14.5). The caller has shown the member that anyone
+   * who has a document's address can read it. The platform decides; the list is read again unless the platform
+   * gave its reason for refusing these documents.
+   */
+  async function publishMetamodelSet(documents: readonly SetDocument[]): Promise<SetPublication> {
+    const model = openModel.value;
+    const sets = model?.platform?.metamodelSets;
+    if (!sets || !listsMetamodelSets.value || !metamodelSets.value?.publish) return { outcome: 'forbidden' };
+    if (metamodelSetBusy.value || metamodelSetStatus.value !== 'ready' || !documents.length) return { outcome: 'failed' };
+    const current = () => !stopped && model === openModel.value;
+    metamodelSetBusy.value = true;
+    try {
+      const { set, created } = await sets.publish(documents);
+      if (current()) await loadMetamodelSets();
+      return { outcome: created ? 'published' : 'unchanged', set };
+    } catch (error) {
+      const refusal = setRefusal(error);
+      // Without the platform's reason nothing says whether the set was stored: the list does.
+      if (current() && refusal?.outcome !== 'refused') await loadMetamodelSets();
+      return refusal ?? { outcome: 'failed' };
+    } finally {
+      if (current()) metamodelSetBusy.value = false;
+    }
+  }
+  /**
+   * Open the head of the branch as a draft on a set of the workspace (Req 14.6, WD-76). Nothing is sent: the
+   * draft declares the set's metamodels, and its submission names the set for the platform to decide.
+   */
+  async function adoptMetamodelSet(set: PublishedSet): Promise<SetAdoption> {
+    const model = openModel.value;
+    const owner = source;
+    const adopt = model?.platform?.adoptMetamodelSet;
+    if (!model || !owner || !adopt || !offersSetAdoption.value) return { outcome: 'forbidden' };
+    // The set is one the platform listed for this workspace, and the branch has nothing unsaved or unread.
+    if (!atCleanHead.value || !metamodelSets.value?.sets.includes(set)) return { outcome: 'failed' };
+    const request = ++openRequest;
+    actionError.value = '';
+    busy.value = true;
+    try {
+      const opened = await adopt.call(model.platform, set);
+      await attach(opened, request, owner);
+      return openModel.value === opened ? { outcome: 'adopting' } : { outcome: 'failed' };
+    } catch (error) {
+      const refusal = setRefusal(error)?.outcome;
+      if (refusal === 'forbidden' || refusal === 'gone') {
+        // The account's role, or the workspace's list, is not what this session showed: read both again.
+        if (!stopped && openModel.value === model) {
+          await refreshReviewSettings().catch(() => undefined);
+          await loadMetamodelSets();
+        }
+        return { outcome: refusal };
+      }
+      return { outcome: 'failed', reason: error instanceof Error ? error.message : String(error) };
+    } finally {
+      busy.value = false;
+    }
+  }
+  /** Share a definition, under its name, with the members who open this model (Req 12.15). */
+  async function shareReport(report: NewSharedReport): Promise<SharedReportOutcome> {
+    if (!sharedReportAccess.value?.add) return 'forbidden';
+    return changeSharedReports(async (reports, revision) => (await reports.add(revision, report)).list);
+  }
+  async function removeSharedReport(id: string): Promise<SharedReportOutcome> {
+    const report = sharedReports.value?.reports.find(item => item.id === id);
+    if (!report) return 'gone';
+    if (!canRemoveSharedReport(sharedReportAccess.value, report)) return 'forbidden';
+    return changeSharedReports((reports, revision) => reports.remove(revision, id));
   }
   async function submitHosted(message?: string, direct = false) {
     const model = openModel.value;
@@ -1129,10 +1408,20 @@ export const useSessionStore=defineStore('session',()=>{
         await refreshPlatformReviews();
         throw new Error('The review candidate could not be verified. Your draft is still open.');
       }
-      if (current.changeSet(id) === trig) {
+      const submitted = () => current.changeSet(id) === trig;
+      // What was submitted is no longer a draft. The draft of an adoption ends with the version that replaces it.
+      const adopting = !!model.platform!.adoption && submitted();
+      if (!adopting && submitted()) {
         current.discard();
         await persist();
       }
+      // The model is on the set once the change is published. Until then the version opens as it is published,
+      // with the submitted review over it (Req 14.6).
+      const showOverPublished = async () => {
+        await endAdoption(model, submitted);
+        const reopened = openModel.value;
+        if (reopened && reopened !== model) showPlatformReview(inspected, reopened);
+      };
       if (direct) {
         if (stopped || openModel.value !== model) return;
         let version: VersionRef;
@@ -1141,14 +1430,21 @@ export const useSessionStore=defineStore('session',()=>{
         } catch (error) {
           if (stopped || openModel.value !== model) return;
           notice.value = 'Open Reviews on this branch to check the status of your submitted changes.';
+          // The review waits on the branch, as after a submission for review. The refusal is what is reported.
+          if (adopting) await showOverPublished().catch(() => undefined);
           await refreshPlatformReviews();
           throw error;
         }
         if (stopped || openModel.value !== model) return;
         notice.value = `Saved to branch ${model.platform!.branch.name} · ${version.id}`;
-        if (!current.dirty) await reopenBranch(model.ref);
+        if (adopting) await endAdoption(model, submitted);
+        else if (!current.dirty) await reopenBranch(model.ref);
       } else {
-        await refreshPlatformReviews();
+        try {
+          if (adopting) await showOverPublished();
+        } finally {
+          await refreshPlatformReviews();
+        }
       }
     });
   }
@@ -1169,6 +1465,88 @@ export const useSessionStore=defineStore('session',()=>{
       inspectedPlatformReview.value = undefined;
       showPlatformReview(await platform.previewMerge(sourceBranch), model);
       if (openModel.value === model) await refreshPlatformReviews();
+    });
+  }
+  /** A branch and its Git refs move only from the current head, with no draft and no edit in progress. */
+  const atCleanHead = computed(() => {
+    const model = openModel.value;
+    return !!model?.platform && model.base.id === model.platform.branch.headVersion &&
+      !dirty.value && !busy.value && !stagedEditOpen.value;
+  });
+  const canCreateBranch = computed(() => !!openModel.value?.platform?.createBranch && canWrite.value && !scoped.value);
+  async function createBranch(name: string): Promise<boolean> {
+    const model = openModel.value;
+    const create = model?.platform?.createBranch;
+    if (!model || !create || !canCreateBranch.value || !atCleanHead.value) return false;
+    let created = false;
+    await act(async () => {
+      const branch = await create.call(model.platform, name);
+      created = true;
+      if (stopped || openModel.value !== model) return;
+      await reopenBranch({ iri: model.ref.iri, branchId: branch.id });
+      notice.value = `Branch ${branch.name} starts at ${branch.headVersion}.`;
+    });
+    return created;
+  }
+  async function refreshGitStatus() {
+    const model = openModel.value;
+    const controls = git.value;
+    const request = ++gitRequest;
+    if (!controls) {
+      gitStatus.value = undefined;
+      gitStatusState.value = 'idle';
+      return;
+    }
+    const current = () => !stopped && model === openModel.value && request === gitRequest;
+    gitStatusState.value = 'loading';
+    gitError.value = '';
+    try {
+      const status = await controls.status();
+      if (!current()) return;
+      gitStatus.value = status;
+      gitStatusState.value = 'ready';
+    } catch (error) {
+      if (!current()) return;
+      gitStatus.value = undefined;
+      gitStatusState.value = 'error';
+      gitError.value = error instanceof Error ? error.message : String(error);
+    }
+  }
+  async function deliverGit() {
+    const model = openModel.value;
+    const controls = git.value;
+    if (!model || !controls?.canDeliver || !atCleanHead.value) return;
+    await act(async () => {
+      const request = ++gitRequest;
+      try {
+        const status = await controls.deliver();
+        if (stopped || openModel.value !== model || request !== gitRequest) return;
+        gitStatus.value = status;
+        gitStatusState.value = 'ready';
+        gitError.value = '';
+        notice.value = `Published to Git: ${status.publicationRef.replace('refs/heads/', '')} at ${status.publishedCommit?.slice(0, 12)}.`;
+      } catch (error) {
+        // The forge may have moved: show what it holds now beside the failure.
+        if (!stopped && openModel.value === model) void refreshGitStatus();
+        throw error;
+      }
+    });
+  }
+  async function submitGitChanges() {
+    const model = openModel.value;
+    const controls = git.value;
+    const shown = gitStatus.value;
+    if (!model || !controls?.canSubmit || !shown || shown.workingState !== 'ahead' || !atCleanHead.value) return;
+    await act(async () => {
+      try {
+        inspectedPlatformReview.value = undefined;
+        showPlatformReview(await controls.submit(shown), model);
+        if (stopped || openModel.value !== model) return;
+        notice.value = 'Git changes submitted for review.';
+        await refreshPlatformReviews();
+      } finally {
+        if (!stopped && openModel.value === model) void refreshGitStatus();
+      }
     });
   }
   const canResolveHostedMerge = computed(() => {
@@ -1347,12 +1725,16 @@ export const useSessionStore=defineStore('session',()=>{
     inventoryTotal, activeInventoryView,
     canSaveInventoryCatalog,savedInventoryViews,savedInventoryViewsStatus,savedInventoryViewsDurable,savedInventoryViewsError,savedInventoryViewsBusy,
     savedReportScope, reportBindings, exportReportImage,
+    sharedReportAccess, sharedReports, sharedReportStatus, sharedReportBusy, loadSharedReports, shareReport, removeSharedReport,
+    listsMetamodelSets, metamodelSets, metamodelSetStatus, metamodelSetBusy, loadMetamodelSets, publishMetamodelSet,
+    adoption, offersSetAdoption, adoptMetamodelSet,
     elementViews, elementSources, elementHeader, elementLifecycle, lifecycleRoadmapAvailable, lifecycleRoadmap,
     portfolioAxes, verticalPortfolioAxes, portfolio,
     elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, privateFinding,
     prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
     elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
-    hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canSaveDirect,setReviewPolicy,submittedChange,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
+    hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canManageReviewPolicy,canSaveDirect,setReviewPolicy,submittedChange,
+    canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
     canResolveHostedMerge,platformResolutionOptions,resolveHostedMerge,
     start,stop,fail,whenStarted:()=>started,act,importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
 });

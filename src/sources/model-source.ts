@@ -1,3 +1,6 @@
+import type { WorkspaceMembers } from './workspace-members';
+import type { SharedReportAccess, SharedReports } from './shared-reports';
+import type { MetamodelSetAccess, MetamodelSets, PublishedSet } from './metamodel-sets';
 import type { EditableModel } from '../model/editor-session';
 import type { Quad } from '@rdfjs/types';
 import type { RdfValue } from '@linked.archi/kernel/property-shapes';
@@ -35,6 +38,8 @@ export interface WorkspaceReviewSettings {
   readonly workspaceId: string;
   readonly policy: ReviewPolicy;
   readonly directSave: boolean;
+  /** May this member change the policy. Absent: as `administer` says. */
+  readonly manage?: boolean;
 }
 
 /** What a source can do. The UI offers an action only when its capability says so (WD-5, Req 2.6). */
@@ -47,6 +52,12 @@ export interface SourceCapabilities {
   readonly publish: boolean;
   /** May this user open Administration (Req 4.1). */
   readonly administer: boolean;
+  /** May this user read and change the hosted workspace's members and their model access (Req 14.4). */
+  readonly manageMembers?: boolean;
+  /** Present when this user reads the hosted model's shared report definitions: what else it may do (Req 12.15). */
+  readonly sharedReports?: SharedReportAccess;
+  /** Present when the hosted workspace lists the metamodel sets it published: what else this user may do (Req 14.5). */
+  readonly metamodelSets?: MetamodelSetAccess;
   readonly history: boolean;
   readonly comments: boolean;
   readonly todos: boolean;
@@ -97,7 +108,7 @@ export interface ElementRow {
   readonly label: string;
   /** The element's class IRI. */
   readonly type: string;
-  /** Its identifier, skos:notation. */
+  /** Its identifier: its dcterms:identifier, else its skos:notation, as a model converted earlier holds it. */
   readonly notation?: string;
 }
 
@@ -186,6 +197,8 @@ export interface PlatformReview {
     readonly groups: readonly PlatformResolutionGroup[];
   };
   readonly resolvedFrom?: string;
+  /** The published metamodel set this change puts the model on (Req 14.6). */
+  readonly assetBundle?: { readonly id: string; readonly sha256: string };
 }
 
 export interface PlatformReviewSummary {
@@ -209,12 +222,60 @@ export interface PlatformReviewInspection {
 
 export type PlatformGraphRole = 'model' | 'semantic' | 'views' | 'provenance';
 
+/** What the model's Git repositories hold for the open branch, read from the forge by the platform. */
+export interface PlatformGitStatus {
+  readonly branchId: string;
+  readonly headVersion: string;
+  readonly publicationRepository: string;
+  readonly publicationRef: string;
+  readonly publishedCommit?: string;
+  /** The publication ref holds the branch head. */
+  readonly delivered: boolean;
+  readonly workingRepository: string;
+  readonly workingRef: string;
+  readonly workingCommit?: string;
+  /** A delivery starts the working ref, so editors need no Git command before their first commit. */
+  readonly startsWorkingRef: boolean;
+  /** The model's file in both repositories. */
+  readonly modelFile: string;
+  /** `ahead`: the working ref holds a commit that is not reviewed yet. */
+  readonly workingState: 'absent' | 'current' | 'behind' | 'ahead';
+}
+
+/** Git delivery and submission for a model with a Git binding (Req 9.10). */
+export interface PlatformGit {
+  readonly canDeliver: boolean;
+  readonly canSubmit: boolean;
+  status(): Promise<PlatformGitStatus>;
+  /** Publishes the open branch head to its protected Git ref. */
+  deliver(): Promise<PlatformGitStatus>;
+  /** Submits the working ref's commit, as the status showed it, for review. */
+  submit(status: PlatformGitStatus): Promise<PlatformReviewInspection>;
+}
+
 export interface PlatformBranchSession {
   readonly branch: PlatformBranch;
+  /** Present when the signed-in member manages the workspace's members (Req 14.4). */
+  readonly members?: WorkspaceMembers;
+  /** The model's shared report definitions, where the platform keeps them and the session reads the whole model (Req 12.15). */
+  readonly sharedReports?: SharedReports;
+  /** The metamodel sets the model's workspace published, where the platform keeps them (Req 14.5). */
+  readonly metamodelSets?: MetamodelSets;
   readonly assetBundle: { readonly id: string; readonly sha256: string };
+  /** The published set the draft of this session adopts: its submission names it (Req 14.6). */
+  readonly adoption?: { readonly id: string; readonly sha256: string };
+  /**
+   * Opens the head of this branch as a draft on a set the workspace published, with the set's metamodels
+   * declared (Req 14.6). Present for a complete model on the bundled assets, opened at its branch head.
+   */
+  adoptMetamodelSet?(set: PublishedSet): Promise<OpenModel>;
   /** Present when this session exposes a read-only subset of the model's graphs. */
   readonly visibleGraphRoles?: readonly PlatformGraphRole[];
   branches(): Promise<readonly PlatformBranch[]>;
+  /** Starts a branch at the open version. Present when the member can propose changes. */
+  createBranch?(name: string): Promise<PlatformBranch>;
+  /** Present when the model has a Git binding and the member can deliver to it or submit from it. */
+  readonly git?: PlatformGit;
   /** A legacy source can still offer inspections by ID without listing reviews. */
   reviews?(): Promise<readonly PlatformReviewSummary[] | undefined>;
   setReviewPolicy?(current: WorkspaceReviewSettings, policy: ReviewPolicy): Promise<void>;

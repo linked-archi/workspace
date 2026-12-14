@@ -62,7 +62,7 @@ it is frozen at W05. In outline:
 | Part | Holds |
 |---|---|
 | `ModelSource` | `interfaceVersion`; optional `sourceId` for draft recovery; `capabilities()`; `listModels()`; `open(model, version?)`; optional `importFile(text, name)` |
-| `SourceCapabilities` | `write` (`none`, `save` for a file, `propose` for change sets under review); `publish`; `administer`, for Administration (Req 4.1); `history`, `comments`, `todos`, `resources`; `serverQuery`, inventory queries run at the source; `live`, `watch()` reports others' changes; `identity`, who the user is |
+| `SourceCapabilities` | `write` (`none`, `save` for a file, `propose` for change sets under review); `publish`; `administer`, for Administration (Req 4.1); `metamodelSets`, where the source keeps the workspace's published metamodel sets, with whether the account may publish one (Req 14.5); `history`, `comments`, `todos`, `resources`; `serverQuery`, inventory queries run at the source; `live`, `watch()` reports others' changes; `identity`, who the user is |
 | `OpenModel` | `ref`, `label`, and `base`, the version a draft is made against; `metamodels()`, IRIs the kernel loads from the host's asset base; `query(InventoryQuery)` and `facets(InventoryQuery)`; `element(iri)`, its quads with its relationships and nested resources; `submit(changeSet)`; `watch?()`; `close()` |
 | `ChangeSet` | Local envelope with identifier, model, base version, origin, intent, message, TriG and SHA-256. The hosted source translates a proposal into the graph-aware API payload. |
 | `SubmitResult` | `saved`, `proposed` (with the review), `published` (with the version), `conflict` (with the newer version) or `refused` (with the reason) |
@@ -830,3 +830,207 @@ outside the rendered window. See the [benchmark evidence](tasks.md#w03-inventory
   sends the expected policy when an administrator saves a new choice. Under optional review,
   an editor can publish their own validated Workspace proposal in one action. Direct publication
   carries the expected head and candidate digest and rechecks the current policy on the server.
+- **WD-69 Manage hosted members from the platform's list (2026-12-10, W05/W08, Req 14.4).** The hosted
+  source reads `manageMembers` with the model's editing access, at each read of it. The open model of a
+  signed-in session without a host `access` limit carries a member API, which names the workspace from
+  the latest read: an account promoted while its model is open manages members after its access is next
+  read, with no reopening, and one that lost the capability is refused before any request (changed
+  2026-12-10; the API was first bound once, when the model opened). The session store holds the platform's list
+  and nothing else: no member data is cached or stored. The list has a revision, and each change is
+  sent with the revision on screen in `If-Match`. The platform answers with the list as it is after
+  the change, or refuses a stale revision, and the store then reloads the list beside the refusal.
+  The form states access per model: not set (the model's own default applies), none, read, or read
+  and change. The platform stores a grant per graph of the model (PD-11); the form writes all four
+  graphs for a level and never one alone, since a member works on a model, and its provenance graph
+  is written by the tools with the change. A grant of some graphs only can exist, made by the
+  platform operator: the form names it and keeps it unless another level is chosen (decision
+  confirmed on 2026-12-10). The effect shown is a preview from the role, the grant and the model's
+  settings.
+  The platform decides each operation again when it is requested. Which role may manage members is
+  the platform's rule: the workspace reads the flag and never tests a role name for it.
+- **WD-70 Branch and Git controls act on what the platform reports (2026-12-10, W05, Req 9.10).** The
+  platform decides who may deliver a branch to Git and who may submit from it, and says so with the
+  model's editing access; the open model carries the Git controls only then, and never in a
+  graph-scoped session or under a host `access` limit. Review reads the Git status of the open branch
+  from the platform: the two repositories and refs, the commits they hold, whether the current
+  version is delivered, and the state of the working branch (absent, at the delivery, holding
+  reviewed changes, or holding a commit to submit). The status is validated before use: refs under
+  `published/` and `work/` only, SSH repository addresses, full commit ids. *Publish to Git* sends
+  the open version as the expected head, then reads the status again and reports success only when
+  the published branch holds the commit of the receipt. *Submit Git changes for review* sends the
+  working commit that is on screen, so a commit pushed after the last refresh is not submitted
+  unseen; the platform refuses a commit that is no longer the tip. Both, and *New branch*, need the
+  current version of the branch with no draft and no edit in progress. A repository is shown as the
+  web address of its SSH address when that has the default port; the address is text, not a link.
+  Whether the platform starts the working branch on delivery is the binding's setting, which the
+  status reports and the panel words accordingly.
+- **WD-71 Invite by e-mail address with a link shown once (2026-12-10, W05/W08, Req 14.4).** The
+  administrator gives an address, a role and the access to each model, and the platform keeps a pending
+  invitation. It returns the token of its link once, in the response that created it, and keeps only a
+  digest; the workspace forms the link, shows it in a read-only field with *Copy link*, and drops it when
+  the administrator chooses *Done*, opens another form or leaves the section. No storage, no notice and
+  no store holds the link. The link is the platform's page `invitations/<token>` beside the API: the source's
+  `url` ends in `/api/v1/`, and with any other `url` the source refuses to form a link rather than
+  guess one. A token or invitation that does not match an invitation the platform lists with it is
+  refused. The pending invitations are part of the member list: their changes move its revision, and
+  each is revoked with the revision on screen like any other change. The workspace offers invitations
+  only when the list has an `invitations` array, so a platform that has none shows the form to add by
+  subject alone. The invitee accepts on the platform, which checks the address its identity provider
+  verified; the workspace has no part in that. Members are shown by the verified address the platform
+  recorded at their last sign-in, with the subject below it, and the time of that sign-in (decision
+  confirmed on 2026-12-10: an invitation link rather than a lookup in the provider's directory or an
+  account that signs in first).
+- **WD-72 Share report definitions through the platform's list (2026-12-11, W07, Req 12.15).** Decision
+  confirmed on 2026-12-11: the platform keeps the shared definitions of a model now, ahead of the catalog.
+  The platform decides who reads the list (an account that reads the whole model), who adds to it and who
+  removes another account's definition, and says the last two with the model's editing access
+  (`reportDefinitions`). The open model of a signed-in session carries the list only when it is complete
+  and the host set no `access` limit, as for members and Git; the session store offers it when the access
+  names it. The store holds the platform's list and nothing else.
+
+  A shared record is the private one (WD-58): a name, the digest of the asset set and the settings. The
+  record another account or another version of the workspace wrote is read strictly
+  (`src/model/report-definition.ts`): a known kind with exactly its settings, as a copy. Anything else stays
+  in the list without a definition and cannot be opened, because a record with a setting this version does
+  not read would otherwise open as a different report under the same name. Opening applies the rule of a
+  private definition, in the same `restore`.
+
+  A definition is added and removed, never changed in place. So a list that changed since it was read (the
+  platform refuses the stale revision) is read again and the change repeated once: adding a definition, or
+  removing one by its identifier, means the same whatever else was shared meanwhile. Any other refusal is
+  said in the workspace's words by its cause (the name is taken, the model's limit is reached, the
+  definition is gone, the account may no longer do it), and the store then reads the list and the account's
+  access again. Reading the list always reads the access with it, so the controls follow a role changed
+  elsewhere; Reports therefore watches whether there is access, not its value, or each read would start
+  the next. Sharing adds a selected private definition under its name (**Share report**), so that there is
+  one place where a definition is named. Removing asks a second step (**Remove for all members**), since
+  other members lose the definition. The author of another account's definition is not named: the member
+  list is for administrators (WD-69), and the list says only whether the account itself shared it.
+
+- **WD-73 Open a version pinned to a stored extension (2026-12-11, W05/W08, Req 2.3, 3.9, PD-16).** A hosted
+  page serves one asset set, the bundled one. A version whose pin is another set names a bundle the platform
+  stores: the bundled set and the documents of an extension. The platform source reads that version's index
+  and documents with the signed-in session (`…/versions/{id}/asset-bundle` and
+  `…/asset-bundle/documents/{sha256}`). Who can open the version can read its metamodel, and no other
+  address is asked.
+
+  The workspace checks the pin itself, as it does the RDF (WD-63). The asset source
+  (`src/sources/platform-assets.ts`) reads the index under the rules of the platform's model codec: at most
+  256 documents, each with an `http(s)` IRI, a Turtle-family path and a SHA-256, none repeated and none in
+  the place of a bundled document. It computes the pin from the bundle's identifier, the digest of the
+  page's bundled set, the index as received and its entries, and refuses a bundle that is not the pin of
+  the version. A document is fetched when the kernel asks for its IRI, checked against its SHA-256 and the
+  size limits, and handed over under the IRI asked for. Every other request is answered from the bundled
+  set, and an IRI neither has is not fetched from the network. The kernel so loads an extension as any
+  other metamodel (Req 3.9), from documents the version pins: the fact sheet, the forms, validation and
+  Review work from them unchanged.
+
+  Only a source with the platform's session names a reader for the bundle. A host that supplies a bearer
+  token has no such routes and keeps the refusal of a pin that is not the page's set. A refusal of the
+  platform while the bundle is read stays the platform's refusal, so lost access to the model is recognised
+  as before (WD-65).
+
+- **WD-74 Review names a concept by its most specific type (2026-12-11, W05, Req 9.4).** A concept can have
+  several types: the type an extension adds beside the one it specializes. The inventory and the fact sheet
+  list it under the most specific. Review took the first type the compared version gives, so an element of
+  an extension's type could appear under its base type, with the extension's field named by its IRI. The
+  review presenter (`src/model/review-presentation.ts`) now picks the type as the inventory does, from the
+  pinned assets, and names a field by that type's form first, then by the form of another type the concept
+  has.
+
+- **WD-75 Publish a generated metamodel set from Administration (2026-12-11, W08, Req 14.5, PD-16).** A
+  hosted workspace keeps the documents of its extensions on the platform, which answers each at its IRI.
+  The platform source offers the sets where the editing access names `assetBundles`, with the platform's
+  own session and no narrowed access, as it offers members (WD-69): `SourceCapabilities.metamodelSets` says
+  whether the account may publish, and the open model's `platform.metamodelSets` lists and publishes
+  (`GET` and `POST …/workspaces/{workspace}/asset-bundles`). The workspace comes from the latest editing
+  access, so nothing is asked before the platform has named it for the account.
+
+  **The kernel names the documents.** A set is sent as `{iri, name, content}` per document. The member
+  chooses Turtle files; `src/model/metamodel-set-files.ts` hands their texts to the kernel's index of
+  uploaded files (`UploadedAssetSource.addFiles`), which names the document each file is and the metamodels
+  the files declare, exactly as for a metamodel loaded from files (Req 3.9). The IRI sent is that document
+  IRI, and the address shown is the IRI without its fragment, which is where the platform answers it. No
+  authoring engine is needed to publish: the engine comes with the authoring screens (Req 14.2), which
+  replace the file input and keep the rest. The texts are decoded as strict UTF-8 with a byte order mark
+  kept, so what the platform stores has the bytes of the file. A choice over the platform's limits (64
+  documents, 4 MiB each, 8 MiB together) is told from the files' sizes and not loaded.
+
+  **What is checked where.** The workspace says before sending what it can know from the files: the names,
+  the sizes, what the kernel reads, one address for the set, and the workspace's address when the platform
+  gave it. Whether the documents are a complete metamodel is the platform's decision, made by its kernel
+  with the bundled assets beside the set: its reason is shown as text. The workspace repeats none of the
+  platform's rules for the parts of an address.
+
+  **Publishing is public and final, and said so.** The request carries `"public": true`, which the
+  platform requires. The section shows the sentence and a checkbox for the chosen files, and offers
+  **Publish** only when it is ticked; choosing other files clears it. The store publishes only for an
+  account the list says may publish.
+
+  **The answer is checked.** The platform's list and each stored set are validated before they are shown
+  (`src/sources/metamodel-sets.ts`): identifiers and digests, IRIs under the set's address, sets under the
+  workspace's. The stored set is accepted as the one sent only when it has the same documents by IRI, each
+  with the SHA-256 of the text sent. Where the platform gave its reason for refusing the documents, the
+  list is as it was; after every other outcome, an answer that could not be read included, the list is read
+  again, since only the list says what is stored and what the account may do now.
+
+  The mark on the set the open version uses compares the set's identifier with the version's pin (WD-73).
+  A set's address holds one set: until the meaning of the version in an address is decided, other documents
+  for an address that has a set are refused by the platform, and the section says so before sending.
+
+- **WD-76 A model takes a published set by a draft (2026-12-11, W08, Req 14.6, PD-16).** Publishing a set
+  changes no model (WD-75). A model is put on a set by a change of its own, which the platform checks, a
+  reviewer sees and the workspace's review policy governs like any other change. The platform says in the
+  editing access whether the account may adopt (`assetBundles.adopt`, read into
+  `SourceCapabilities.metamodelSets.adopt`): it gives the right to an account that drafts and writes every
+  graph of the model, and decides whether the model can still take a set when the change is submitted.
+  The workspace offers a set only for a version on the bundled pin. A platform that does not send the flag
+  offers no adoption.
+
+  **The draft is another open model, on the set.** The open model's `platform.adoptMetamodelSet(set)` is
+  there at the head of a branch, for a complete model on the bundled pin, with the platform's own session
+  and no access limit from the host, and not on a draft that adopts already. It opens the same version
+  again. The set's index and documents are read where the workspace keeps them
+  (`GET …/workspaces/{workspace}/asset-bundles/{set}` and `…/{set}/documents/{sha256}`), by the reader and
+  the pin check of a pinned version's bundle (WD-73), so documents that are not the set the list named do
+  not open. `EditableModel.declareMetamodels` then declares every metamodel of the set, with the kernel's
+  statement, as the draft's first change: after the snapshot a submission is compared with, and outside
+  the undo history, because undoing it would leave a draft on a set it does not declare. A set that does
+  not load declares nothing, and the open model stays. The new model names the set
+  (`platform.adoption`, its identifier and pin), and the change set it submits carries that as
+  `assetBundle`. The platform decides: the set is one of the model's workspace, the version is on the
+  bundled assets, and the change declares what the version declares and every metamodel of the set.
+
+  **The store swaps models.** `session.adoptMetamodelSet` asks only for a set the platform listed, at a
+  clean head, and attaches the returned model as it attaches any opened version. It answers `adopting`,
+  `forbidden`, `gone`, or `failed` with the reason. After `forbidden` and `gone` the editing access and
+  the list are read again: one of them is not what the session showed.
+
+  **The draft ends with the version that replaces it.** The draft of an adoption cannot be discarded in
+  place. The open model would still name the set and be read with it, without declaring it, and the
+  platform would refuse every later change. So a discard, a submission the platform took as ready, and a
+  direct publication open the branch again and swap when the new model is ready. `attach` takes a
+  predicate that says whether the draft is still what was discarded or submitted; if so it drops the kept
+  checkpoint, discards the previous editor and attaches. When the version does not open, or the draft was
+  edited while it opened, the replacement is released and the draft stays open, and the failure is
+  reported. After a submission the submitted review is shown over the version as published. After a
+  direct publication the new head opens, which is on the set; a direct publication the platform refused
+  opens the version as published, and the refusal is what is reported. A submission the platform holds
+  back keeps the draft, to correct and submit again.
+
+  **What the screens say.** The section in Administration has a column for the open model where adoption
+  is offered or a draft adopts: **Adopt** for each set, enabled at a clean head while the list is current,
+  and a mark on the set the open draft adopts. It says what adopting does, that it needs the head, and
+  how the last adoption ended, for the model that was asked or the draft that was opened. Review changes
+  says that the open draft adopts a set, and a review that names one (the review's `assetBundle`) says
+  what publishing it does. Both name the set by its address from the workspace's list, which Review reads
+  for that purpose, and say "a metamodel set of its workspace" where the list is not available. A
+  reviewer's session is on the pin of the version it has open, so terms of the set in the change are
+  shown by their IRIs until the change is published.
+
+  **Recovery.** The key of a kept draft covers the version, the declared metamodels and the digests of
+  the loaded documents. A draft of an adoption is therefore offered when the same set is adopted again on
+  the same version, and never on the version as published.
+
+  A first adoption has limits, listed in `tasks.md`: a model takes one set, there is no move to another
+  set or back, and **Adopt** is in Administration, which opens for administrators.

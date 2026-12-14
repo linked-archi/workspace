@@ -15,6 +15,9 @@ const reports = shallowRef<readonly SavedReport[]>();
 const scope = computed(() => session.savedReportScope);
 const pending = ref(false);
 const busy = computed(() => pending.value || session.busy);
+// A definition kept here can be shared with the model's members where the platform keeps such a list (Req 12.15).
+const canShare = computed(() => session.sharedReportAccess?.add === true);
+const sharing = computed(() => session.sharedReportBusy || session.sharedReportStatus !== 'ready');
 const name = ref('');
 const selectedId = ref('');
 const selected = computed(() => reports.value?.find(report => report.id === selectedId.value));
@@ -86,6 +89,19 @@ function open() {
   else status.value = t(report.definition.kind === 'question' ? 'reports.savedQuestionOpened' : 'reports.savedOpened', { name: report.name });
 }
 
+async function share() {
+  const source = scope.value;
+  const report = selected.value;
+  if (!report || busy.value || sharing.value) return;
+  status.value = '';
+  error.value = '';
+  const outcome = await session.shareReport({ name: report.name, assets: report.assets, definition: report.definition });
+  if (scope.value !== source) return;
+  if (outcome === 'done') status.value = t('reports.sharedCreated', { name: report.name });
+  // A model that is gone shows in the shared list itself; here the change simply did not happen.
+  else error.value = t(`reports.sharedRefused.${outcome === 'gone' ? 'failed' : outcome}`);
+}
+
 async function remove() {
   const report = selected.value;
   if (!report || !await update(source => source.reports.remove(report.id))) return;
@@ -111,6 +127,7 @@ async function remove() {
         <div class="law-actions">
           <button type="button" :disabled="!selected || busy" @click="open">{{ t('reports.savedOpen') }}</button>
           <button type="button" :disabled="!selected || busy" @click="remove">{{ t('reports.savedRemove') }}</button>
+          <button v-if="canShare" type="button" :disabled="!selected || busy || sharing" @click="share">{{ t('reports.savedShare') }}</button>
         </div>
       </template>
       <p v-else class="law-muted">{{ t('reports.savedEmpty') }}</p>

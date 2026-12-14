@@ -5,6 +5,19 @@ named in *italics* cover the item.
 
 ---
 
+## An element's identifier is its `dcterms:identifier` (2026-12-13)
+
+The Linked.Archi converters and la-gram's import write the identifier a source gives a thing as its
+`dcterms:identifier`, and no longer as its `skos:notation`. Decision confirmed on 2026-12-13: readers first, so
+that a model converted again shows what it showed.
+
+- [x] The local source reads an element's `dcterms:identifier` as the row's identifier, and its `skos:notation`
+  where it has none; both are searched (Req 4.2, 6.3). `src/sources/local-source.ts`; `ElementRow.notation` keeps
+  its name, the interface is as it was. *local-source.test*: an element with both, one with a notation alone and
+  one with an identifier alone, in the rows, the inventory's text filter and Jump to. It fails without the change
+  (the row with both gave its notation, the one with an identifier alone none).
+- [ ] Not changed: the name of `ElementRow.notation`. To decide with the next change of the model-source interface.
+
 ## la-gram's packages from npm (PD-19; 2026-12-06)
 
 - [x] Install `@linked.archi/la-gram-canvas` and `@linked.archi/la-gram-session` 0.6.0, la-gram 0.6.0's, and
@@ -971,6 +984,69 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
 
 ## W05 Platform source
 
+- [x] 2026-12-10, manage the hosted workspace's members under **Administration → Members and
+  access** (Req 14.4, WD-69). An administrator sees each member's role and, per model, the graphs
+  read and written with what they allow, adds an account, changes a role or a grant and removes a
+  member. Each change carries the revision of the list on screen. *tests/workspace-members.test.ts*
+  checks the list and the access preview, *tests/platform-session.test.ts* the requests, their
+  revision and CSRF headers and the host's `access` limit, and *tests/session-lifecycle.test.ts*
+  the store, a list changed elsewhere and an administrator giving up the role. Typecheck, build,
+  151 unit tests and 30 strict-CSP host checks pass. In the packaged OIDC browser run on Git and
+  RDF4J an administrator revokes a viewer's access to a model in the section, the viewer's next
+  request is refused, a change against the earlier revision is refused, and the access is restored;
+  an editor has no Administration and is refused the list. That run used the preview archive
+  `0.1.1-staging.20261210.3` (SHA-256
+  `c1d8994949765a64b0e05780a63933a01316bbb9305a6bf1135042a30cfadbba`) on the packaged hosted server.
+  The source OIDC run passes on both stores. Deployed to staging on 2026-12-10, where both Shop
+  accounts are administrators; the signed-in check there is by hand: see the
+  [task](../../tasks/members-and-access/tasks.md).
+- [x] 2026-12-10, invite by e-mail address; members shown by address and last sign-in (Req 14.4,
+  WD-71). *Invite by e-mail* takes an address, a role and access per model, and shows the invitation
+  link once, with *Copy link*. Pending invitations are listed with *Revoke*. Members are named by the
+  address their identity provider verified, with their last sign-in. The platform renders the pages
+  the link leads to, and makes the signed-in account a member when the provider reports the invited
+  address as verified. *tests/workspace-members.test.ts* checks the addresses, times and invitations
+  read from the list; *tests/platform-session.test.ts* the invitation and revocation requests, the
+  token check and the link formed from the API base; *tests/session-lifecycle.test.ts* the store.
+  Typecheck, build, 161 unit tests and 30 strict-CSP host checks pass. The packaged OIDC browser run on
+  Git and RDF4J invites an address, copies the link, accepts it as the invited account in another
+  browser, lands in Workspace, finds the link spent, shows the new member's address and sign-in,
+  revokes a second invitation and removes the member; preview archive `0.1.1-staging.20261210.6`
+  (SHA-256 `2ab9e502a39cdf175cb82ede27b3d3f57f28b3a0ddee9fdb5fbf64b728b8a678`). The source OIDC run
+  passes. Deployed to staging on 2026-12-10 with the platform's invitations server; the signed-in
+  check there is by hand: see the [task](../../tasks/members-and-access/tasks.md).
+- [x] 2026-12-10, an account made administrator while its workspace is open gets **Members and
+  access** when its access is next read, without reloading (Req 14.4, WD-69). The member API names
+  the workspace from the latest access read. *tests/platform-session.test.ts* fails on the earlier
+  attach-once API and passes now; *tests/session-lifecycle.test.ts* checks the store with no reopen.
+  The packaged OIDC browser run promotes the editor while its Workspace is open: opening Review
+  brings Administration and the member list, and restoring the role takes them away. Passed on Git
+  and RDF4J with preview archive `0.1.1-staging.20261210.5` (SHA-256
+  `010033d8f16d9e8c7fa897c75ff348162f3e813d60213cd3479c2fbd81b543c2`) on staging's hosted JAR; the
+  source OIDC run passes too. The member form's fields are named by their labels alone, with their
+  help and effect as descriptions. Typecheck, build, 159 unit tests and 30 strict-CSP host checks
+  pass. Deployed to staging on 2026-12-10 (Workspace archive only).
+- [x] 2026-12-10, access per model in **Members and access** (Req 14.4, WD-69). The form offers one
+  choice per model: not set, no access, read, or read and change; the four graph grants are written
+  together. A partial grant made by the operator is named and kept. *tests/workspace-members.test.ts*
+  checks the levels and the kept grant. The packaged OIDC browser run revokes and restores a
+  viewer's access through the one choice.
+- [ ] Recorded 2026-12-10, not started, to decide: access narrower than a model, by view, by element
+  type or by element (its owner). PD-11 authorizes per workspace and graph scope and rules out a
+  decision per element; a narrower rule needs a platform decision first.
+- [x] 2026-12-10, branch and Git controls (Req 9.10, WD-70). *New branch* in the bar starts a branch
+  at the open version. Review has a **Git** panel for a model bound to Git: the state of the
+  published and the working branch, where to open the model in a modeller, *Publish to Git* and
+  *Submit Git changes for review*. *tests/platform-git.test.ts* checks the status validation,
+  *tests/platform-session.test.ts* the requests, the receipt check and the cases without controls,
+  and *tests/session-lifecycle.test.ts* the store. Typecheck, build, 158 unit tests and 30
+  strict-CSP host checks pass. The platform's two-tool browser run on Git and RDF4J clicks *New
+  branch*, *Publish to Git* and *Submit Git changes for review* in the preview archive
+  `0.1.1-staging.20261210.4` (SHA-256
+  `0cc5037062ad99b351d6e1262c93b6b61ca289098ba3dbe48f01d89588c988bf`); the packaged OIDC browser
+  run passes with it. Deployed to staging on 2026-12-10; the round trip there is by hand: see the
+  [task](../../tasks/staging-round-trip/tasks.md).
+
 - [x] 2026-12-10, select open and previous reviews on the active branch and manage the hosted
   workspace's review policy (Req 9.9, WD-68). New reviews can carry a title. The packaged OIDC
   browser run on Git and RDF4J used separate accounts to submit, select, publish and reopen a
@@ -1045,6 +1121,36 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
   server restart. Unsupported plans remain in Review with instructions to edit a branch and preview again.
   Typecheck, build, 131 unit tests, 29 CSP host checks, 57 interoperability checks against the
   released la-gram and Studio builds, the bearer `test:platform` on both stores, and mock freshness pass.
+- [x] 2026-12-11, a version pinned to an extension the platform stores opens (Req 2.3, WD-73). The platform
+  asset source reads the version's bundle through the session source, checks the index as the platform's
+  model codec does, recomputes the pin and hands the extension's documents to the kernel, each against its
+  SHA-256. Everything else comes from the page's bundled set. `tests/platform-assets.test.ts` covers the
+  bundled pin, an extension pin, a pin that does not match (index, identifier, bundled set, entries), each
+  invalid index, each refused document and a source that names no reader; removing any of its twelve rules
+  fails a test. `tests/platform-session.test.ts` covers the two requests and their credentials, a malformed
+  digest, a refusal kept as lost access, and a bearer host, which names no reader.
+- [x] 2026-12-11, Review names a concept of several types by its most specific type, and each field by the
+  form of one of its types (Req 9.4, WD-74). Found by the hosted run below: the element has the extension's
+  type beside its ArchiMate type and appeared under whichever came first, with the extension's field named
+  by its IRI. `tests/review-presentation.test.ts` fails without either half of the fix.
+- [x] 2026-12-11, the platform's packaged delivery run opens a model on an extension generated by the
+  released engine, on Git and RDF4J (`scripts/extension-field-checks.mjs`, with `STUDIO_ENGINE`). Each
+  browser reads the index and every document of the pinned bundle through its session. The fact sheet
+  names the type, the group and the field as the extension does. The diagram preview and the staged
+  la-gram editor draw the element with the extension's notation. A draft without the required field has a
+  violation that leads back to the field; with another value it has none. The platform validates the
+  submission against the extension, the curator's Review names the type, the field and both values, the
+  published version keeps the pin, and a viewer's refresh shows the new value.
+  `make qualify-workspace-delivery` passed with a local preview archive of the working tree
+  (`0.1.1-staging.20261211.3`, SHA-256 `0fd356c3da5a7bddfb77dce1ed83dd44515c0ea46157928b8220f7a334820036`)
+  and the hosted application started from the current classes. Typecheck, build, 184 unit tests, the
+  30 host checks and the bearer `test:platform` on both stores pass. Deployed to staging on 2026-12-11 in
+  preview `0.1.1-staging.20261211.7`; staging's model is on the bundled metamodel, so nothing there reads
+  a stored bundle yet.
+- [ ] Recorded (2026-12-11), not started: a hosted review lists the platform's validation findings by
+  severity alone when the host hides contact details, so a reviewer reads "Info" three times and not what
+  each finding says. The message is held back with the contact details (WD-42), though most messages name
+  none. Seen in the pictures of the adoption run; it is older than that work.
 - [ ] Qualify pinned Workspace delivery and the hosted two-client publication journey. Versioned
   metamodel asset serving is tracked with W08/F05. The signed-in proof uses host-provided bundled assets
   and a signed test issuer.
@@ -1108,7 +1214,14 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
   The browser verifies the core and ArchiMate relationship-end multiplicities in both packages and
   compares the preview with the standalone canvas. The stage still preserves the exact RDF on apply.
   See [the archive pins](../../tasks/local-lifecycle-roadmap/tasks.md#archive-alignment-on-2026-11-29).
-- [ ] Qualify hosted persistence after W05 supplies the versioned source.
+- [x] Qualify hosted persistence after W05 supplies the versioned source (Req 13.2, 13.3). On 2026-12-10
+  a diagram created from two Inventory rows and a move made in the staged editor are submitted, reviewed
+  and published on Git and RDF4J, and a reader's refresh draws the new diagram where its author saw it
+  (`scripts/view-creation-checks.mjs`, `scripts/review-diagram-checks.mjs`, in `npm run test:platform`
+  and in the platform's `make qualify-workspace-delivery`). In the platform's
+  `make qualify-hosted-two-tool` the released la-gram `0.6.0` pulls the merged version from Git and draws
+  both shapes where the preview draws them. No product change was needed.
+  [Evidence](../../tasks/hosted-phase-c/tasks.md)
 
 ## W07 Reports and spreadsheets
 
@@ -1187,6 +1300,28 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
 - [x] Verify local definitions on 2026-11-29. A fresh offline install passes typecheck, production build,
   102 unit tests, 27 strict-CSP host checks and 55 interoperability checks. The standalone demo, an
   existing-format inventory record, mock freshness and strict platform docs pass.
+- [x] Share report definitions with the members of a hosted model (Req 12.15, WD-72; 2026-12-11). Reports
+  lists the model's shared definitions under the private ones. **Share report** adds a selected private
+  definition under its name, **Open shared report** restores one under the rule of a private definition,
+  and **Remove shared report** removes one in two steps for its author or for a member who manages the
+  list. A record of a kind or with a setting this version does not read is listed and not opened.
+  *shared-reports.test* (the strict reader of a record and of the platform's list, the refusals, who
+  removes), *platform-session.test* (the requests with the list revision and the CSRF header, the echo of
+  what was shared, no list under a host limit, a bearer host or a graph scope), *session-lifecycle.test*
+  (a change repeated once against a list changed elsewhere, each refusal with the list and the access read
+  again, a change still in flight when another version opens), *shared-reports-panel.test* (both regions on
+  the real store: opening, the two-step removal, sharing and its refusals, and that reading the access
+  with the list starts no second read). The steps on the screens are `scripts/shared-report-checks.mjs`.
+- [x] Verify shared definitions on 2026-12-11. Typecheck, build and 176 unit tests pass. The platform's
+  packaged delivery run takes the steps on Git and RDF4J with a local preview archive of this tree
+  (`0.1.1-staging.20261211.1`, built before the last comment edits): an editor shares "Which elements
+  appear in no view?", a viewer on the published version opens and runs it with no rows and is offered
+  neither sharing nor removal, a curator removes it, and the viewer's list is empty after a reload.
+  Deployed to staging on 2026-12-11 in preview `0.1.1-staging.20261211.7`, with the platform's routes for
+  the list. [Task](../../tasks/hosted-phase-c/tasks.md).
+- [ ] Recorded 2026-12-11, not started: a shared definition is tied to the digest of the asset set it was
+  made with, as a private one is. After a model adopts another asset set, earlier definitions open only on
+  versions pinned to the earlier set. To decide with hosted metamodel authoring.
 - [x] Qualify the bundled interface-flow questions on the shared `2001d3a8…` kernel archive.
   Both apps run the installed ArchiMate 4.0 and 3.2 assets and return matching directed bindings.
 - [x] Qualify the R01 packages installed from the registry after release approval. 2026-12-06: the view
@@ -1206,8 +1341,15 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
   suites qualify SVG and PNG for all six report types and preserve the current data, privacy and plot
   geometry. The workspace and Portal consume the same report-view `0.1.1` candidate.
   [Archive and browser evidence](../../tasks/local-report-images/tasks.md)
-- [ ] Shared report definitions and versioned runs through the platform catalog and W05.
-  Publish reviewed import change sets through W05 (Req 6.6, 12).
+- [x] Publish reviewed import change sets through W05 (Req 6.6, 9.4). On 2026-12-10 a CSV import of two
+  names is previewed in Inventory, submitted, shown in Review value by value and published on Git and
+  RDF4J (`scripts/spreadsheet-import-checks.mjs`, in the same two runs).
+- [x] Run reports on the version a hosted session has open (Req 12.2, 12.13). A reader's questions answer
+  from the seed while the head has moved, and its private definition answers from the published version
+  after the refresh (`scripts/report-version-checks.mjs`, in the same two runs).
+  [Evidence](../../tasks/hosted-phase-c/tasks.md)
+- [ ] Shared report definitions and versioned runs through the platform catalog and W05 (Req 12.2).
+  To decide: [where shared definitions are kept](../../tasks/hosted-phase-c/design.md#shared-report-definitions).
 
 ## W08 Administration
 
@@ -1218,8 +1360,68 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
   the other's edit byte for byte (A2–A4, Req 14).
 - [x] Workspace typecheck, build, 102 unit tests, 28 strict-CSP host checks and 56 browser interoperability
   checks pass. See the [local Phase C evidence](../../tasks/phase-c-administration/tasks.md).
+- [x] Administration lists the metamodel sets a hosted workspace published and publishes a generated one
+  (Req 14.5, WD-75, 2026-12-11). The kernel's index of uploaded files names each document and the
+  metamodels the files declare; the section shows the address of the set and of each document and what
+  stands in the way, and sends the files as they are once the administrator has confirmed that anyone may
+  read them. The platform's answers are checked, and the stored set has to be the one sent. *metamodel-sets.test*
+  (the reader on a generated set, each problem, the limits, the list and refusal readers),
+  *metamodel-sets-panel.test* (the list and its mark, the draft, the confirmation, each outcome, the
+  section in Administration) and *platform-session.test* (the requests, the CSRF header, the stored set
+  compared with what was sent, no sets under a host's access limit). Thirteen changes that each remove one
+  of these behaviours make a test fail.
+- [x] The packaged delivery run publishes a set from Administration on a hosted platform
+  (`scripts/metamodel-set-checks.mjs`, loaded by the platform's `make qualify-workspace-delivery` with
+  `STUDIO_ENGINE`): files without a manifest are told and not offered; a set without its shapes is sent and
+  the platform's reason is shown; the complete set is published after the confirmation; the same files
+  answer the stored set; other documents for the address are refused. A build that offers **Publish**
+  without the confirmation fails the run. Evidence in the [task](../../tasks/hosted-phase-c/tasks.md).
+- [x] An account the platform lets adopt puts the open model on a published set (Req 14.6, WD-76,
+  2026-12-11). **Adopt** in Administration opens a draft of the branch's current version on the set, read
+  through the session and checked against the set's pin, with the set's metamodels declared as the
+  draft's first change. Review changes says that the draft adopts the set; the change set names it; a
+  review of an adoption says what publishing it does. The draft ends with the version that replaces it,
+  after a discard, a ready submission or a direct publication, and stays when that version does not open
+  or the draft was edited meanwhile. *editor-session.test* (the declaration: once, by the kernel's
+  statement, outside the history, nothing for a set that does not load or for a projection),
+  *platform-session.test* (the right, the offer, the reader's routes and pin, the change set with and
+  without the set, a review's set), *session-lifecycle.test* (the draft on a real editor over a generated
+  set: discard, recovery, submission held back and ready, direct publication and its refusal, each
+  refusal of the set), *metamodel-sets-panel.test* (the column, **Adopt** and when it waits, the mark, each
+  outcome) and *review-adoption.test* (the two notices, named and unnamed, and no list request for a plain
+  review). Sixty-six changes that each remove one of these rules make a named test fail.
+- [x] The packaged delivery run puts a model of each store on the published set and then uses it
+  (2026-12-11; `scripts/metamodel-set-checks.mjs` and `scripts/extension-field-checks.mjs`, loaded by the
+  platform's `make qualify-workspace-delivery` with `STUDIO_ENGINE`). An administrator adopts the set on a
+  model that is on the bundled metamodel, submits the draft, and a curator publishes it: both then have
+  the version open on the set. Inventory offers the set's type under the set's name; an element of it has
+  a violation until it has the field the set requires; the curator's review names the type and the field
+  as the set does; the version published from it keeps the pin, and a viewer sees the element as the set
+  describes it. Evidence in the [task](../../tasks/hosted-phase-c/tasks.md).
+- [x] The set in both tools (2026-12-11; the platform's `make qualify-hosted-two-tool` with `STUDIO_ENGINE`,
+  which loads `scripts/metamodel-set-checks.mjs` and `scripts/extension-field-checks.mjs`). On Git and
+  RDF4J, after the merge of that run, an administrator publishes the set and puts the model on it, and Git
+  is delivered that version. The released la-gram reads the set's documents at their addresses and writes
+  the delivered file byte for byte. The workspace then adds an element of the set's type with its required
+  field; la-gram shows the field under the set's name with that value, changes it and saves to Git; the
+  workspace's Git panel submits the commit; Review names the field as the set does, and the published
+  version is la-gram's file on the same pin. A viewer's workspace shows la-gram's value after a refresh.
+  This is the last line of the Phase C exit on a hosted model. Evidence in the
+  [task](../../tasks/hosted-phase-c/tasks.md).
+- [x] Fixed with it (2026-12-11), each with a test that fails without the fix. A kept draft was recovered
+  over the state the session had added to the editor since it opened (*editor-session.test*). Members and
+  the sets list stayed blank after the open model changed, by a branch, a newer version or a draft: both
+  sections now read their lists for each model the session opens (*metamodel-sets-panel.test*).
 - [ ] Qualify hosted administration of extensions, tag groups and roles, and reload the versioned assets
-  in both tools (W05/F05, Req 14.2–14.3). The owner deferred server implementation.
+  in both tools (W05/F05, Req 14.2–14.3). Started on 2026-12-10 as part 3 of
+  [hosted Phase C](../../tasks/hosted-phase-c/tasks.md). A hosted model on a stored extension opens and is
+  edited since 2026-12-11 (W05, WD-73); a generated set is published from Administration and answered by
+  IRI, and a model is put on a published set by a reviewed change, since the same day. The released la-gram
+  loads a published set by IRI, and both tools work on a field of it, in the two-tool run of that day.
+  Open: a later set for a model that has one, and the authoring screens. `la-gram-git` does not load a
+  published set yet: to agree with la-gram ([task](../../tasks/hosted-phase-c/tasks.md)). Deployed to
+  staging on 2026-12-11 in preview `0.1.1-staging.20261211.7`, with sets off: the platform there has no
+  public origin, so Metamodel sets lists none and offers neither publishing nor adoption.
 
 ## W09 Live collaboration
 
@@ -1238,6 +1440,13 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
 - **Staged editing** uses a same-origin la-gram bundle. The session's native history lasts while the editor is
   open. Applying a change adds one workspace undo entry for every view kind.
 - **Shared versions and live drafts** are tracked under W05 and W09. The local editor exchanges RDF files.
+- **Metamodel sets are published from exported files.** Authoring an extension in Administration is open
+  (W08). An address of a set holds one set.
+- **A model takes one metamodel set, once.** A model on a set is offered no other set and no way back to
+  the bundled metamodel. **Adopt** is in Administration, which opens for administrators, though the
+  platform lets any account adopt that drafts and writes the whole model. Until an adoption is published, a
+  reviewer sees terms of the set by their addresses. A kept draft of an adoption is offered for recovery
+  only after the same set is adopted again on the same version.
 - **Vue hosts can use the plugin.** The standalone element bundle brings its own Vue for hosts without a build step.
 - **Text is English only** (WD-10).
 
@@ -1258,6 +1467,60 @@ Owners and exit criteria are in `plan.md`. See current evidence above.
   [VoiceOver table navigation](https://support.apple.com/en-mide/guide/voiceover/vo27958/10/mac/27).
 
 ## Change log
+
+- **2026-12-11. A published metamodel set in both tools, qualified (W08).** No change to what the
+  workspace does. The platform's hosted two-tool run now ends on a published set, on Git and RDF4J: the
+  released la-gram reads the set's documents at their addresses and writes the delivered file byte for
+  byte, the workspace adds an element with the field the set requires, la-gram changes the value through
+  Git, the workspace submits the commit, and Review names the field as the set does. The published version
+  is la-gram's file on the same pin.
+
+- **2026-12-11. A model takes a published metamodel set (W08, WD-76, Req 14.6).** Beside each set in
+  Administration, **Adopt** opens a draft of the open model on that set, for an account the platform lets
+  adopt, on a model that is on the bundled metamodel. The draft declares the set's metamodels and is
+  submitted under Review changes like any draft; the review says that the change puts the model on the
+  set, and the model is on it once the change is published. Discarding the draft ends the adoption. Two
+  defects found on the way are fixed: a kept draft is recovered without the session's later state, and
+  Members and Metamodel sets read their lists again for each model the session opens.
+
+- **2026-12-11. Metamodel sets in Administration (W08, WD-75, Req 14.5).** On a hosted platform that keeps
+  metamodel sets, Administration lists the sets the workspace published, with a mark on the one the open
+  version uses. An administrator publishes the Turtle files of a generated set: the section shows the
+  metamodels the files declare, the address of the set and of each document, and what stands in the way,
+  and sends the files after the administrator confirms that anyone may read the documents. The platform's
+  reason for a refusal is shown. Publishing a set changes no model.
+
+- **2026-12-11. A hosted model on a stored extension (W05, WD-73, WD-74, Req 2.3, 9.4).** A version pinned
+  to an extension of the metamodel that the platform stores opens in the hosted workspace. The extension's
+  documents are read for that version through the session and checked against the version's pin. The fact
+  sheet, forms, validation, diagrams, the staged la-gram editor and Review use the extension as they do
+  with local files. Review names an element of several types by its most specific type, as the inventory
+  does, and names each field by the form of one of its types.
+
+- **2026-12-11. Shared report definitions on a hosted model (W07, WD-72, Req 12.15).** The members who
+  read a whole model share report definitions for it. Reports lists them under the private ones; an
+  editor shares a saved definition with **Share report**, any of those members opens it, and its author or
+  a curator removes it. The platform keeps the list and decides each request.
+
+- **2026-12-10. Hosted diagrams, import and reports qualified (W06, W07).** No change to what the
+  workspace does: a hosted session edits the same draft a local file gets. The platform suite and the
+  platform's hosted runs now publish a diagram made from Inventory rows and a reviewed CSV import through
+  review on Git and RDF4J, la-gram draws that diagram as the preview does, and reports answer from the
+  version a session has open.
+
+- **2026-12-10. Invitations by e-mail address (W05, WD-71, Req 14.4).** An administrator invites an
+  address with a role and access per model, copies the link to send, and revokes a pending invitation.
+  Members are shown by their verified address and last sign-in. The invitee accepts on the platform's
+  own page after signing in with the invited address.
+
+- **2026-12-10. Members and access follows the account's current access (W05, WD-69).** An account
+  made administrator, or relieved of it, while its workspace is open gains or loses the section at the
+  next read of its access, without reloading the page.
+
+- **2026-12-10. Branch and Git controls; access per model (W05, WD-70, WD-69).** A member starts a
+  branch from the bar. Review shows a bound model's Git branches and offers *Publish to Git* and
+  *Submit Git changes for review*, so a round trip through a modeller needs no request made by hand.
+  Members and access offers one access choice per model in place of a table of graphs.
 
 - **2026-12-10. Select branch reviews and configure optional publication (W05, WD-68).** The Review
   screen lists open and previous reviews. Curators can reopen a published diagram and compare the two
