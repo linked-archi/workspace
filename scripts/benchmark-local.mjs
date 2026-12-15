@@ -416,21 +416,23 @@ try {
   const textFilter = workspace.locator('.law-filters input[type=search]');
   const types = [];
   const searches = [];
-  const applicationResults = `${fixture.applications} results`;
-  const actorResults = `${fixture.actors} results`;
-  const combinedResults = `${fixture.applications + fixture.actors} results`;
+  // A filtered list also names the model's total (`inventory.filteredResults`).
+  const filtered = shown => `${shown} of ${count} results`;
+  const applicationResults = filtered(fixture.applications);
+  const actorResults = filtered(fixture.actors);
+  const combinedResults = filtered(fixture.applications + fixture.actors);
   for (let run = 0; run < 5; run++) {
     types.push(await updateFilter(typeFilter, { checked: true, event: 'change', expected: applicationResults }));
     await updateFilter(typeFilter, { checked: false, event: 'change', expected: '10000 results' });
-    searches.push(await updateFilter(textFilter, { value: 'Zahlungsdienst 0732', event: 'input', expected: '1 results' }));
+    searches.push(await updateFilter(textFilter, { value: 'Zahlungsdienst 0732', event: 'input', expected: filtered(1) }));
     assert.equal(await workspace.locator('tbody a').textContent(), 'Payments 0732');
     await updateFilter(textFilter, { value: '', event: 'input', expected: '10000 results' });
   }
   await updateFilter(typeFilter, { checked: true, event: 'change', expected: applicationResults });
   await updateFilter(actorFilter, { checked: true, event: 'change', expected: combinedResults });
-  await updateFilter(textFilter, { value: 'Zahlungsdienst 0732', event: 'input', expected: '1 results' });
+  await updateFilter(textFilter, { value: 'Zahlungsdienst 0732', event: 'input', expected: filtered(1) });
   assert.equal(await workspace.locator('tbody a').textContent(), 'Payments 0732');
-  await updateFilter(typeFilter, { checked: false, event: 'change', expected: '0 results' });
+  await updateFilter(typeFilter, { checked: false, event: 'change', expected: filtered(0) });
   assert.equal(await workspace.locator('tbody a').count(), 0);
   await updateFilter(textFilter, { value: '', event: 'input', expected: actorResults });
   await updateFilter(actorFilter, { checked: false, event: 'change', expected: '10000 results' });
