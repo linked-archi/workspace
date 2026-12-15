@@ -128,17 +128,27 @@ it('lists the model\'s shared reports and opens one under the rule of a private 
   await nextTick();
   expect(said()).toEqual({ status: [], alert: ['This definition uses a question, field, or selection that is unavailable in the open model.'] });
 
-  // A record this version cannot read, and one made with another asset set, are listed and not opened.
+  // A record this version cannot read is listed and not opened.
   const opened = restore.mock.calls.length;
   await choose(UNREAD.id);
   button('Open shared report')!.click();
   await nextTick();
   expect(said().alert).toEqual(['This version of the workspace cannot read this shared definition.']);
+  expect(restore).toHaveBeenCalledTimes(opened);
+
+  // One made with other assets, such as the bundled set of an earlier kernel, opens where its settings still
+  // apply, and says that the metamodel has changed (WD-79). Where they do not, it says which of the two it is.
   await choose(EARLIER.id);
   button('Open shared report')!.click();
   await nextTick();
-  expect(said().alert).toEqual(['Open the model with the metamodel assets used by this definition.']);
-  expect(restore).toHaveBeenCalledTimes(opened);
+  expect(restore).toHaveBeenLastCalledWith(EARLIER.definition);
+  expect(said()).toEqual({ status: ['Opened Earlier asset set. The metamodel has changed since this definition was saved.'], alert: [] });
+  restore.mockReturnValueOnce(false);
+  button('Open shared report')!.click();
+  await nextTick();
+  expect(said()).toEqual({ status: [], alert: [
+    'This definition was made with another metamodel, and its question, a field, or a selection is unavailable in the open model.',
+  ] });
 
   // A viewer removes nothing, and reads the list again when asked.
   for (const report of [OWN, QUESTION]) {
@@ -230,6 +240,36 @@ it('shares a private definition under its name, where the account may (Req 12.15
     await settle();
     expect(said()).toEqual({ status: [], alert: [message] });
   }
+});
+
+it('opens a private definition made with other assets where its settings still apply (Req 12.13, WD-79)', async () => {
+  const restore = vi.fn(() => true);
+  // Kept with the digest of other assets than the open model's: the bundled set of an earlier kernel, for one.
+  const kept: SavedReport = { id: 'private-1', name: 'Roadmap for the board', assets: 'd'.repeat(64), definition: ROADMAP };
+  const current: SavedReport = { id: 'private-2', name: 'Roadmap today', assets: ASSETS, definition: ROADMAP };
+  const { button, choose, said } = await hosted({ add: false, manage: false }, SavedReports, { restore }, [kept, current]);
+
+  await choose(kept.id);
+  button('Open report')!.click();
+  await nextTick();
+  expect(restore).toHaveBeenLastCalledWith(ROADMAP);
+  expect(said()).toEqual({ status: ['Opened Roadmap for the board. The metamodel has changed since this definition was saved.'], alert: [] });
+  restore.mockReturnValueOnce(false);
+  button('Open report')!.click();
+  await nextTick();
+  expect(said()).toEqual({ status: [], alert: [
+    'This definition was made with another metamodel, and its question, a field, or a selection is unavailable in the open model.',
+  ] });
+
+  // One made with the open model's assets says nothing of the metamodel, opened or not.
+  await choose(current.id);
+  button('Open report')!.click();
+  await nextTick();
+  expect(said()).toEqual({ status: ['Opened Roadmap today.'], alert: [] });
+  restore.mockReturnValueOnce(false);
+  button('Open report')!.click();
+  await nextTick();
+  expect(said()).toEqual({ status: [], alert: ['This definition uses a question, field, or selection that is unavailable in the open model.'] });
 });
 
 it('offers no sharing to an account that only reads the shared list', async () => {

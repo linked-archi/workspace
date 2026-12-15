@@ -49,11 +49,13 @@ function open() {
   const report = selected.value;
   if (!report || busy.value) return;
   clear();
-  // The same rule as for a private definition (Req 12.13): the asset set it was made with, and settings that still apply.
+  // The same rule as for a private definition (Req 12.13): settings that still apply, also on other assets than
+  // those it was made with, which is then said.
+  const changed = report.assets !== session.savedReportScope?.assets;
   if (!report.definition) error.value = t('reports.sharedUnreadable');
-  else if (report.assets !== session.savedReportScope?.assets) error.value = t('reports.savedAssetsChanged');
-  else if (!props.restore(report.definition)) error.value = t('reports.savedUnavailable');
-  else status.value = t(report.definition.kind === 'question' ? 'reports.savedQuestionOpened' : 'reports.savedOpened', { name: report.name });
+  else if (!props.restore(report.definition)) error.value = t(changed ? 'reports.savedAssetsChanged' : 'reports.savedUnavailable');
+  else status.value = t(report.definition.kind === 'question' ? 'reports.savedQuestionOpened' : 'reports.savedOpened', { name: report.name })
+    + (changed ? ` ${t('reports.savedMetamodelChanged')}` : '');
 }
 
 async function remove() {

@@ -37,10 +37,10 @@ function bundledDigest(files: ReadonlyMap<string, Uint8Array> = bundledFiles): s
   return sha([...files.keys()].sort().map(path => `${path}\t${sha(files.get(path)!)}\n`).join(''));
 }
 
-/** The pin as the platform's model codec computes it for a sealed bundle. */
-function bundlePin(index: Uint8Array, listed: readonly Entry[] = entries, id = BUNDLE, bundled = bundledDigest()): string {
+/** The pin as the platform's model codec computes it for a sealed bundle: over the bundle, not the bundled set beside it. */
+function bundlePin(index: Uint8Array, listed: readonly Entry[] = entries, id = BUNDLE): string {
   const lines = listed.map(entry => `${entry.iri}\t${entry.path}\t${entry.sha256}\n`).sort().join('');
-  return sha(['linked-archi.model-assets/v1', id, bundled, sha(index), lines].join('\n'));
+  return sha(['linked-archi.model-assets/v2', id, sha(index), lines].join('\n'));
 }
 
 function indexOf(listed: readonly unknown[]): Uint8Array {
@@ -71,8 +71,10 @@ function serve(files: ReadonlyMap<string, Uint8Array> = bundledFiles) {
   return fetcher;
 }
 
-const open = (pin: { id: string; sha256: string }, extension?: PinnedBundleReader) =>
-  makePlatformAssetSource(pin, { assetManifestUrl: MANIFEST, assetBase: BASE, ...(extension ? { extension } : {}) });
+const open = (pin: { id: string; sha256: string }, extension?: PinnedBundleReader, earlier?: readonly string[]) =>
+  makePlatformAssetSource(pin, {
+    assetManifestUrl: MANIFEST, assetBase: BASE, ...(extension ? { extension } : {}), ...(earlier ? { earlier } : {}),
+  });
 
 beforeEach(() => { vi.stubGlobal('location', new URL(BASE)); });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -132,19 +134,49 @@ describe('the pinned assets of a platform version (Req 2.3)', () => {
     const pin = bundlePin(index);
     const mismatch = 'The metamodel bundle "extension-1" does not match the pin of this version.';
 
-    // The same documents under an index stored with other bytes, under another name, or beside another bundled set.
+    // The same documents under an index stored with other bytes, or under another name.
     await expect(open({ id: BUNDLE, sha256: pin }, reader(encode(new TextDecoder().decode(index) + '\n')))).rejects.toThrow(mismatch);
     await expect(open({ id: 'extension-2', sha256: pin }, reader(index))).rejects
       .toThrow('The metamodel bundle "extension-2" does not match the pin of this version.');
-    serve(new Map([...bundledFiles, [CORE.path, encode('# Another core ontology\n')]]));
-    await expect(open({ id: BUNDLE, sha256: pin }, reader(index))).rejects.toThrow(mismatch);
-    serve();
 
     // An index that lists another document, or the same ones differently.
     const changed = [entries[0], { ...entries[1], sha256: sha('other shapes') }];
     await expect(open({ id: BUNDLE, sha256: pin }, reader(indexOf(changed)))).rejects.toThrow(mismatch);
     await expect(open({ id: BUNDLE, sha256: bundlePin(indexOf(changed)) }, reader(indexOf(changed)))).rejects.toThrow(mismatch);
     expect((await open({ id: BUNDLE, sha256: bundlePin(indexOf(changed), changed) }, reader(indexOf(changed)))).kind).toBe('chain');
+  });
+
+  it('opens a bundle under the same pin beside the bundled set of another kernel (WD-78)', async () => {
+    const index = indexOf(entries);
+    const pin = bundlePin(index);
+    serve(new Map([...bundledFiles, [CORE.path, encode('# The core ontology of a later kernel\n')]]));
+    const source = await open({ id: BUNDLE, sha256: pin }, reader(index));
+
+    expect(source.kind).toBe('chain');
+    expect((await source.fetch(EXTENSION + 'onto#'))?.location).toBe('extension-onto.ttl');
+    expect((await source.fetch(CORE.ontologyIri))?.text).toBe('# The core ontology of a later kernel\n');
+  });
+
+  it('opens a version pinned to an earlier bundled set the host names, on the set of the page (WD-77)', async () => {
+    const earlier = bundledDigest(new Map([...bundledFiles, [CORE.path, encode('# The core ontology of an earlier kernel\n')]]));
+    const refused = 'The metamodel manifest does not match the pinned bundle "la-gram-bundled".';
+    serve();
+    const stored = reader(indexOf(entries));
+    const source = await open({ id: 'la-gram-bundled', sha256: earlier }, stored, [sha('another earlier set'), earlier]);
+
+    expect(source.kind).toBe('bundled');
+    expect((await source.fetch(CORE.ontologyIri))?.text).toBe('# The core ontology\n');
+    expect(await source.fetch(EXTENSION + 'onto#')).toBeNull();
+    expect(stored.index).not.toHaveBeenCalled();
+
+    // A digest the host does not name is another set: not named at all, or a host that names other ones.
+    await expect(open({ id: 'la-gram-bundled', sha256: earlier }, stored)).rejects.toThrow(refused);
+    await expect(open({ id: 'la-gram-bundled', sha256: earlier }, stored, [sha('another earlier set')])).rejects.toThrow(refused);
+    // What the host names are bundled sets. A bundle of a version's own is still read and checked against its pin.
+    await expect(open({ id: BUNDLE, sha256: earlier }, undefined, [earlier])).rejects
+      .toThrow('The metamodel manifest does not match the pinned bundle "extension-1".');
+    await expect(open({ id: BUNDLE, sha256: earlier }, reader(indexOf(entries)), [earlier])).rejects
+      .toThrow('The metamodel bundle "extension-1" does not match the pin of this version.');
   });
 
   it('reads no index the platform codec would refuse', async () => {

@@ -1,8 +1,7 @@
 # Embedding the workspace
 
 How a host page or application puts the workspace in: the element, its configuration, attributes and events, routing,
-theming and the Content Security Policy it needs. The requirements behind each are Req 1–2 and 16 in
-`.agents/specs/workspace/requirements.md`.
+theming and the Content Security Policy it needs.
 
 The host can choose the local RDF source, a configured platform model, or a custom `ModelSource`.
 
@@ -103,6 +102,18 @@ workspace.config = {
     assetManifestUrl: '/pinned-metamodel/files.json',
   },
 };
+```
+
+A version opens on the metamodel assets it is pinned to: the workspace computes the digest of the set
+at `assetBase` and compares it with the version's pin. A host that reads versions pinned to the bundled
+set of an earlier kernel release with the set it serves names those earlier sets, each by its SHA-256,
+and such a version then opens on the host's set. The Linked.Archi Platform's own page gives this list.
+
+```js
+source: {
+  // …
+  earlierAssetDigests: ['<SHA-256 of an earlier bundled set>'],
+},
 ```
 
 The platform session cookie authenticates API calls. The source obtains the current CSRF header and

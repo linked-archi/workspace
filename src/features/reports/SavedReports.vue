@@ -84,9 +84,12 @@ function open() {
   if (!report || busy.value) return;
   status.value = '';
   error.value = '';
-  if (report.assets !== scope.value?.assets) error.value = t('reports.savedAssetsChanged');
-  else if (!props.restore(report.definition)) error.value = t('reports.savedUnavailable');
-  else status.value = t(report.definition.kind === 'question' ? 'reports.savedQuestionOpened' : 'reports.savedOpened', { name: report.name });
+  // A definition is kept with the digest of the assets it was made with. On other assets, such as the bundled set
+  // of a later kernel, it opens where its question, selections and properties still apply, and says so (Req 12.13, WD-79).
+  const changed = report.assets !== scope.value?.assets;
+  if (!props.restore(report.definition)) error.value = t(changed ? 'reports.savedAssetsChanged' : 'reports.savedUnavailable');
+  else status.value = t(report.definition.kind === 'question' ? 'reports.savedQuestionOpened' : 'reports.savedOpened', { name: report.name })
+    + (changed ? ` ${t('reports.savedMetamodelChanged')}` : '');
 }
 
 async function share() {

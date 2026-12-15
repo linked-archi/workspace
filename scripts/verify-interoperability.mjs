@@ -1355,7 +1355,15 @@ async function qualifyViewCreation(workspaceUrl, modellerUrl, original) {
     for (const node of placements) {
       await gram.locator('.djs-shape[data-element-id="' + node.object.value + '"]').waitFor();
     }
-    await gram.locator('.djs-connection[data-element-id="' + relationship + '"]').waitFor();
+    // la-gram outlines a line along itself, so a straight line between two shapes side by side has no height, and
+    // Playwright reads an element with an empty box as hidden. Drawn here means shown and of some length.
+    await gram.waitForFunction(iri => {
+      const group = document.querySelector('.djs-connection[data-element-id="' + iri + '"]');
+      if (!group) return false;
+      const style = getComputedStyle(group);
+      const box = group.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility === 'visible' && box.width + box.height > 0;
+    }, relationship);
     await gram.evaluate(iri => window.__LA_GRAM_APP__.session.openView(iri), matrix);
     await gram.locator('matrix-view:visible').waitFor();
     assert.equal(await gram.evaluate(() => window.__LA_GRAM_APP__.saveModel('trig').text), edited);
@@ -1727,7 +1735,7 @@ async function qualifyPortfolio(workspaceUrl, modellerUrl, original, extension) 
     await preset.selectOption({ label: presetName });
     await restore.click();
     await savedReports.getByRole('alert').filter({
-      hasText: 'Open the model with the metamodel assets used by this definition.',
+      hasText: 'This definition was made with another metamodel, and its question, a field, or a selection is unavailable in the open model.',
     }).waitFor();
     assert.equal(await table.count(), 0);
     console.log('ok    The Studio-authored portfolio restores saved axes, checks asset pins, follows the draft and preserves exact RDF in la-gram');

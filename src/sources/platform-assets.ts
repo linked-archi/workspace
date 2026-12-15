@@ -51,10 +51,11 @@ async function sha256(bytes: BufferSource): Promise<string> {
 
 /**
  * Read a bundle's index under the rules of the platform's model codec and compute the bundle's pin, which
- * covers the bundle's identifier, the digest of the bundled set, the index bytes and every entry. A tool that
- * computes another pin than the version's has been given another metamodel (Req 2.3).
+ * covers the bundle's identifier, the index bytes and every entry. A tool that computes another pin than the
+ * version's has been given another metamodel (Req 2.3). The pin does not cover the bundled set the bundle is
+ * loaded beside, so a kernel release leaves a published set its identifier (WD-78).
  */
-async function readBundle(id: string, bundled: string, index: ArrayBuffer) {
+async function readBundle(id: string, index: ArrayBuffer) {
   const invalid = () => new Error(`The index of the metamodel bundle "${id}" is invalid.`);
   if (index.byteLength > INDEX_BYTES) throw invalid();
   let manifest: unknown;
@@ -81,18 +82,22 @@ async function readBundle(id: string, bundled: string, index: ArrayBuffer) {
     entries.push(`${entry.iri}\t${entry.path}\t${entry.sha256}\n`);
   }
   const pin = await sha256(new TextEncoder().encode(
-    ['linked-archi.model-assets/v1', id, bundled, await sha256(index), entries.sort().join('')].join('\n')));
+    ['linked-archi.model-assets/v2', id, await sha256(index), entries.sort().join('')].join('\n')));
   return { pin, documents };
 }
 
 /**
  * Load the version's pinned assets through the kernel's bundled document registry (Req 2.3). A version pinned
- * to a bundle of its own also gets that bundle's documents, from a source that stores bundles.
+ * to a bundle of its own also gets that bundle's documents, from a source that stores bundles. A version
+ * pinned to the bundled set of an earlier kernel release opens on the page's set where the host names that
+ * earlier set in `earlier`: the host reads such a version with the set it has, and says so (WD-77).
  */
 export async function makePlatformAssetSource(
   pin: { id: string; sha256: string },
-  { assetManifestUrl, assetBase, signal, extension }:
-    { assetManifestUrl: string; assetBase: string; signal?: AbortSignal; extension?: PinnedBundleReader },
+  { assetManifestUrl, assetBase, signal, extension, earlier = [] }: {
+    assetManifestUrl: string; assetBase: string; signal?: AbortSignal; extension?: PinnedBundleReader;
+    earlier?: readonly string[];
+  },
 ): Promise<AssetSource> {
   if (!SHA256.test(pin.sha256)) throw new Error('The metamodel bundle pin has an invalid SHA-256 digest.');
   const manifestUrl = sameOriginUrl(assetManifestUrl);
@@ -118,11 +123,13 @@ export async function makePlatformAssetSource(
   const bundled = await sha256(new TextEncoder().encode(canonical));
 
   let documents: ReadonlyMap<string, BundleDocument> | undefined;
-  if (bundled !== pin.sha256) {
+  // The bundled set by another digest than the page's own is the set of an earlier kernel the host reads with this one.
+  const earlierSet = pin.id === BUNDLED_SET && bundled !== pin.sha256 && earlier.includes(pin.sha256);
+  if (bundled !== pin.sha256 && !earlierSet) {
     // Another pin than the page's own set: the bundle of this version, where the source stores bundles.
     if (!extension || pin.id === BUNDLED_SET || !BUNDLE_ID.test(pin.id))
       throw new Error(`The metamodel manifest does not match the pinned bundle "${pin.id}".`);
-    const bundle = await readBundle(pin.id, bundled, await extension.index());
+    const bundle = await readBundle(pin.id, await extension.index());
     if (bundle.pin !== pin.sha256) throw new Error(`The metamodel bundle "${pin.id}" does not match the pin of this version.`);
     documents = bundle.documents;
   }

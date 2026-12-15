@@ -347,6 +347,22 @@ describe('platform session transport', () => {
     } finally { await hosted.close(); }
   });
 
+  it('tells the asset source which earlier bundled sets the host reads with its own (Req 2.3, WD-77)', async () => {
+    const { source } = prepare();
+    const earlier = ['a'.repeat(64), 'b'.repeat(64)];
+    const named = await source({ earlierAssetDigests: earlier }).open(modelRef);
+    try {
+      expect(vi.mocked(makePlatformAssetSource).mock.calls.at(-1)![1].earlier).toEqual(earlier);
+    } finally { await named.close(); }
+    // A host that names none has one set, and a version pinned to another digest is refused as before.
+    const plain = await source().open(modelRef);
+    try {
+      expect(vi.mocked(makePlatformAssetSource).mock.calls.at(-1)![1].earlier).toEqual([]);
+    } finally { await plain.close(); }
+    for (const invalid of [['abc'], 'a'.repeat(64), [7], ['A'.repeat(64)], Array.from({ length: 65 }, () => 'a'.repeat(64))])
+      expect(() => source({ earlierAssetDigests: invalid as never })).toThrow('The earlier asset digests must be SHA-256 digests.');
+  });
+
   it('keeps bearer defaults and its explicit draft recovery key', async () => {
     const { source, fetcher, bearer } = prepare();
     const legacy = source({ authentication: undefined, access: 'publish' });

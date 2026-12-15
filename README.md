@@ -29,7 +29,8 @@ changes. Local drafts use the same presentation. A curator can publish the revie
 session can refresh to its version. The hosted source uses the platform's same-origin session and permissions. The host
 serves the version's pinned assets. A version pinned to an extension of the metamodel that the platform stores
 opens with that extension: the workspace reads its documents for that version from the platform, checks them
-against the version's pin, and shows the extension's types and fields like any others. Graph-scoped versions
+against the version's pin, and shows the extension's types and fields like any others. A version pinned to the
+bundled metamodels of an earlier kernel release opens on the host's own where the host says it reads them so. Graph-scoped versions
 with visible model metadata open for read-only inspection. Under **Administration → Review policy**, a workspace administrator can require a second
 reviewer, allow curators to publish their own reviewed changes, or make review optional. With optional
 review, inspect your draft and choose **Submit to branch** to publish your validated changes yourself.
@@ -134,8 +135,9 @@ In **Reports**, run a model question and follow a result's element or view IRI t
 and version shown on the image. The downloads use the current result and its filters.
 Use **Saved reports** to name and reopen a definition for the model. It restores the question,
 parameters and display choice, or the supplemental report's filter or axes. Choose **Run report**
-after opening a saved question. The current draft supplies the result and the saved metamodel
-assets must match. With a model the platform hosts, **Share report** adds a saved definition to the model's
+after opening a saved question. The current draft supplies the result. A definition opens when its
+question, fields and selections are still in the open model, and says so when the metamodel has changed
+since it was saved. With a model the platform hosts, **Share report** adds a saved definition to the model's
 **Shared reports**, where the other members who can open the model open it under the same rule.
 
 To try the capability map, open [the Acme capabilities RDF file](tests/fixtures/capability-report.ttl).
@@ -191,12 +193,10 @@ the result count or no-match message while focus stays in the search field. Esca
 **Administration** shows the model's declared metamodels, their versions, load status and asset digests.
 If required assets are missing, the model opens for inspection and the workspace offers the original RDF file.
 
-The [mock layouts](.agents/specs/workspace/ui/README.md) use the same shop fixture and remain the implementation
-reference. The local browser suite covers an extension authored in Studio alongside the pinned ArchiMate 4.0 base.
+The local browser suite covers an extension authored in Studio alongside the pinned ArchiMate 4.0 base.
 E1/A still requires scroll qualification and verification on the shared kernel release.
 Staged la-gram editing and reports use the local RDF draft. Hosted metamodel authoring, shared API/Git
 persistence and live collaboration remain open.
-See the [plan](.agents/specs/workspace/plan.md) and [executed checks](.agents/tasks/complete-workspace/tasks.md).
 
 The decisions behind the repository are in `docs/decisions.md` in the `linked-archi-platform` checkout.
 
@@ -212,11 +212,8 @@ The decisions behind the repository are in `docs/decisions.md` in the `linked-ar
 
 | To read | Where |
 |---|---|
-| What it does | [`.agents/specs/workspace/requirements.md`](.agents/specs/workspace/requirements.md) |
-| How it works | [`.agents/specs/workspace/design.md`](.agents/specs/workspace/design.md) |
-| What is built when | [`.agents/specs/workspace/plan.md`](.agents/specs/workspace/plan.md) and [`tasks.md`](.agents/specs/workspace/tasks.md) |
-| How it looks | [`.agents/specs/workspace/ui/`](.agents/specs/workspace/ui/README.md), with clickable mocks |
-| How to work on it | [`.agents/conventions.md`](.agents/conventions.md) |
+| How a host embeds it | [`docs/embedding.md`](docs/embedding.md) |
+| How to work on it | [`AGENTS.md`](AGENTS.md) |
 
 ## Develop
 
@@ -250,5 +247,5 @@ with the engine's output, and loads the exported assets into both tools.
 
 ## Licence
 
-linked-archi-workspace is licensed under the [Apache License, Version 2.0](LICENSE) (platform decision PD-04). The
-glyphs and example data in the UI mocks come from `linked-archi-meta`, under the licences they state ([NOTICE](NOTICE)).
+linked-archi-workspace is licensed under the [Apache License, Version 2.0](LICENSE) (platform decision PD-04);
+see [NOTICE](NOTICE).

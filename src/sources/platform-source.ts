@@ -156,6 +156,7 @@ export class PlatformModelSource implements ModelSource {
   private setWorkspace?: string;
   private readonly assetManifestUrl: string;
   private readonly assetBase: string;
+  private readonly earlierAssets: readonly string[];
   private readonly sessionUrl?: string;
   private readonly invitationBase?: string;
   private sessionIdentity?: string;
@@ -168,6 +169,10 @@ export class PlatformModelSource implements ModelSource {
     this.modelUrl = `${this.tenantUrl}/models/${opaqueId(config.modelId)}`;
     this.assetManifestUrl = appUrl(config.assetManifestUrl).href;
     this.assetBase = appUrl(config.assetBase, true).href;
+    const earlier: unknown = config.earlierAssetDigests ?? [];
+    if (!Array.isArray(earlier) || earlier.length > 64 || !earlier.every(digest => typeof digest === 'string' && SHA.test(digest)))
+      throw new Error('The earlier asset digests must be SHA-256 digests.');
+    this.earlierAssets = [...earlier];
     if (config.authentication === 'session') {
       this.sessionUrl = new URL('session', apiBase).href;
       this.invitationBase = invitationLinkBase(apiBase);
@@ -551,7 +556,7 @@ export class PlatformModelSource implements ModelSource {
       const [trig, assetSource] = await Promise.all([
         this.versionRdf(manifest, signal),
         makePlatformAssetSource(adopted ? { id: adopted.id, sha256: adopted.sha256 } : manifest.assetBundle, {
-          assetManifestUrl: this.assetManifestUrl, assetBase: this.assetBase, signal,
+          assetManifestUrl: this.assetManifestUrl, assetBase: this.assetBase, signal, earlier: this.earlierAssets,
           // The hosted platform stores the bundles its versions pin, and the sets its workspaces published.
           // A bearer host serves the bundled set only.
           ...(adopted ? { extension: this.publishedBundle(adopted.id, signal) }
