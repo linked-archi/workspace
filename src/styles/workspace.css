@@ -239,6 +239,7 @@
 .law-sets-names {margin:0;padding:0;list-style:none;}
 .law-sets-names li + li {margin-block-start:6px;}
 .law-sets-pinned {display:inline-block;margin-block-start:6px;padding:1px 8px;border:1px solid var(--law-accent);border-radius:var(--law-radius);font-size:11px;font-weight:600;}
+.law-sets-fails {display:inline-block;padding:1px 8px;border:1px solid var(--law-danger);border-radius:var(--law-radius);font-size:11px;font-weight:600;}
 .law-sets-form {border-top:1px solid var(--law-border);padding-block-start:16px;}
 .law-sets-form h3 {font-size:14px;margin:0;}
 .law-sets-form > label {max-width:36rem;}

@@ -638,8 +638,11 @@ async function adoptable(access: { adopt: boolean; directSave?: boolean } = { ad
     return { id: 'second' };
   });
   const sets = {
-    list: vi.fn(async (): Promise<PublishedSetList> => ({ publish: false, namespace: SET_BASE.replace('operations/1.0.0/', ''), sets: [set] })),
+    list: vi.fn(async (): Promise<PublishedSetList> => ({
+      publish: false, check: false, namespace: SET_BASE.replace('operations/1.0.0/', ''), sets: [set],
+    })),
     publish: vi.fn(),
+    check: vi.fn(),
   };
 
   async function open(adopted?: PublishedSet): Promise<OpenModel> {

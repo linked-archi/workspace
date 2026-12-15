@@ -9,7 +9,7 @@ import { resolveConfig } from '../src/config';
 import AdminScreen from '../src/features/admin/AdminScreen.vue';
 import MetamodelSetsPanel from '../src/features/admin/MetamodelSetsPanel.vue';
 import { createTranslator } from '../src/i18n';
-import type { PublishedSet, PublishedSetList, SetDocument } from '../src/sources/metamodel-sets';
+import type { PublishedSet, PublishedSetList, SetCheck, SetDocument } from '../src/sources/metamodel-sets';
 import type { ModelRef, OpenModel } from '../src/sources/model-source';
 import type { MemberDirectory } from '../src/sources/workspace-members';
 import { createStubSource } from '../src/sources/stub-source';
@@ -62,20 +62,25 @@ const DIRECTORY: MemberDirectory = { revision: 'a'.repeat(64), models: [], membe
  * the model is on the bundled assets and the account may edit it, so that it can take a set. `movable`: the
  * model is on a set and the account may edit it, so that it can move to another revision of the set. `behind`:
  * the open version is no longer the head of its branch. `members`: the account manages the workspace's members.
+ * `access.check`: the list says that the account checks the sets with the platform's kernel.
  */
-async function hosted(access: { publish: boolean; adopt?: boolean } | undefined, component: Component = MetamodelSetsPanel,
+async function hosted(access: { publish: boolean; adopt?: boolean; check?: boolean } | undefined, component: Component = MetamodelSetsPanel,
   listed = [PINNED, OTHER], setup: { adoptable?: boolean; movable?: boolean; behind?: boolean; members?: boolean } = {}) {
   const source = createStubSource();
-  const state: { list: PublishedSetList | Error } = { list: { publish: !!access?.publish, namespace: WORKSPACE, sets: listed } };
+  const state: { list: PublishedSetList | Error } = {
+    list: { publish: !!access?.publish, check: !!access?.check, namespace: WORKSPACE, sets: listed },
+  };
   const sets = {
     list: vi.fn(async () => {
       if (state.list instanceof Error) throw state.list;
       return state.list;
     }),
     publish: vi.fn(async (_documents: readonly SetDocument[]): Promise<{ set: PublishedSet; created: boolean }> => {
-      state.list = { publish: true, namespace: WORKSPACE, sets: [...listed, STORED] };
+      state.list = { publish: true, check: !!access?.check, namespace: WORKSPACE, sets: [...listed, STORED] };
       return { set: STORED, created: true };
     }),
+    // The platform's kernel loads every set unless a test says otherwise.
+    check: vi.fn(async (id: string): Promise<SetCheck> => ({ id, loads: true })),
   };
   // As the platform source does, each reading of the account's access is a new record.
   const granted: { publish: boolean; adopt: boolean } | undefined = access && { publish: access.publish, adopt: access.adopt ?? false };
@@ -165,7 +170,7 @@ it('lists the workspace\'s sets and marks the one the open version uses (Req 14.
   expect(await session.publishMetamodelSet([{ iri: `${BASE}onto#`, name: 'onto.ttl', content: '' }])).toEqual({ outcome: 'forbidden' });
   expect(sets.publish).not.toHaveBeenCalled();
 
-  state.list = { publish: false, sets: [] };
+  state.list = { publish: false, check: false, sets: [] };
   button('Reload sets')!.click();
   await settle();
   expect(sets.list).toHaveBeenCalledTimes(2);
@@ -218,7 +223,7 @@ it('shows what the chosen files are before anything is sent, and asks for the pu
   await nextTick();
   expect(button('Publish')!.disabled).toBe(true);
   button('Publish')!.click();
-  listed({ publish: true, namespace: WORKSPACE, sets: [PINNED, OTHER] });
+  listed({ publish: true, check: false, namespace: WORKSPACE, sets: [PINNED, OTHER] });
   await settle();
   expect(sets.publish).not.toHaveBeenCalled();
   expect(said()).toEqual({ status: [], alert: [] });
@@ -273,7 +278,7 @@ it('publishes the confirmed files as they are and shows the stored set (Req 14.5
   // Other files at the address are its next revision, told as one; the list shows both (PD-16).
   const REVISED = set('5', BASE, 'Service operations Metamodel', { revision: 2, publishedAt: '2026-12-15T09:00:00Z' });
   sets.publish.mockImplementationOnce(async () => {
-    state.list = { publish: true, namespace: WORKSPACE, sets: [PINNED, OTHER, STORED, REVISED] };
+    state.list = { publish: true, check: false, namespace: WORKSPACE, sets: [PINNED, OTHER, STORED, REVISED] };
     return { set: REVISED, created: true };
   });
   await pick(...files().slice(0, 4), picked('service-operations-tax.ttl', generated[4]!.text + '\n# reviewed\n'));
@@ -374,7 +379,7 @@ it('withdraws the form from an account that can no longer publish (Req 14.5)', a
   await pick(...files());
   await confirm();
   sets.publish.mockImplementationOnce(async () => {
-    state.list = { publish: false, namespace: WORKSPACE, sets: [PINNED, OTHER] };
+    state.list = { publish: false, check: false, namespace: WORKSPACE, sets: [PINNED, OTHER] };
     throw refusal(403, 'forbidden');
   });
   button('Publish')!.click();
@@ -502,7 +507,7 @@ it('says why the model was not opened on a set, and keeps the open model (Req 14
   expect(sets.list).toHaveBeenCalledTimes(2);
   expect(capabilities.mock.calls.length).toBeGreaterThan(reads);
 
-  state.list = { publish: false, namespace: WORKSPACE, sets: [OTHER] };
+  state.list = { publish: false, check: false, namespace: WORKSPACE, sets: [OTHER] };
   adopt.mockRejectedValueOnce(refusal(403, 'forbidden'));
   await click();
   expect(said().alert).toEqual(['This account can no longer adopt a set for this model.']);
@@ -629,4 +634,117 @@ it('reads the lists of the workspace again for each model the session opens (Req
   expect(table('File')).toBeUndefined();
   expect(root.querySelector<HTMLInputElement>('input[type=file]')).not.toBeNull();
   expect(said()).toEqual({ status: [], alert: [] });
+});
+
+it('checks each listed set with the platform\'s kernel, one at a time, and shows what it made of each (Req 14.7)', async () => {
+  const { button, headings, root, rows, said, session, sets } =
+    await hosted({ publish: true, check: true }, MetamodelSetsPanel, [PINNED, OTHER, LATER]);
+  const check = () => button('Check with this platform\'s kernel');
+  expect(check()!.disabled).toBe(false);
+  expect(root.textContent).toContain('The check loads each set as the platform loads it to read a version pinned to it, ' +
+    'with the kernel the platform runs now. A newer kernel may not load a set an earlier one loaded. Nothing is changed.');
+  expect(headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published']);
+
+  // One set at a time, in the order of the list: the next is asked about once the platform has answered.
+  const answers: ((answer: SetCheck) => void)[] = [];
+  sets.check.mockImplementation(() => new Promise<SetCheck>(resolve => { answers.push(resolve); }));
+  check()!.click();
+  await settle();
+  expect(sets.check.mock.calls).toEqual([[PINNED.id]]);
+  expect(said()).toEqual({ status: ['Checking set 1 of 3…'], alert: [] });
+  // Nothing else is asked of the platform meanwhile.
+  expect([check()!.disabled, button('Reload sets')!.disabled]).toEqual([true, true]);
+  expect(root.querySelector<HTMLInputElement>('input[type=file]')!.disabled).toBe(true);
+  answers[0]!({ id: PINNED.id, loads: true });
+  await settle();
+  expect(sets.check.mock.calls).toEqual([[PINNED.id], [OTHER.id]]);
+  expect(said().status).toEqual(['Checking set 2 of 3…']);
+  expect(headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published', 'This platform\'s kernel']);
+  expect(rows().map(row => row[5])).toEqual(['Loads', 'Not checked', 'Not checked']);
+  // The reason is the kernel's sentence about documents another account published: text, never markup.
+  answers[1]!({ id: OTHER.id, loads: false, reason: 'The set could not load its metamodel <b>A</b>.' });
+  await settle();
+  answers[2]!({ id: LATER.id, loads: true });
+  await settle();
+  expect(rows().map(row => row[5])).toEqual(['Loads', 'Does not loadThe set could not load its metamodel <b>A</b>.', 'Loads']);
+  expect(root.querySelector('.law-sets-reason b')).toBeNull();
+  expect(said()).toEqual({ status: ['Sets that do not load with this platform\'s kernel: 1 of 3 checked. A version pinned to ' +
+    'such a set fails when it is read.'], alert: [] });
+  expect([check()!.disabled, session.metamodelSetBusy]).toEqual([false, false]);
+
+  // Checked again, every set loads.
+  sets.check.mockImplementation(async (id: string) => ({ id, loads: true }));
+  check()!.click();
+  await settle();
+  expect(rows().map(row => row[5])).toEqual(['Loads', 'Loads', 'Loads']);
+  expect(said()).toEqual({ status: ['Every set loads with this platform\'s kernel.'], alert: [] });
+  expect(sets.check).toHaveBeenCalledTimes(6);
+
+  // The answers are for the list as it was read: reading it again lets them go, and so does another open model.
+  button('Reload sets')!.click();
+  await settle();
+  expect(headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published']);
+  expect(said()).toEqual({ status: [], alert: [] });
+  check()!.click();
+  await settle();
+  expect(headings()).toHaveLength(6);
+  await session.refreshVersion();
+  await settle();
+  expect(headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published']);
+  expect(said()).toEqual({ status: [], alert: [] });
+});
+
+it('stops at an answer that is not about a set, keeps what it reached and says why (Req 14.7)', async () => {
+  const { button, headings, rows, said, session, sets, state } =
+    await hosted({ publish: false, check: true }, MetamodelSetsPanel, [PINNED, OTHER]);
+  const check = async () => {
+    button('Check with this platform\'s kernel')!.click();
+    await settle();
+  };
+  // The platform checks no set now: the first answer stays, and the other set is not checked.
+  sets.check.mockResolvedValueOnce({ id: PINNED.id, loads: true }).mockRejectedValueOnce(refusal(503, 'unavailable'));
+  await check();
+  expect(rows().map(row => row[5])).toEqual(['Loads', 'Not checked']);
+  expect(said()).toEqual({ status: ['The sets checked load with this platform\'s kernel: 1 of 2.'],
+    alert: ['The platform cannot check a set now. Try again later.'] });
+  expect(sets.list).toHaveBeenCalledOnce();
+  expect(session.metamodelSetBusy).toBe(false);
+
+  // No answer, or one that says nothing of the set.
+  sets.check.mockRejectedValueOnce(new Error('offline'));
+  await check();
+  expect(said()).toEqual({ status: [], alert: ['The check did not finish. Try again.'] });
+  expect(headings()).toHaveLength(5);
+  expect(sets.list).toHaveBeenCalledOnce();
+
+  // The workspace, or the account's role, is not what the list said: the list is read again.
+  sets.check.mockRejectedValueOnce(refusal(404, 'not_found'));
+  await check();
+  expect(said()).toEqual({ status: [], alert: ['The workspace is no longer available to this account.'] });
+  expect(sets.list).toHaveBeenCalledTimes(2);
+  state.list = { publish: false, check: false, namespace: WORKSPACE, sets: [PINNED, OTHER] };
+  sets.check.mockResolvedValueOnce({ id: PINNED.id, loads: true }).mockRejectedValueOnce(refusal(403, 'forbidden'));
+  await check();
+  expect(said()).toEqual({ status: [], alert: ['This account can no longer check the sets of this workspace.'] });
+  expect(sets.list).toHaveBeenCalledTimes(3);
+  expect(button('Check with this platform\'s kernel')).toBeUndefined();
+  expect(headings()).toHaveLength(5);
+  expect(sets.check).toHaveBeenCalledTimes(6);
+});
+
+it('offers the check where the platform says the account may, for a list that has a set (Req 14.7)', async () => {
+  const reader = await hosted({ publish: true });
+  expect(reader.button('Check with this platform\'s kernel')).toBeUndefined();
+  expect(reader.root.textContent).not.toContain('The check loads each set');
+  expect(await reader.session.checkMetamodelSets()).toEqual({ outcome: 'forbidden' });
+  expect(reader.sets.check).not.toHaveBeenCalled();
+  mounted!.unmount();
+  await stop!();
+  document.body.replaceChildren();
+
+  const empty = await hosted({ publish: false, check: true }, MetamodelSetsPanel, []);
+  expect(empty.button('Check with this platform\'s kernel')).toBeUndefined();
+  expect(empty.root.textContent).toContain('This workspace has published no metamodel set.');
+  expect(await empty.session.checkMetamodelSets()).toEqual({ outcome: 'failed' });
+  expect(empty.sets.check).not.toHaveBeenCalled();
 });

@@ -6,7 +6,9 @@ import { EditableModel } from '../model/editor-session';
 import type { PlatformSourceConfig } from '../config';
 import { digest, openLocal } from './local-source';
 import { INVITATION_ID, readMemberDirectory, graphRoles, type MemberDirectory, type WorkspaceMembers } from './workspace-members';
-import { readPublishedSet, readPublishedSetList, type MetamodelSetAccess, type MetamodelSets, type PublishedSet } from './metamodel-sets';
+import {
+  readPublishedSet, readPublishedSetList, readSetCheck, type MetamodelSetAccess, type MetamodelSets, type PublishedSet,
+} from './metamodel-sets';
 import { makePlatformAssetSource, type PinnedBundleReader } from './platform-assets';
 import { readGitStatus } from './platform-git';
 import {
@@ -386,6 +388,11 @@ export class PlatformModelSource implements ModelSource {
         if (set.documents.length !== sent.size || set.documents.some(document => sent.get(document.iri) !== document.sha256))
           throw new Error('The platform returned a different metamodel set.');
         return { set, created: response.status === 201 };
+      },
+      // The platform loads the set with its kernel: the request names the set and sends nothing else (Req 14.7).
+      check: async id => {
+        if (!SHA.test(id)) throw new Error('The metamodel set identifier is invalid.');
+        return readSetCheck(await (await this.authenticatedRequest(`${url()}/${id}/check`, 'POST', undefined, signal)).json(), id);
       },
     };
   }

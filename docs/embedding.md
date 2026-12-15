@@ -196,6 +196,12 @@ model's types, and submitting it names the revision. The review says the same to
 change is published, the new version is pinned to that revision. Discarding the draft keeps the revision
 the model is on.
 
+Where the platform lets the account check the sets, the section offers **Check with this platform's
+kernel**. The platform loads each listed set, one at a time, as it does to read a version pinned to the set,
+with the kernel it runs now; a newer kernel may not load a set an earlier one loaded. Beside each set the
+section shows whether it loads, with the platform's reason where it does not, and says how many of the sets
+checked do not load. The check changes nothing, and its answers are shown until the list is read again.
+
 A member who may propose starts a branch at the open version with **New branch**. When the platform's
 editing access reports `git` for a model bound to a Git repository, and the host sets no `access` limit,
 Review shows the open branch's published and working branches in Git, the repository and the model file to

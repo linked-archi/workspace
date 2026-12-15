@@ -48,7 +48,9 @@ what the latest one defines. Beside the latest revision of a set, **Adopt** open
 on it. Submitted under Review changes and published, the change puts the model on the set, and every later
 version of the branch is read and checked with it. A model on a set moves to another revision of it with
 **Use this revision**: the draft changes nothing but the revision, and Review says what the move changes in
-the forms. **New branch** starts a branch at the open version. For a model the platform has bound to Git,
+the forms. **Check with this platform's kernel** loads each set, one at a time, as the platform does to read a
+version pinned to it, and says of each whether it loads with the kernel the platform runs now, and why not: a
+newer kernel may not load a set an earlier one loaded. **New branch** starts a branch at the open version. For a model the platform has bound to Git,
 Review shows the branch's published and working branches in Git, with **Publish to Git** and **Submit Git
 changes for review** for a change made in a modeller. In **Reports**, the members who can open the whole
 model find its **Shared reports**: an editor shares a saved definition with **Share report**, and its author

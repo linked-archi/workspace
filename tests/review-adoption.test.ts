@@ -59,6 +59,7 @@ async function screen(setup: { adopting?: boolean; lists?: PublishedSetList | Er
       return setup.lists;
     }),
     publish: vi.fn(),
+    check: vi.fn(),
   };
   // Enough of an editor for the screen, on the bundled assets or on a revision of the set: a draft of one
   // statement, as an adoption's declaration is, or of none, as a move to another revision is.
@@ -116,7 +117,7 @@ const review = (over: Partial<PlatformReview> = {}): PlatformReview => ({
   id: 'adoption', modelId: 'orders', branchId: 'main', targetVersion: 'first', state: 'ready', origin: 'workspace',
   authorId: 'administrator', candidateSha256: '1'.repeat(64), ...over,
 });
-const listed: PublishedSetList = { publish: false, namespace: WORKSPACE, sets: [SET] };
+const listed: PublishedSetList = { publish: false, check: false, namespace: WORKSPACE, sets: [SET] };
 
 it('says above its actions that the open draft adopts a set, by the set\'s address where the workspace lists it (Req 14.6)', async () => {
   const named = await screen({ adopting: true, lists: listed });

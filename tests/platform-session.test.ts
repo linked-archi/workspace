@@ -983,6 +983,53 @@ describe('metamodel sets of the workspace', () => {
     }
   });
 
+  it('asks the platform to check a set of the workspace, with fresh CSRF and nothing else sent (Req 14.7)', async () => {
+    const { source, fetcher, access } = prepare();
+    const setsPath = API + '/tenants/team/workspaces/architecture/asset-bundles';
+    const id = 'b'.repeat(64);
+    const bundled = 'c'.repeat(64);
+    const previous = fetcher.getMockImplementation()!;
+    const requests: { path: string; request: RequestInit }[] = [];
+    let answer: { status: number; body: unknown } = { status: 200, body: { id, loads: true, bundledAssetsSha256: bundled } };
+    fetcher.mockImplementation(async (url, request) => {
+      const path = new URL(url).pathname;
+      if (!path.includes('/workspaces/')) return previous(url, request);
+      requests.push({ path, request });
+      return Response.json(answer.body, { status: answer.status });
+    });
+    Object.assign(access, { workspaceId: 'architecture', assetBundles: { publish: false } });
+    const adapter = source();
+    await adapter.capabilities();
+    const opened = await adapter.open(modelRef);
+    try {
+      const sets = opened.platform!.metamodelSets!;
+      expect(await sets.check(id)).toEqual({ id, loads: true });
+      const [made] = requests;
+      expect([made!.request.method, made!.path]).toEqual(['POST', `${setsPath}/${id}/check`]);
+      expect(made!.request.body).toBeUndefined();
+      const headers = new Headers(made!.request.headers);
+      expect([headers.get('X-Test-CSRF'), headers.has('Content-Type')]).toEqual([expect.stringMatching(/^token-/), false]);
+      expect(made!.request).toMatchObject({ mode: 'same-origin', credentials: 'same-origin' });
+      answer = { status: 200, body: { id, loads: false, reason: 'The set could not load its metamodel X.', bundledAssetsSha256: bundled } };
+      expect(await sets.check(id)).toEqual({ id, loads: false, reason: 'The set could not load its metamodel X.' });
+      // An answer about another set is not taken for this one.
+      answer = { status: 200, body: { id: 'd'.repeat(64), loads: true, bundledAssetsSha256: bundled } };
+      await expect(sets.check(id)).rejects.toThrow('invalid check of a metamodel set');
+      // Nothing but the identifier of a set goes into the address.
+      await expect(sets.check('../members')).rejects.toThrow('identifier is invalid');
+      expect(requests).toHaveLength(3);
+
+      // The platform's refusal keeps its status, code and sentence, which say why the check stopped.
+      for (const [status, code, outcome] of [[403, 'forbidden', 'forbidden'], [404, 'not_found', 'gone'],
+        [503, 'unavailable', 'unavailable']] as const) {
+        answer = { status, body: { code, message: 'The platform says why.' } };
+        const failure = await sets.check(id).catch((error: unknown) => error);
+        expect(failure).toMatchObject({ status, code, message: 'The platform says why.' });
+        expect(setRefusal(failure)?.outcome).toBe(outcome);
+      }
+    } finally { await opened.close(); }
+  });
+
   // A version on the assets every installation ships: the only kind that takes a set.
   const BUNDLED = { ...VERSION, sha256: sha(MODEL_QUAD), assetBundle: { id: 'la-gram-bundled', sha256: '1'.repeat(64) } };
   const SET_BASE = 'https://platform.example.test/meta/team/architecture/operations/1.0.0/';

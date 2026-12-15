@@ -2,7 +2,8 @@
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue';
 import { chosenSetFiles, readSetFiles, type SetDraft, type SetProblem } from '../../model/metamodel-set-files';
 import {
-  SET_BYTES, SET_DOCUMENT_BYTES, SET_DOCUMENT_LIMIT, latestRevision, type PublishedSet, type SetAdoption, type SetPublication,
+  SET_BYTES, SET_DOCUMENT_BYTES, SET_DOCUMENT_LIMIT, latestRevision, type PublishedSet, type SetAdoption, type SetCheckRun,
+  type SetPublication,
 } from '../../sources/metamodel-sets';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
@@ -33,6 +34,21 @@ const adopting = ref(false);
 // while its draft adopts one or moves to one (Req 14.6, PD-16).
 const offersMove = computed(() => session.revisionsToMoveTo.length > 0);
 const showsModel = computed(() => session.offersSetAdoption || offersMove.value || !!session.adoption);
+// The platform's kernel on each listed set, once a check has an answer for one; how the last check ended, for the
+// model it was asked of (Req 14.7, WD-80).
+const checks = computed(() => session.metamodelSetChecks);
+const showsCheck = computed(() => checks.value.size > 0);
+const offersCheck = computed(() => !!list.value?.check && list.value.sets.length > 0);
+const checkRun = shallowRef<{ readonly result: SetCheckRun; readonly model: unknown }>();
+const checkOutcome = computed(() => checkRun.value?.model === session.openModel ? checkRun.value.result : undefined);
+const checkSummary = computed(() => {
+  const checked = list.value?.sets.filter(set => checks.value.has(set.id)) ?? [];
+  if (!checked.length || session.metamodelSetChecking) return undefined;
+  const failed = checked.filter(set => !checks.value.get(set.id)?.loads).length;
+  if (failed) return t('admin.sets.check.someFail', { failed, checked: checked.length });
+  return checked.length === list.value?.sets.length ? t('admin.sets.check.allLoad')
+    : t('admin.sets.check.partLoad', { checked: checked.length, total: list.value?.sets.length ?? 0 });
+});
 
 // The list is the open model's workspace's, read for each model the session opens: a branch, a newer
 // version, the draft of an adoption. What was chosen for another one is not kept.
@@ -106,6 +122,19 @@ async function adopt(set: PublishedSet, move = false) {
   }
 }
 
+async function check() {
+  if (!offersCheck.value || waiting.value || adopting.value) return;
+  const model = session.openModel;
+  checkRun.value = undefined;
+  const result = await session.checkMetamodelSets();
+  checkRun.value = { result, model };
+}
+
+function checkOutcomeText(result: SetCheckRun): string {
+  // A check that reached every set says so in its summary.
+  return result.outcome === 'checked' ? '' : t(`admin.sets.check.outcome.${result.outcome}`);
+}
+
 function outcomeText(result: Extract<SetPublication, { readonly set: PublishedSet }>): string {
   // A later revision is told as one: the address had a set already (PD-16).
   return result.set.revision > 1
@@ -143,6 +172,7 @@ function problemText(problem: SetProblem): string {
             <th scope="col">{{ t('admin.sets.revision') }}</th>
             <th scope="col">{{ t('admin.sets.documents') }}</th>
             <th scope="col">{{ t('admin.sets.published') }}</th>
+            <th v-if="showsCheck" scope="col">{{ t('admin.sets.check.column') }}</th>
             <th v-if="showsModel" scope="col">{{ t('admin.sets.model') }}</th>
           </tr></thead>
           <tbody>
@@ -160,6 +190,15 @@ function problemText(problem: SetProblem): string {
               <td>{{ set.revision }}</td>
               <td>{{ set.documents.length }}</td>
               <td><time :datetime="set.publishedAt">{{ time(set.publishedAt) }}</time></td>
+              <td v-if="showsCheck">
+                <template v-if="checks.get(set.id)?.loads">{{ t('admin.sets.check.loads') }}</template>
+                <template v-else-if="checks.get(set.id)">
+                  <span class="law-sets-fails">{{ t('admin.sets.check.fails') }}</span>
+                  <!-- The kernel's or the platform's sentence about documents another account published: text, never markup. -->
+                  <span class="law-sets-reason">{{ checks.get(set.id)?.reason }}</span>
+                </template>
+                <span v-else class="law-muted">{{ t('admin.sets.check.unchecked') }}</span>
+              </td>
               <td v-if="showsModel">
                 <span v-if="set.id === session.adoption?.id" class="law-sets-pinned">
                   {{ t(session.moving ? 'admin.sets.move.moving' : 'admin.sets.adopt.adopting') }}
@@ -178,7 +217,14 @@ function problemText(problem: SetProblem): string {
       <div class="law-actions">
         <button type="button" :disabled="session.metamodelSetBusy || session.metamodelSetStatus === 'loading'"
           @click="session.loadMetamodelSets()">{{ t('admin.sets.reload') }}</button>
+        <button v-if="offersCheck" type="button" :disabled="waiting || adopting" @click="check">{{ t('admin.sets.check.action') }}</button>
       </div>
+      <p v-if="offersCheck" class="law-muted">{{ t('admin.sets.check.help') }}</p>
+      <p v-if="session.metamodelSetChecking" role="status">
+        {{ t('admin.sets.check.busy', { current: session.metamodelSetChecking.done + 1, total: session.metamodelSetChecking.total }) }}
+      </p>
+      <p v-else-if="checkSummary" role="status">{{ checkSummary }}</p>
+      <p v-if="checkOutcome && checkOutcome.outcome !== 'checked'" class="law-alert" role="alert">{{ checkOutcomeText(checkOutcome) }}</p>
       <template v-if="session.offersSetAdoption && list.sets.length">
         <p class="law-muted">{{ t('admin.sets.adopt.help') }}</p>
         <p v-if="!session.atCleanHead && !session.busy" class="law-muted">{{ t('admin.sets.adopt.needsHead') }}</p>

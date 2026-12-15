@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
 import { chosenSetFiles, readSetFiles, type SetFile } from '../src/model/metamodel-set-files';
 import {
-  latestRevision, readPublishedSet, readPublishedSetList, setRefusal, SET_BYTES, SET_DOCUMENT_BYTES, SET_DOCUMENT_LIMIT,
+  latestRevision, readPublishedSet, readPublishedSetList, readSetCheck, setRefusal, SET_BYTES, SET_DOCUMENT_BYTES, SET_DOCUMENT_LIMIT,
 } from '../src/sources/metamodel-sets';
 
 // The documents an authoring tool generated for one extension, under a workspace's address on a platform.
@@ -114,17 +114,21 @@ it('does not load a choice that is over the limits (Req 14.5)', async () => {
 
 it('checks the platform\'s list of sets before it is shown (Req 14.5)', () => {
   const list = readPublishedSetList({ publish: true, namespace: WORKSPACE, bundles: [stored()] });
-  expect(list).toEqual({ publish: true, namespace: WORKSPACE, sets: [{
+  expect(list).toEqual({ publish: true, check: false, namespace: WORKSPACE, sets: [{
     id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: BASE, revision: 1, publishedAt: '2026-12-11T09:00:00Z',
     documents: [{ iri: `${BASE}onto#`, sha256: SHA }, { iri: `${BASE}metamodel#`, sha256: SHA }],
     metamodels: [{ iri: `${BASE}metamodel#ServiceOperations`, name: 'Service operations Metamodel', version: '1.0' }],
   }] });
   // An installation that answers no address lists nothing and offers nothing.
-  expect(readPublishedSetList({ publish: false, bundles: [] })).toEqual({ publish: false, sets: [] });
+  expect(readPublishedSetList({ publish: false, bundles: [] })).toEqual({ publish: false, check: false, sets: [] });
+  // Checking the sets is offered where the platform says so (Req 14.7); one that says nothing of it offers none.
+  expect(readPublishedSetList({ publish: false, check: true, bundles: [] })).toEqual({ publish: false, check: true, sets: [] });
+  expect(readPublishedSetList({ publish: false, check: false, bundles: [] }).check).toBe(false);
 
   for (const answer of [
     undefined, null, [], { bundles: [] }, { publish: 'yes', bundles: [] }, { publish: true }, { publish: true, bundles: {} },
     { publish: true, namespace: 'meta/acme/', bundles: [] }, { publish: true, namespace: `${WORKSPACE}x`, bundles: [] },
+    { publish: true, check: 'yes', bundles: [] }, { publish: true, check: null, bundles: [] },
     { publish: true, bundles: [stored(), stored()] },
     // An address numbers its revisions once each.
     { publish: true, bundles: [stored(), stored({ id: 'd'.repeat(64) })] },
@@ -179,4 +183,21 @@ it('tells the platform\'s refusals of a set apart (Req 14.5)', () => {
   for (const error of [refused(409, 'asset_namespace_taken'), refused(409, 'conflict'), refused(500), refused(401),
     new Error('offline'), undefined, null, 'text'])
     expect(setRefusal(error)).toBeUndefined();
+});
+
+it('checks the platform\'s answer about a set before it is shown (Req 14.7)', () => {
+  const id = 'b'.repeat(64);
+  const bundled = 'c'.repeat(64);
+  expect(readSetCheck({ id, loads: true, bundledAssetsSha256: bundled }, id)).toEqual({ id, loads: true });
+  expect(readSetCheck({ id, loads: false, reason: 'The set could not load its metamodel <b>A</b>.', bundledAssetsSha256: bundled }, id))
+    .toEqual({ id, loads: false, reason: 'The set could not load its metamodel <b>A</b>.' });
+  // A set that loads has nothing more to say.
+  expect(readSetCheck({ id, loads: true, reason: 'Loaded.', bundledAssetsSha256: bundled }, id)).toEqual({ id, loads: true });
+  for (const answer of [
+    undefined, null, {}, { id: 'd'.repeat(64), loads: true, bundledAssetsSha256: bundled }, { loads: true, bundledAssetsSha256: bundled },
+    { id, loads: 'yes', bundledAssetsSha256: bundled }, { id, loads: true }, { id, loads: true, bundledAssetsSha256: 'none' },
+    // A set that does not load comes with the reason.
+    { id, loads: false, bundledAssetsSha256: bundled }, { id, loads: false, reason: '', bundledAssetsSha256: bundled },
+    { id, loads: false, reason: 7, bundledAssetsSha256: bundled },
+  ]) expect(() => readSetCheck(answer, id), JSON.stringify(answer)).toThrow('invalid check of a metamodel set');
 });

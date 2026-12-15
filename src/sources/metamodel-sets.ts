@@ -34,9 +34,25 @@ export interface PublishedSet {
 export interface PublishedSetList {
   /** May the account publish a set for this workspace, as the platform said with the list. */
   readonly publish: boolean;
+  /**
+   * May the account check the sets with the platform's kernel, as the platform said with the list (Req 14.7). False
+   * where the platform says nothing of it.
+   */
+  readonly check: boolean;
   /** The address the sets of this workspace are under. Absent where the installation answers none. */
   readonly namespace?: string;
   readonly sets: readonly PublishedSet[];
+}
+
+/**
+ * What the platform's kernel made of a stored set (Req 14.7, WD-80): whether it loads, as a version pinned to it is
+ * read, and the reason when it does not. A set that does not load fails when a version on it is read.
+ */
+export interface SetCheck {
+  readonly id: string;
+  readonly loads: boolean;
+  /** The kernel's or the platform's sentence about documents another account published: shown as text. */
+  readonly reason?: string;
 }
 
 /** What the account may do with the workspace's sets beyond reading the list, as the editing access says it. */
@@ -62,6 +78,8 @@ export interface MetamodelSets {
   list(): Promise<PublishedSetList>;
   /** Publishes the documents of one set. Anyone who has a document's address can read it afterwards. */
   publish(documents: readonly SetDocument[]): Promise<{ readonly set: PublishedSet; readonly created: boolean }>;
+  /** Asks the platform whether its kernel loads the stored set `id` (Req 14.7). Nothing is stored or changed. */
+  check(id: string): Promise<SetCheck>;
 }
 
 /** The file names the platform takes: a Turtle file, in no folder. */
@@ -93,6 +111,16 @@ export type SetAdoption =
   | { readonly outcome: 'adopting' }
   | { readonly outcome: 'moving'; readonly revision: number }
   | { readonly outcome: 'forbidden' | 'gone' | 'failed'; readonly reason?: string };
+
+/**
+ * How a check of the listed sets ended (Req 14.7). `checked`: each set has its answer. Otherwise the check stopped at
+ * the first answer that was not about a set, and the sets it reached keep theirs: `forbidden`, the account no longer
+ * checks the workspace's sets; `gone`, the workspace is no longer there for it; `unavailable`, the platform checks no
+ * set now; `failed`, no answer, or one that says nothing of the set.
+ */
+export interface SetCheckRun {
+  readonly outcome: 'checked' | 'forbidden' | 'gone' | 'unavailable' | 'failed';
+}
 
 export function setRefusal(error: unknown): { readonly outcome: SetRefusal; readonly reason?: string } | undefined {
   const { status, message } = (error ?? {}) as { status?: unknown; message?: unknown };
@@ -135,14 +163,24 @@ export function readPublishedSet(result: unknown): PublishedSet {
 
 /** The platform's list, with what the account may do there. */
 export function readPublishedSetList(result: unknown): PublishedSetList {
-  const { publish, namespace, bundles } = (result ?? {}) as Record<string, unknown>;
-  if (typeof publish !== 'boolean' || !Array.isArray(bundles)
+  const { publish, check, namespace, bundles } = (result ?? {}) as Record<string, unknown>;
+  if (typeof publish !== 'boolean' || !Array.isArray(bundles) || (check !== undefined && typeof check !== 'boolean')
     || (namespace !== undefined && (typeof namespace !== 'string' || !ADDRESS.test(namespace) || !namespace.endsWith('/')))) throw invalid();
   const sets = bundles.map(readPublishedSet);
   if (new Set(sets.map(set => set.id)).size !== sets.length
     || new Set(sets.map(set => `${set.revision} ${set.namespace}`)).size !== sets.length
     || (namespace !== undefined && sets.some(set => !set.namespace.startsWith(namespace)))) throw invalid();
-  return { publish, ...(namespace === undefined ? {} : { namespace }), sets };
+  // A platform that says nothing of checking offers none.
+  return { publish, check: check === true, ...(namespace === undefined ? {} : { namespace }), sets };
+}
+
+/** The platform's answer for the set `id`. A set that does not load comes with the reason the platform gave. */
+export function readSetCheck(result: unknown, id: string): SetCheck {
+  const { id: checked, loads, reason, bundledAssetsSha256 } = (result ?? {}) as Record<string, unknown>;
+  if (checked !== id || typeof loads !== 'boolean' || typeof bundledAssetsSha256 !== 'string' || !SHA.test(bundledAssetsSha256)
+    || (reason !== undefined && typeof reason !== 'string') || (!loads && !reason))
+    throw new Error('The platform returned an invalid check of a metamodel set.');
+  return loads ? { id, loads } : { id, loads, reason: reason as string };
 }
 
 /** The latest revision the list has at an address, which the next set published there follows (PD-16). */

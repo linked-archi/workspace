@@ -22,6 +22,9 @@ const moveHelp = 'A model on a set moves to another revision of it by a change o
 const moving = revision => `The draft is on revision ${revision} of this set. Check it under Review changes and submit it: ` +
   'the model is on that revision once the change is published. Discarding the draft keeps the revision the model is on.';
 const formsHeading = 'What the revision changes in the forms';
+const checkHelp = 'The check loads each set as the platform loads it to read a version pinned to it, with the kernel the ' +
+  'platform runs now. A newer kernel may not load a set an earlier one loaded. Nothing is changed.';
+const kernelColumn = 'This platform\'s kernel';
 
 const section = workspace => workspace.getByRole('region', { name: 'Metamodel sets', exact: true });
 const publish = panel => panel.getByRole('button', { name: 'Publish', exact: true });
@@ -32,6 +35,7 @@ const rows = async list => (await list.getByRole('row').evaluateAll(found =>
   found.map(row => [...row.children].map(cell => cell.textContent.replace(/\s+/g, ' ').trim())))).slice(1);
 const reload = panel => panel.getByRole('button', { name: 'Reload sets', exact: true });
 const adopt = panel => panel.getByRole('button', { name: /^Adopt the set at / });
+const check = panel => panel.getByRole('button', { name: 'Check with this platform\'s kernel', exact: true });
 // The row of the published set at an address, in the given revision: the third column.
 const published = (panel, namespace, revision = 1) => table(panel, 'Published').getByRole('row')
   .filter({ has: panel.page().getByRole('cell', { name: namespace, exact: true }) })
@@ -132,6 +136,30 @@ export async function checkMetamodelSetRefused(workspace, reason) {
   assert.deepEqual(await texts(panel.getByRole('alert')), [`The platform did not take the set. ${reason}`]);
   assert.equal(await confirmation(panel).isChecked(), true);
   assert.equal(await table(panel, 'Answered at').count(), 1);
+}
+
+/**
+ * An administrator checks the published sets with the kernel the platform runs now (Req 14.7). The section says what
+ * the check does before it is asked for. Once every set is checked, it says of each revision at this address that it
+ * loads, and that every set does; nothing else is shown as wrong, and the check can be asked for again.
+ */
+export async function checkMetamodelSetsLoad(workspace, namespace, revisions) {
+  const panel = await openMetamodelSets(workspace);
+  await panel.getByText(checkHelp, { exact: true }).waitFor();
+  // A list read again has no answer from an earlier check.
+  assert.equal(await panel.getByRole('columnheader', { name: kernelColumn, exact: true }).count(), 0);
+  await check(panel).click();
+  const summary = panel.getByText('Every set loads with this platform\'s kernel.', { exact: true });
+  await summary.waitFor();
+  assert.equal(await summary.getAttribute('role'), 'status');
+  const list = table(panel, 'Published');
+  const column = (await texts(list.getByRole('columnheader'))).indexOf(kernelColumn);
+  assert.notEqual(column, -1, 'The list has a column for the check');
+  assert.deepEqual((await rows(list)).filter(row => row[1] === namespace).map(row => [row[2], row[column]]),
+    revisions.map(revision => [String(revision), 'Loads']));
+  assert.equal(await panel.getByText(/^Checking set \d+ of \d+…$/).count(), 0);
+  assert.equal(await panel.getByRole('alert').count(), 0);
+  await check(panel).and(panel.locator('button:enabled')).waitFor();
 }
 
 /** The section lists the set and offers the open model none: by this account, or because the model is on a set. */

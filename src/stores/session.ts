@@ -8,7 +8,8 @@ import {
   canRemoveSharedReport, sharedReportRefusal, type NewSharedReport, type SharedReportList, type SharedReportOutcome, type SharedReports,
 } from '../sources/shared-reports';
 import {
-  setRefusal, type PublishedSet, type PublishedSetList, type SetAdoption, type SetDocument, type SetPublication,
+  setRefusal, type PublishedSet, type PublishedSetList, type SetAdoption, type SetCheck, type SetCheckRun, type SetDocument,
+  type SetPublication,
 } from '../sources/metamodel-sets';
 import type { EditableModel, EditableSnapshot } from '../model/editor-session';
 import { formChanges, formTypes, readForms, type FormChange } from '../model/revision-forms';
@@ -106,6 +107,10 @@ export const useSessionStore=defineStore('session',()=>{
   const metamodelSetStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const metamodelSetBusy = ref(false);
   let metamodelSetRequest = 0;
+  // What the platform's kernel made of each set the last check reached, until the list is read again (Req 14.7).
+  const metamodelSetChecks = shallowRef<ReadonlyMap<string, SetCheck>>(new Map());
+  // The check under way: how many of the listed sets it has asked about, of how many.
+  const metamodelSetChecking = shallowRef<{ readonly done: number; readonly total: number }>();
   /** Whether the open model's workspace lists its published sets to this session. */
   const listsMetamodelSets = computed(() => !!openModel.value?.platform?.metamodelSets && !!capabilities.value?.metamodelSets);
   /** The published set the open draft adopts, or the revision it moves to: its submission names it (Req 14.6). */
@@ -1157,6 +1162,8 @@ export const useSessionStore=defineStore('session',()=>{
     metamodelSets.value = undefined;
     metamodelSetStatus.value = 'idle';
     metamodelSetBusy.value = false;
+    metamodelSetChecks.value = new Map();
+    metamodelSetChecking.value = undefined;
     reviewListRequest++;
     reviewsOnBranch.value = [];
     reviewListError.value = '';
@@ -1328,12 +1335,56 @@ export const useSessionStore=defineStore('session',()=>{
       if (!current()) return;
       metamodelSets.value = list;
       metamodelSetStatus.value = 'ready';
+      // A check answered for the list as it was: the sets, or the kernel, may be others now.
+      metamodelSetChecks.value = new Map();
     } catch {
       if (!current()) return;
       metamodelSets.value = undefined;
       metamodelSetStatus.value = 'error';
+      metamodelSetChecks.value = new Map();
       // The account's own role may be what changed.
       await refreshReviewSettings().catch(() => undefined);
+    }
+  }
+  /**
+   * Check every listed set with the platform's kernel, one request at a time (Req 14.7, WD-80): the platform loads
+   * each as it loads it to read a version pinned to it, and changes nothing. The run stops at the first answer that
+   * is not about a set, and the sets it reached keep their answers. Where the account or the workspace is no longer
+   * what the list said, the list is read again.
+   */
+  async function checkMetamodelSets(): Promise<SetCheckRun> {
+    const model = openModel.value;
+    const sets = model?.platform?.metamodelSets;
+    const list = metamodelSets.value;
+    if (!sets || !listsMetamodelSets.value || !list?.check) return { outcome: 'forbidden' };
+    if (metamodelSetBusy.value || metamodelSetStatus.value !== 'ready' || !list.sets.length) return { outcome: 'failed' };
+    const current = () => !stopped && model === openModel.value;
+    metamodelSetBusy.value = true;
+    metamodelSetChecks.value = new Map();
+    try {
+      for (const [done, set] of list.sets.entries()) {
+        metamodelSetChecking.value = { done, total: list.sets.length };
+        let checked: SetCheck;
+        try {
+          checked = await sets.check(set.id);
+        } catch (error) {
+          const refusal = setRefusal(error)?.outcome;
+          if (!current()) return { outcome: 'failed' };
+          if (refusal === 'forbidden' || refusal === 'gone') {
+            metamodelSetChecking.value = undefined;
+            await loadMetamodelSets();
+          }
+          return { outcome: refusal === 'forbidden' || refusal === 'gone' || refusal === 'unavailable' ? refusal : 'failed' };
+        }
+        if (!current()) return { outcome: 'failed' };
+        metamodelSetChecks.value = new Map([...metamodelSetChecks.value, [set.id, checked]]);
+      }
+      return { outcome: 'checked' };
+    } finally {
+      if (current()) {
+        metamodelSetChecking.value = undefined;
+        metamodelSetBusy.value = false;
+      }
     }
   }
   /**
@@ -1812,6 +1863,7 @@ export const useSessionStore=defineStore('session',()=>{
     savedReportScope, reportBindings, exportReportImage,
     sharedReportAccess, sharedReports, sharedReportStatus, sharedReportBusy, loadSharedReports, shareReport, removeSharedReport,
     listsMetamodelSets, metamodelSets, metamodelSetStatus, metamodelSetBusy, loadMetamodelSets, publishMetamodelSet,
+    metamodelSetChecks, metamodelSetChecking, checkMetamodelSets,
     adoption, offersSetAdoption, adoptMetamodelSet,
     pinnedSet, revisionsToMoveTo, moving, submittable, moveToRevision, readMoveForms, revisionFormChanges,
     elementViews, elementSources, elementHeader, elementLifecycle, lifecycleRoadmapAvailable, lifecycleRoadmap,
