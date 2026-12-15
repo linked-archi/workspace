@@ -11,6 +11,7 @@ import {
   setRefusal, type PublishedSet, type PublishedSetList, type SetAdoption, type SetDocument, type SetPublication,
 } from '../sources/metamodel-sets';
 import type { EditableModel, EditableSnapshot } from '../model/editor-session';
+import { formChanges, formTypes, readForms, type FormChange } from '../model/revision-forms';
 import type { SessionOpen, SessionSnapshot } from '@linked.archi/la-gram-session';
 import { stagedEditDiff, stagedEditInput } from '../model/staged-edit';
 import { readCapabilityReport } from '../model/capability-report';
@@ -107,11 +108,35 @@ export const useSessionStore=defineStore('session',()=>{
   let metamodelSetRequest = 0;
   /** Whether the open model's workspace lists its published sets to this session. */
   const listsMetamodelSets = computed(() => !!openModel.value?.platform?.metamodelSets && !!capabilities.value?.metamodelSets);
-  /** The published set the open draft adopts: its submission names the set (Req 14.6). */
+  /** The published set the open draft adopts, or the revision it moves to: its submission names it (Req 14.6). */
   const adoption = computed(() => openModel.value?.platform?.adoption);
   /** Whether the open model can take a set of its workspace, and the platform offers that to the account (Req 14.6). */
   const offersSetAdoption = computed(() => listsMetamodelSets.value && capabilities.value?.metamodelSets?.adopt === true &&
     !!openModel.value?.platform?.adoptMetamodelSet && canWrite.value);
+  /** The published set the open version is on, as the workspace's list gives it. None on the bundled assets. */
+  const pinnedSet = computed(() => {
+    const id = openModel.value?.platform?.assetBundle.id;
+    return id === undefined ? undefined : metamodelSets.value?.sets.find(set => set.id === id);
+  });
+  /**
+   * The revisions the open model can move to: the others its workspace published at the address of the set it
+   * is on, where the platform offers moving to the account (Req 14.6, PD-16).
+   */
+  const revisionsToMoveTo = computed(() => {
+    const pinned = pinnedSet.value;
+    if (!pinned || !listsMetamodelSets.value || capabilities.value?.metamodelSets?.adopt !== true ||
+        !openModel.value?.platform?.moveToRevision || !canWrite.value) return [];
+    return metamodelSets.value?.sets.filter(set => set.namespace === pinned.namespace && set.id !== pinned.id) ?? [];
+  });
+  /** The open draft moves the model to another revision of its set, which changes the pin and nothing else (PD-16). */
+  const moving = computed(() => !!adoption.value?.from);
+  // What a move changes in the forms of the model's types, for the open model and the revision it was read for:
+  // read when the draft of a move opens, and when a review of one is shown (Req 14.6).
+  const moveForms = shallowRef<{
+    readonly model: OpenModel; readonly set: string;
+    readonly status: 'loading' | 'ready' | 'unavailable'; readonly changes: readonly FormChange[];
+  }>();
+  const revisionFormChanges = computed(() => moveForms.value?.model === openModel.value ? moveForms.value : undefined);
   /** What the account may do with the shared list beyond reading it. Absent where the session does not read it. */
   const sharedReportAccess = computed(() => scoped.value || !openModel.value?.platform?.sharedReports
     ? undefined : capabilities.value?.sharedReports);
@@ -523,6 +548,8 @@ export const useSessionStore=defineStore('session',()=>{
     return [...groups.values()];
   });
   const dirty=computed(()=>draftChanges.value>0),canUndo=computed(()=>{revision.value;return !!editor.value?.history.length;}),canRedo=computed(()=>{revision.value;return !!editor.value?.future.length;});
+  /** The open draft has something to submit: changes, or the revision it moves the model to (PD-16). */
+  const submittable = computed(() => dirty.value || moving.value);
   let source:ModelSource|undefined,stopped=false,unsubscribe:(()=>void)|undefined;
   let openRequest = 0;
   let stopping: Promise<void> | undefined;
@@ -1345,13 +1372,68 @@ export const useSessionStore=defineStore('session',()=>{
     if (!model || !owner || !adopt || !offersSetAdoption.value) return { outcome: 'forbidden' };
     // The set is one the platform listed for this workspace, and the branch has nothing unsaved or unread.
     if (!atCleanHead.value || !metamodelSets.value?.sets.includes(set)) return { outcome: 'failed' };
+    return openDraftOnSet(model, owner, () => adopt.call(model.platform, set), () => ({ outcome: 'adopting' }));
+  }
+  /**
+   * Open the head of the branch as a draft on another revision of the set it is on (Req 14.6, PD-16). Nothing is
+   * sent: the draft changes the pin alone, and its submission names the revision. What the revision changes in
+   * the forms of the model's types is read from both, before the version on its own revision is let go.
+   */
+  async function moveToRevision(set: PublishedSet): Promise<SetAdoption> {
+    const model = openModel.value;
+    const owner = source;
+    const move = model?.platform?.moveToRevision;
+    if (!model || !owner || !move || !revisionsToMoveTo.value.length) return { outcome: 'forbidden' };
+    if (!atCleanHead.value || !revisionsToMoveTo.value.includes(set)) return { outcome: 'failed' };
+    const types = model.editor ? formTypes(model.editor, set.namespace) : [];
+    const before = model.editor ? readForms(model.editor, types) : undefined;
+    return openDraftOnSet(model, owner, () => move.call(model.platform, set), draft => {
+      moveForms.value = before && draft.editor
+        ? { model: draft, set: set.id, status: 'ready', changes: formChanges(before, readForms(draft.editor, types)) }
+        : undefined;
+      return { outcome: 'moving', revision: set.revision };
+    });
+  }
+  /**
+   * What moving to `set` changes in the forms of the open model's types, for a review that moves the model to
+   * it (Req 14.6, PD-16). The head of the branch opens on that revision beside the open version, is read and is
+   * let go. Where the account cannot open it, the review is shown without the forms.
+   */
+  async function readMoveForms(set: PublishedSet) {
+    const model = openModel.value;
+    const move = model?.platform?.moveToRevision;
+    if (!model?.editor || (moveForms.value?.model === model && moveForms.value.set === set.id)) return;
+    if (!move || !revisionsToMoveTo.value.includes(set)) {
+      moveForms.value = { model, set: set.id, status: 'unavailable', changes: [] };
+      return;
+    }
+    const asked = { model, set: set.id, status: 'loading', changes: [] } as const;
+    moveForms.value = asked;
+    const current = () => !stopped && openModel.value === model && moveForms.value === asked;
+    let other: OpenModel | undefined;
+    try {
+      const types = formTypes(model.editor, set.namespace);
+      const before = readForms(model.editor, types);
+      other = await move.call(model.platform, set);
+      if (current()) moveForms.value = other.editor
+        ? { model, set: set.id, status: 'ready', changes: formChanges(before, readForms(other.editor, types)) }
+        : { model, set: set.id, status: 'unavailable', changes: [] };
+    } catch {
+      if (current()) moveForms.value = { model, set: set.id, status: 'unavailable', changes: [] };
+    } finally {
+      if (other) await release(other).catch(() => undefined);
+    }
+  }
+  /** Opens a draft of the head of the branch on a set or on a revision of one, and says how that ended (Req 14.6). */
+  async function openDraftOnSet(model: OpenModel, owner: ModelSource, open: () => Promise<OpenModel>,
+    opened: (draft: OpenModel) => SetAdoption): Promise<SetAdoption> {
     const request = ++openRequest;
     actionError.value = '';
     busy.value = true;
     try {
-      const opened = await adopt.call(model.platform, set);
-      await attach(opened, request, owner);
-      return openModel.value === opened ? { outcome: 'adopting' } : { outcome: 'failed' };
+      const draft = await open();
+      await attach(draft, request, owner);
+      return openModel.value === draft ? opened(draft) : { outcome: 'failed' };
     } catch (error) {
       const refusal = setRefusal(error)?.outcome;
       if (refusal === 'forbidden' || refusal === 'gone') {
@@ -1382,7 +1464,7 @@ export const useSessionStore=defineStore('session',()=>{
     const model = openModel.value;
     const current = model?.editor;
     if (!model?.platform || !current || capabilities.value?.write !== 'propose' || !canWrite.value ||
-        !dirty.value || busy.value || stagedEditOpen.value || (direct && !canSaveDirect.value)) return;
+        !submittable.value || busy.value || stagedEditOpen.value || (direct && !canSaveDirect.value)) return;
     await act(async () => {
       const id = `urn:uuid:${crypto.randomUUID()}`;
       const trig = current.changeSet(id);
@@ -1467,10 +1549,13 @@ export const useSessionStore=defineStore('session',()=>{
       if (openModel.value === model) await refreshPlatformReviews();
     });
   }
-  /** A branch and its Git refs move only from the current head, with no draft and no edit in progress. */
+  /**
+   * A branch and its Git refs move only from the current head, with no draft and no edit in progress. The
+   * draft of a move to another revision is a draft although nothing in it changed (PD-16).
+   */
   const atCleanHead = computed(() => {
     const model = openModel.value;
-    return !!model?.platform && model.base.id === model.platform.branch.headVersion &&
+    return !!model?.platform && model.base.id === model.platform.branch.headVersion && !model.platform.adoption &&
       !dirty.value && !busy.value && !stagedEditOpen.value;
   });
   const canCreateBranch = computed(() => !!openModel.value?.platform?.createBranch && canWrite.value && !scoped.value);
@@ -1728,6 +1813,7 @@ export const useSessionStore=defineStore('session',()=>{
     sharedReportAccess, sharedReports, sharedReportStatus, sharedReportBusy, loadSharedReports, shareReport, removeSharedReport,
     listsMetamodelSets, metamodelSets, metamodelSetStatus, metamodelSetBusy, loadMetamodelSets, publishMetamodelSet,
     adoption, offersSetAdoption, adoptMetamodelSet,
+    pinnedSet, revisionsToMoveTo, moving, submittable, moveToRevision, readMoveForms, revisionFormChanges,
     elementViews, elementSources, elementHeader, elementLifecycle, lifecycleRoadmapAvailable, lifecycleRoadmap,
     portfolioAxes, verticalPortfolioAxes, portfolio,
     elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, privateFinding,

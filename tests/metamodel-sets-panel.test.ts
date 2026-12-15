@@ -27,7 +27,7 @@ const picked = (name: string, text: string) => {
 const files = () => generated.map(({ name, text }) => picked(name, text));
 
 const set = (digit: string, namespace: string, name: string, over: Partial<PublishedSet> = {}): PublishedSet => ({
-  id: digit.repeat(64), sha256: 'f'.repeat(64), namespace, publishedAt: '2026-12-11T09:00:00Z',
+  id: digit.repeat(64), sha256: 'f'.repeat(64), namespace, revision: 1, publishedAt: '2026-12-11T09:00:00Z',
   documents: ['onto', 'shapes', 'metamodel'].map(part => ({ iri: `${namespace}${part}#`, sha256: 'e'.repeat(64) })),
   metamodels: [{ iri: `${namespace}metamodel#M`, name, version: '1.0' }], ...over,
 });
@@ -37,6 +37,8 @@ const OTHER = set('2', `${WORKSPACE}cost/1.0/`, 'Cost Metamodel', {
     { iri: `${WORKSPACE}cost/1.0/metamodel#B`, name: 'Budget Metamodel', version: '3.1' }],
 });
 const STORED = set('3', BASE, 'Service operations Metamodel');
+// The next revision at the address of the set the open version is on (PD-16).
+const LATER = set('4', PINNED.namespace, 'Risk Metamodel', { revision: 2, publishedAt: '2026-12-15T09:00:00Z' });
 const refusal = (status: number, code: string, message = 'Refused.') => Object.assign(new Error(message), { status, code });
 
 let mounted: App | undefined;
@@ -57,11 +59,12 @@ const DIRECTORY: MemberDirectory = { revision: 'a'.repeat(64), models: [], membe
 
 /**
  * A hosted session over the stub model, with the sets the platform would keep for its workspace. `adoptable`:
- * the model is on the bundled assets and the account may edit it, so that it can take a set. `behind`: the
- * open version is no longer the head of its branch. `members`: the account manages the workspace's members.
+ * the model is on the bundled assets and the account may edit it, so that it can take a set. `movable`: the
+ * model is on a set and the account may edit it, so that it can move to another revision of the set. `behind`:
+ * the open version is no longer the head of its branch. `members`: the account manages the workspace's members.
  */
 async function hosted(access: { publish: boolean; adopt?: boolean } | undefined, component: Component = MetamodelSetsPanel,
-  listed = [PINNED, OTHER], setup: { adoptable?: boolean; behind?: boolean; members?: boolean } = {}) {
+  listed = [PINNED, OTHER], setup: { adoptable?: boolean; movable?: boolean; behind?: boolean; members?: boolean } = {}) {
   const source = createStubSource();
   const state: { list: PublishedSetList | Error } = { list: { publish: !!access?.publish, namespace: WORKSPACE, sets: listed } };
   const sets = {
@@ -77,24 +80,28 @@ async function hosted(access: { publish: boolean; adopt?: boolean } | undefined,
   // As the platform source does, each reading of the account's access is a new record.
   const granted: { publish: boolean; adopt: boolean } | undefined = access && { publish: access.publish, adopt: access.adopt ?? false };
   const capabilities = vi.fn(async () => ({
-    ...await source.capabilities(), ...(setup.adoptable ? { write: 'propose' as const } : {}),
+    ...await source.capabilities(), ...(setup.adoptable || setup.movable ? { write: 'propose' as const } : {}),
     ...(setup.members ? { administer: true, manageMembers: true } : {}), ...(granted ? { metamodelSets: { ...granted } } : {}),
   }));
   const members = { list: vi.fn(async () => DIRECTORY), add: vi.fn(), update: vi.fn(), remove: vi.fn(), invite: vi.fn(), revokeInvitation: vi.fn() };
   let opened: ModelRef | undefined;
-  // The branch as the platform source opens it: as it is published, or as the draft that adopts a set.
+  // The branch as the platform source opens it: as it is published, or as the draft that adopts a set or moves
+  // to another revision of the set it is on.
+  const pin = setup.adoptable ? BUNDLED : { id: PINNED.id, sha256: '0'.repeat(64) };
   const open = vi.fn(async (ref: ModelRef, adoption?: PublishedSet): Promise<OpenModel> => {
     opened = ref;
     const model = await source.open(ref);
     const branch = { id: 'main', name: 'main', modelId: 'orders', headVersion: setup.behind ? 'newer' : model.base.id };
     return { ...model, platform: {
-      branch, assetBundle: setup.adoptable ? BUNDLED : { id: PINNED.id, sha256: '0'.repeat(64) }, metamodelSets: sets,
-      ...(adoption ? { adoption: { id: adoption.id, sha256: adoption.sha256 } } : {}),
+      branch, assetBundle: pin, metamodelSets: sets,
+      ...(adoption ? { adoption: { id: adoption.id, sha256: adoption.sha256, ...(setup.movable ? { from: pin } : {}) } } : {}),
       ...(setup.adoptable && !adoption ? { adoptMetamodelSet: adopt } : {}),
+      ...(setup.movable && !adoption ? { moveToRevision: move } : {}),
       ...(setup.members ? { members } : {}),
       branches: async () => [branch], publish: vi.fn(), previewMerge: vi.fn(), review: vi.fn() } };
   });
   const adopt = vi.fn(async (chosen: PublishedSet): Promise<OpenModel> => open(opened!, chosen));
+  const move = vi.fn(async (chosen: PublishedSet): Promise<OpenModel> => open(opened!, chosen));
   const pinia = createPinia();
   const session = useSessionStore(pinia);
   stop = () => session.stop();
@@ -126,7 +133,7 @@ async function hosted(access: { publish: boolean; adopt?: boolean } | undefined,
   const rows = (table = 0) => [...root.querySelectorAll('table')[table]?.querySelectorAll('tbody tr') ?? []]
     .map(row => [...row.children].map(cell => cell.textContent?.replace(/\s+/g, ' ').trim()));
   const headings = () => [...root.querySelectorAll('table')[0]?.querySelectorAll('thead th') ?? []].map(cell => cell.textContent?.trim());
-  return { adopt, button, capabilities, confirm, headings, members, open, pick, root, rows, said, session, sets, state };
+  return { adopt, button, capabilities, confirm, headings, members, move, open, pick, root, rows, said, session, sets, state };
 }
 
 afterEach(async () => {
@@ -145,8 +152,8 @@ it('lists the workspace\'s sets and marks the one the open version uses (Req 14.
   expect(sets.list).toHaveBeenCalledOnce();
   const date = new Date('2026-12-11T09:00:00Z').toLocaleString('en');
   expect(rows()).toEqual([
-    [`Risk Metamodel, version 1.0 ${PINNED.metamodels[0]!.iri}The open version uses this set`, PINNED.namespace, '3', date],
-    [`Cost Metamodel ${OTHER.metamodels[0]!.iri}Budget Metamodel, version 3.1 ${OTHER.metamodels[1]!.iri}`, OTHER.namespace, '3', date],
+    [`Risk Metamodel, version 1.0 ${PINNED.metamodels[0]!.iri}The open version uses this set`, PINNED.namespace, '1', '3', date],
+    [`Cost Metamodel ${OTHER.metamodels[0]!.iri}Budget Metamodel, version 3.1 ${OTHER.metamodels[1]!.iri}`, OTHER.namespace, '1', '3', date],
   ]);
   expect(root.querySelector('time')!.getAttribute('datetime')).toBe('2026-12-11T09:00:00Z');
   // An account the platform lets publish nothing reads the list and is told so.
@@ -190,8 +197,8 @@ it('shows what the chosen files are before anything is sent, and asks for the pu
     'Metamodels in these files', `Service operations Metamodel ${BASE}metamodel#ServiceOperations`, 'Address of the set', BASE,
   ]);
   expect(rows(1)).toEqual(['metamodel', 'notation', 'onto', 'shapes', 'tax'].map(part => [`service-operations-${part}.ttl`, `${BASE}${part}`]));
-  // The address holds no set yet.
-  expect(root.textContent).not.toContain('already holds a set');
+  // The address holds no set yet: these files would be its first revision.
+  expect(root.textContent).not.toContain('of a set is published at this address');
   const box = root.querySelector<HTMLInputElement>('input[type=checkbox]')!;
   expect(root.querySelector(`[id="${box.getAttribute('aria-describedby')}"]`)!.textContent).toBe(
     'Anyone who has a document\'s address can read the document there, without signing in. A published set cannot be changed or removed on this screen.');
@@ -230,7 +237,7 @@ it('shows what the chosen files are before anything is sent, and asks for the pu
 });
 
 it('publishes the confirmed files as they are and shows the stored set (Req 14.5)', async () => {
-  const { button, confirm, pick, root, rows, said, sets } = await hosted({ publish: true });
+  const { button, confirm, pick, root, rows, said, sets, state } = await hosted({ publish: true });
   await pick(...files());
   await confirm();
   button('Publish')!.click();
@@ -251,15 +258,38 @@ it('publishes the confirmed files as they are and shows the stored set (Req 14.5
   expect(root.querySelector<HTMLInputElement>('input[type=file]')!.value).toBe('');
   expect((root.getRootNode() as Document).activeElement).toBe(root.querySelector('input[type=file]'));
 
-  // The same files again: the address is known to hold a set, and the platform answers the stored one.
+  // The same files again: the address is known to hold a revision, and the platform answers the stored one.
   sets.publish.mockImplementationOnce(async () => ({ set: STORED, created: false }));
   await pick(...files());
   expect(said().status).toEqual([]);
-  expect(root.textContent).toContain('This address already holds a set. The same documents again change nothing. Different documents are refused.');
+  expect(root.textContent).toContain('Revision 1 of a set is published at this address. These files become its revision 2 if ' +
+    'they keep its metamodels with their language versions and every type, field, viewpoint and concept it defines, and ' +
+    'give each changed document a new version. Files of a published revision change nothing.');
   await confirm();
   button('Publish')!.click();
   await settle();
   expect(said()).toEqual({ status: [`This set is already published at ${BASE}.`], alert: [] });
+
+  // Other files at the address are its next revision, told as one; the list shows both (PD-16).
+  const REVISED = set('5', BASE, 'Service operations Metamodel', { revision: 2, publishedAt: '2026-12-15T09:00:00Z' });
+  sets.publish.mockImplementationOnce(async () => {
+    state.list = { publish: true, namespace: WORKSPACE, sets: [PINNED, OTHER, STORED, REVISED] };
+    return { set: REVISED, created: true };
+  });
+  await pick(...files().slice(0, 4), picked('service-operations-tax.ttl', generated[4]!.text + '\n# reviewed\n'));
+  await confirm();
+  button('Publish')!.click();
+  await settle();
+  expect(said()).toEqual({ status: [`Published at ${BASE} as revision 2.`], alert: [] });
+  expect(rows().map(row => [row[1], row[2]])).toEqual([[PINNED.namespace, '1'], [OTHER.namespace, '1'], [BASE, '1'], [BASE, '2']]);
+  // The next files at the address follow the latest revision.
+  await pick(...files());
+  expect(root.textContent).toContain('Revision 2 of a set is published at this address. These files become its revision 3 if');
+  sets.publish.mockImplementationOnce(async () => ({ set: REVISED, created: false }));
+  await confirm();
+  button('Publish')!.click();
+  await settle();
+  expect(said()).toEqual({ status: [`This set is already published at ${BASE} as revision 2.`], alert: [] });
 });
 
 it('says what stands in the way and offers no publication of such files (Req 14.5)', async () => {
@@ -310,8 +340,18 @@ it('tells each way the platform does not store a set, with its own reason (Req 1
   expect(root.querySelectorAll('table')).toHaveLength(2);
   expect(root.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(true);
 
+  // A later revision that does not keep what the latest one defines is refused with the platform's reason (PD-16).
+  sets.publish.mockRejectedValueOnce(refusal(422, 'invalid_asset_bundle', `This set would be revision 2 of ${BASE}, which keeps ` +
+    'what revision 1 defines. It no longer defines the field onto#supportTier. Publish a breaking change under a new version.'));
+  button('Publish')!.click();
+  await settle();
+  expect(said().alert).toEqual([`The platform did not take the set. This set would be revision 2 of ${BASE}, which keeps what ` +
+    'revision 1 defines. It no longer defines the field onto#supportTier. Publish a breaking change under a new version.']);
+  expect(sets.list).toHaveBeenCalledOnce();
+
   const cases: [Error, string][] = [
-    [refusal(409, 'asset_namespace_taken'), 'The set\'s address already holds different documents. A set is published once at its address.'],
+    // An address takes later revisions: a refusal of one as taken is not a reason this workspace knows.
+    [refusal(409, 'asset_namespace_taken'), 'The platform did not confirm the set. The list shows what is stored.'],
     [refusal(503, 'unavailable'), 'The platform cannot publish a set now. Try again later.'],
     [new Error('offline'), 'The platform did not confirm the set. The list shows what is stored.'],
     [refusal(404, 'not_found'), 'The workspace is no longer available to this account.'],
@@ -326,7 +366,7 @@ it('tells each way the platform does not store a set, with its own reason (Req 1
     expect(sets.list).toHaveBeenCalledTimes(++reads);
     expect(session.metamodelSetBusy).toBe(false);
   }
-  expect(sets.publish).toHaveBeenCalledTimes(5);
+  expect(sets.publish).toHaveBeenCalledTimes(6);
 });
 
 it('withdraws the form from an account that can no longer publish (Req 14.5)', async () => {
@@ -361,8 +401,8 @@ it('opens a draft of the open model on a set of its workspace, and says what fol
   const { adopt, button, headings, open, root, rows, said, session, sets } =
     await hosted({ publish: false, adopt: true }, MetamodelSetsPanel, [PINNED, OTHER], { adoptable: true });
   // Each set is offered to the open model, by a button named for the set.
-  expect(headings()).toEqual(['Metamodels', 'Address', 'Documents', 'Published', 'Open model']);
-  expect(rows().map(row => row[4])).toEqual(['Adopt', 'Adopt']);
+  expect(headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published', 'Open model']);
+  expect(rows().map(row => row[5])).toEqual(['Adopt', 'Adopt']);
   const offered = () => [...root.querySelectorAll<HTMLButtonElement>('tbody button')];
   expect(offered().map(item => item.getAttribute('aria-label'))).toEqual([
     `Adopt the set at ${PINNED.namespace} for the open model`, `Adopt the set at ${OTHER.namespace} for the open model`]);
@@ -383,7 +423,7 @@ it('opens a draft of the open model on a set of its workspace, and says what fol
   expect(said().status[0]).toContain('Discarding the draft ends the adoption.');
   // The list is read for the draft, which names its set. Nothing more is offered while it is open.
   expect(sets.list).toHaveBeenCalledTimes(2);
-  expect(rows().map(row => row[4])).toEqual(['', 'The open draft adopts this set']);
+  expect(rows().map(row => row[5])).toEqual(['', 'The open draft adopts this set']);
   expect(offered()).toEqual([]);
   expect(root.textContent).not.toContain('Nothing is sent until the draft is submitted');
 
@@ -393,7 +433,7 @@ it('opens a draft of the open model on a set of its workspace, and says what fol
   expect(open).toHaveBeenCalledTimes(3);
   expect(open.mock.calls.at(-1)).toHaveLength(1);
   expect(session.adoption).toBeUndefined();
-  expect(rows().map(row => row[4])).toEqual(['Adopt', 'Adopt']);
+  expect(rows().map(row => row[5])).toEqual(['Adopt', 'Adopt']);
   expect(said()).toEqual({ status: [], alert: [] });
   expect(button('Adopt')).toBeDefined();
 });
@@ -401,7 +441,7 @@ it('opens a draft of the open model on a set of its workspace, and says what fol
 it('offers a set only to an account and a model that can take one (Req 14.6)', async () => {
   // The platform lets this account adopt nothing: the list is as it was.
   const reader = await hosted({ publish: true, adopt: false }, MetamodelSetsPanel, [PINNED, OTHER], { adoptable: true });
-  expect(reader.headings()).toEqual(['Metamodels', 'Address', 'Documents', 'Published']);
+  expect(reader.headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published']);
   expect(reader.root.querySelector('tbody button')).toBeNull();
   expect(reader.root.textContent).not.toContain('Adopting a set');
   expect(await reader.session.adoptMetamodelSet(PINNED)).toEqual({ outcome: 'forbidden' });
@@ -412,7 +452,7 @@ it('offers a set only to an account and a model that can take one (Req 14.6)', a
 
   // A model on a set takes no other one: the source offers no draft, whatever the account may do.
   const taken = await hosted({ publish: true, adopt: true });
-  expect(taken.headings()).toEqual(['Metamodels', 'Address', 'Documents', 'Published']);
+  expect(taken.headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published']);
   expect(taken.rows()[0]![0]).toContain('The open version uses this set');
   expect(taken.root.querySelector('tbody button')).toBeNull();
   expect(await taken.session.adoptMetamodelSet(OTHER)).toEqual({ outcome: 'forbidden' });
@@ -452,7 +492,7 @@ it('says why the model was not opened on a set, and keeps the open model (Req 14
   expect(session.adoption).toBeUndefined();
   expect(session.busy).toBe(false);
   expect(sets.list).toHaveBeenCalledOnce();
-  expect(rows().map(row => row[4])).toEqual(['Adopt', 'Adopt']);
+  expect(rows().map(row => row[5])).toEqual(['Adopt', 'Adopt']);
 
   // The account's access, or the workspace's list, is not what was shown: both are read again.
   const reads = capabilities.mock.calls.length;
@@ -469,6 +509,102 @@ it('says why the model was not opened on a set, and keeps the open model (Req 14
   expect(rows().map(row => row[0])).toEqual([expect.stringContaining('Cost Metamodel')]);
   expect(session.openModel).toBe(before);
   expect(adopt).toHaveBeenCalledTimes(3);
+});
+
+it('offers a model on the bundled assets the latest revision of each set (Req 14.6, PD-16)', async () => {
+  const { adopt, root, rows, session } =
+    await hosted({ publish: false, adopt: true }, MetamodelSetsPanel, [PINNED, OTHER, LATER], { adoptable: true });
+  expect(rows().map(row => [row[1], row[2], row[5]])).toEqual([
+    [PINNED.namespace, '1', ''], [OTHER.namespace, '1', 'Adopt'], [PINNED.namespace, '2', 'Adopt']]);
+  // Each offer names its set by its address alone: one per address.
+  expect([...root.querySelectorAll('tbody button')].map(item => item.getAttribute('aria-label'))).toEqual([
+    `Adopt the set at ${OTHER.namespace} for the open model`, `Adopt the set at ${PINNED.namespace} for the open model`]);
+  root.querySelectorAll<HTMLButtonElement>('tbody button')[1]!.click();
+  await settle();
+  expect(adopt).toHaveBeenCalledExactlyOnceWith(LATER);
+  expect(session.adoption).toEqual({ id: LATER.id, sha256: LATER.sha256 });
+});
+
+it('moves a model on a set to another revision of it, and says what follows (Req 14.6, PD-16)', async () => {
+  const { adopt, headings, move, open, root, rows, said, session, sets } =
+    await hosted({ publish: false, adopt: true }, MetamodelSetsPanel, [PINNED, LATER, OTHER], { movable: true });
+  // Only the other revision of the set the open version is on is offered: a model on a set takes no other set.
+  expect(headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published', 'Open model']);
+  expect(rows().map(row => [row[1], row[2], row[5]])).toEqual([
+    [PINNED.namespace, '1', ''], [PINNED.namespace, '2', 'Use this revision'], [OTHER.namespace, '1', '']]);
+  expect(rows()[0]![0]).toContain('The open version uses this set');
+  const offered = () => [...root.querySelectorAll<HTMLButtonElement>('tbody button')];
+  expect(offered().map(item => item.getAttribute('aria-label'))).toEqual([
+    `Use revision 2 of the set at ${PINNED.namespace} for the open model`]);
+  expect(offered()[0]!.disabled).toBe(false);
+  expect(root.textContent).toContain('A model on a set moves to another revision of it by a change of its own.');
+  expect(root.textContent).not.toContain('Adopting a set');
+  expect(session.pinnedSet).toBe(PINNED);
+  expect(session.revisionsToMoveTo).toEqual([LATER]);
+  expect(await session.adoptMetamodelSet(LATER)).toEqual({ outcome: 'forbidden' });
+  // A set the platform did not list, or the revision the model is on, is not asked for.
+  expect(await session.moveToRevision({ ...LATER })).toEqual({ outcome: 'failed' });
+  expect(await session.moveToRevision(PINNED)).toEqual({ outcome: 'failed' });
+  expect(move).not.toHaveBeenCalled();
+
+  offered()[0]!.click();
+  await settle();
+  // The source opened the head of the branch on the revision; the draft changes nothing but the pin.
+  expect(move).toHaveBeenCalledExactlyOnceWith(LATER);
+  expect(adopt).not.toHaveBeenCalled();
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(session.adoption).toEqual({ id: LATER.id, sha256: LATER.sha256, from: { id: PINNED.id, sha256: '0'.repeat(64) } });
+  expect(session.moving).toBe(true);
+  expect(session.dirty).toBe(false);
+  expect(session.submittable).toBe(true);
+  expect(session.atCleanHead).toBe(false);
+  expect(said()).toEqual({ status: ['The draft is on revision 2 of this set. Check it under Review changes and submit it: the ' +
+    'model is on that revision once the change is published. Discarding the draft keeps the revision the model is on.'], alert: [] });
+  // The version the draft starts from is still on its revision; the draft names the one it moves to.
+  expect(sets.list).toHaveBeenCalledTimes(2);
+  expect(rows().map(row => row[5])).toEqual(['', 'The open draft moves to this revision', '']);
+  expect(rows()[0]![0]).toContain('The open version uses this set');
+  expect(offered()).toEqual([]);
+  expect(root.textContent).not.toContain('A model on a set moves to another revision');
+
+  // Discarding the draft keeps the revision the model is on, and the other one is offered again.
+  await session.discard();
+  await settle();
+  expect(open).toHaveBeenCalledTimes(3);
+  expect(open.mock.calls.at(-1)).toHaveLength(1);
+  expect([session.adoption, session.moving, session.submittable]).toEqual([undefined, false, false]);
+  expect(rows().map(row => row[5])).toEqual(['', 'Use this revision', '']);
+  expect(said()).toEqual({ status: [], alert: [] });
+});
+
+it('offers a move only from the current version, and only to an account that may take a set (Req 14.6, PD-16)', async () => {
+  // An account that adopts nothing moves nothing: the list is as it was.
+  const reader = await hosted({ publish: false, adopt: false }, MetamodelSetsPanel, [PINNED, LATER], { movable: true });
+  expect(reader.headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published']);
+  expect(reader.root.querySelector('tbody button')).toBeNull();
+  expect(reader.session.revisionsToMoveTo).toEqual([]);
+  expect(await reader.session.moveToRevision(LATER)).toEqual({ outcome: 'forbidden' });
+  expect(reader.move).not.toHaveBeenCalled();
+  mounted!.unmount();
+  await stop!();
+  document.body.replaceChildren();
+
+  // A set with one revision offers nothing to move to.
+  const single = await hosted({ publish: false, adopt: true }, MetamodelSetsPanel, [PINNED, OTHER], { movable: true });
+  expect(single.headings()).toEqual(['Metamodels', 'Address', 'Revision', 'Documents', 'Published']);
+  expect(single.root.textContent).not.toContain('moves to another revision');
+  mounted!.unmount();
+  await stop!();
+  document.body.replaceChildren();
+
+  // An older version of the branch is no place to start from: the revision is shown, and why it cannot be taken now.
+  const behind = await hosted({ publish: false, adopt: true }, MetamodelSetsPanel, [PINNED, LATER], { movable: true, behind: true });
+  const offered = behind.root.querySelector<HTMLButtonElement>('tbody button')!;
+  expect(offered.textContent?.trim()).toBe('Use this revision');
+  expect(offered.disabled).toBe(true);
+  expect(behind.root.textContent).toContain('Moving needs the current version of this branch, with no draft and no edit in progress.');
+  expect(await behind.session.moveToRevision(LATER)).toEqual({ outcome: 'failed' });
+  expect(behind.move).not.toHaveBeenCalled();
 });
 
 it('reads the lists of the workspace again for each model the session opens (Req 14.4, Req 14.5)', async () => {

@@ -43,9 +43,12 @@ invitations can be revoked. A change applies to the member's next request. Under
 Metamodel sets**, the administrator sees the metamodel sets the workspace published on the platform and
 publishes a generated one: the Turtle files of one metamodel in one version, shown with the address each
 document is answered at before they are sent. Anyone who has a document's address can read it there, which
-the administrator confirms first. Beside a published set, **Adopt** opens a draft of the open model on that
-set. Submitted under Review changes and published, the change puts the model on the set, and every later
-version of the branch is read and checked with it. **New branch** starts a branch at the open version. For a model the platform has bound to Git,
+the administrator confirms first. Files for an address that holds a set are its next revision, which keeps
+what the latest one defines. Beside the latest revision of a set, **Adopt** opens a draft of the open model
+on it. Submitted under Review changes and published, the change puts the model on the set, and every later
+version of the branch is read and checked with it. A model on a set moves to another revision of it with
+**Use this revision**: the draft changes nothing but the revision, and Review says what the move changes in
+the forms. **New branch** starts a branch at the open version. For a model the platform has bound to Git,
 Review shows the branch's published and working branches in Git, with **Publish to Git** and **Submit Git
 changes for review** for a change made in a modeller. In **Reports**, the members who can open the whole
 model find its **Shared reports**: an editor shares a saved definition with **Share report**, and its author

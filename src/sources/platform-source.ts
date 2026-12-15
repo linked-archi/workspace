@@ -530,13 +530,16 @@ export class PlatformModelSource implements ModelSource {
   /**
    * With `adopted`, which is given for the head of a branch only, that version opens on the set of the
    * workspace in place of its own pin, and the draft starts with the set's metamodels declared. Its submission
-   * names the set, and the platform decides (Req 14.6, WD-76).
+   * names the set, and the platform decides (Req 14.6, WD-76). A version on a set opens on another revision of
+   * it the same way, and declares nothing: a revision has the same metamodels, and the draft changes the pin
+   * alone (PD-16).
    */
   private async openVersion(model: ModelRef, version?: VersionRef, adopted?: PublishedSet): Promise<OpenModel> {
     const lifetime = new AbortController();
     const signal = lifetime.signal;
     let editor: EditableModel | undefined;
     let scoped = false;
+    let moving = false;
     try {
       const branch = await this.branch(model.branchId, signal);
       const base = Object.freeze({ id: version?.id ?? branch.headVersion });
@@ -549,7 +552,10 @@ export class PlatformModelSource implements ModelSource {
       const graphs = new Set(manifest.graphs.map(graph => graph.iri));
       if (adopted) {
         if (!this.sessionUrl || !this.setAccess?.adopt) throw new Error('This account cannot adopt a metamodel set for this model.');
-        if (manifest.assetBundle.id !== BUNDLED_SET) throw new Error('This model is on a metamodel set already.');
+        // Whether the set is a revision of the one the version is on is the platform's to decide.
+        moving = manifest.assetBundle.id !== BUNDLED_SET;
+        if (moving && (!SHA.test(manifest.assetBundle.id) || manifest.assetBundle.id === adopted.id))
+          throw new Error('This model is on a metamodel set already.');
         if (scoped || !SHA.test(adopted.id) || !SHA.test(adopted.sha256) || !adopted.metamodels.length)
           throw new Error('A metamodel set is adopted on the complete current version of a branch.');
       }
@@ -581,8 +587,10 @@ export class PlatformModelSource implements ModelSource {
       const current = editor;
       const normalized = scoped ? undefined : indexedQuads(current.serialize('trig'), graphs);
       // The declaration is the draft's first change: what is sent is what differs from the version as it opened.
-      if (adopted) await current.declareMetamodels(adopted.metamodels.map(metamodel => metamodel.iri));
-      const adoption = adopted && Object.freeze({ id: adopted.id, sha256: adopted.sha256 });
+      if (adopted && !moving) await current.declareMetamodels(adopted.metamodels.map(metamodel => metamodel.iri));
+      const adoption = adopted && Object.freeze({
+        id: adopted.id, sha256: adopted.sha256, ...(moving ? { from: Object.freeze({ ...manifest.assetBundle }) } : {}),
+      });
       const local = await openLocal(current);
       const ref = { iri: manifest.modelIri, branchId: branch.id };
       return {
@@ -591,11 +599,12 @@ export class PlatformModelSource implements ModelSource {
         platform: {
           branch, assetBundle: manifest.assetBundle,
           ...(adoption ? { adoption } : {}),
-          // A model takes a set once, from the bundled assets, at the head of a branch. The platform decides each time.
-          ...(this.sessionUrl && this.config.access === undefined && !scoped && !adoption &&
-              base.id === branch.headVersion && manifest.assetBundle.id === BUNDLED_SET ? {
-            adoptMetamodelSet: (set: PublishedSet) => this.openVersion(ref, undefined, set),
-          } : {}),
+          // A model takes a set once, from the bundled assets, and moves between the revisions of that set, at the
+          // head of a branch. The platform decides each time (PD-16).
+          ...(this.sessionUrl && this.config.access === undefined && !scoped && !adoption && base.id === branch.headVersion
+            ? manifest.assetBundle.id === BUNDLED_SET ? { adoptMetamodelSet: (set: PublishedSet) => this.openVersion(ref, undefined, set) }
+              : SHA.test(manifest.assetBundle.id) ? { moveToRevision: (set: PublishedSet) => this.openVersion(ref, undefined, set) } : {}
+            : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { members: this.members(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined && !scoped ? { sharedReports: this.sharedReports(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { metamodelSets: this.metamodelSets(signal) } : {}),
@@ -695,7 +704,9 @@ export class PlatformModelSource implements ModelSource {
           if (removed.some(quad => !exact.has(quadKey(quad))))
             return { status: 'refused', reason: 'This edit depends on a local normalization absent from the source version.' };
           const added = difference(working, normalized).filter(quad => !exact.has(quadKey(quad)));
-          if (!removed.length && !added.length) return { status: 'refused', reason: 'The draft has no RDF changes to submit.' };
+          // A move to another revision changes the pin, which the submission names: it may change nothing else.
+          if (!removed.length && !added.length && !adoption?.from)
+            return { status: 'refused', reason: 'The draft has no RDF changes to submit.' };
           const part = async (quads: Quad[]) => {
             const text = quads.length ? current.io.serializeQuads(quads, ref.iri, 'trig') : '';
             return { trig: text, sha256: await digest(text) };
@@ -705,8 +716,9 @@ export class PlatformModelSource implements ModelSource {
             const review = await this.json<PlatformReview>(`/branches/${branch.id}/change-sets`, {
               baseVersion: base.id, removed: removedPart, added: addedPart, origin: 'workspace',
               ...(change.message ? { message: change.message } : {}),
-              // The set this draft was opened on: the platform checks the candidate against it (Req 14.6).
-              ...(adoption ? { assetBundle: adoption } : {}),
+              // The set this draft was opened on: the platform checks the candidate against it (Req 14.6). The
+              // platform names a set by its identifier and pin alone; where the model moves from is its own record.
+              ...(adoption ? { assetBundle: { id: adoption.id, sha256: adoption.sha256 } } : {}),
             }, signal);
             return { status: 'proposed', reviewId: opaqueId(review.id) };
           } catch (error) {

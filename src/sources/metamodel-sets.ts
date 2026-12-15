@@ -19,8 +19,13 @@ export interface PublishedMetamodel {
 export interface PublishedSet {
   readonly id: string;
   readonly sha256: string;
-  /** The address every document of the set is under. */
+  /**
+   * The address every document of the set is under. Its version is the extension's language version, so the
+   * revisions of one extension share it (PD-16).
+   */
   readonly namespace: string;
+  /** The set's number among the revisions published at its address, from 1, in the order they were published. */
+  readonly revision: number;
   readonly documents: readonly PublishedSetDocument[];
   readonly metamodels: readonly PublishedMetamodel[];
   readonly publishedAt: string;
@@ -37,7 +42,7 @@ export interface PublishedSetList {
 /** What the account may do with the workspace's sets beyond reading the list, as the editing access says it. */
 export interface MetamodelSetAccess {
   readonly publish: boolean;
-  /** May the account put the open model on a set, by a change that names it (Req 14.6). */
+  /** May the account put the open model on a set, or on another revision of its set, by a change that names it (Req 14.6). */
   readonly adopt: boolean;
 }
 
@@ -50,7 +55,8 @@ export interface SetDocument {
 
 /**
  * The sets of the open model's workspace. A set is published once and never changed: sending the same
- * documents again answers the stored set, with `created` false.
+ * documents again answers the stored set, with `created` false. Other documents at the address of a set are
+ * its next revision, which the platform takes when they keep what the latest revision defines (PD-16).
  */
 export interface MetamodelSets {
   list(): Promise<PublishedSetList>;
@@ -68,26 +74,30 @@ export const SET_BYTES = 8 * 1024 * 1024;
 const SHA = /^[a-f0-9]{64}$/;
 const ADDRESS = /^https?:\/\/[^\s/]+\/\S*$/;
 
-/** Why the platform did not store a set. `refused`: it gave a reason, about the documents or about what the kernel reads from them. */
-export type SetRefusal = 'refused' | 'taken' | 'forbidden' | 'gone' | 'unavailable';
+/**
+ * Why the platform did not store a set. `refused`: it gave a reason, about the documents, about what the kernel
+ * reads from them, or about what they change from the latest revision at their address.
+ */
+export type SetRefusal = 'refused' | 'forbidden' | 'gone' | 'unavailable';
 /** How a publication ended. `failed`: no answer from the platform, or one that says nothing of the set. */
 export type SetPublication =
   | { readonly outcome: 'published' | 'unchanged'; readonly set: PublishedSet }
   | { readonly outcome: SetRefusal | 'failed'; readonly reason?: string };
 
 /**
- * How opening a draft on a set ended (Req 14.6). `failed`: the set, or the model on it, could not be opened;
- * the reason is the platform's or the kernel's own sentence.
+ * How opening a draft on a set ended (Req 14.6): `adopting` a set, or `moving` to another revision of the set
+ * the model is on. `failed`: the set, or the model on it, could not be opened; the reason is the platform's or
+ * the kernel's own sentence.
  */
 export type SetAdoption =
   | { readonly outcome: 'adopting' }
+  | { readonly outcome: 'moving'; readonly revision: number }
   | { readonly outcome: 'forbidden' | 'gone' | 'failed'; readonly reason?: string };
 
 export function setRefusal(error: unknown): { readonly outcome: SetRefusal; readonly reason?: string } | undefined {
-  const { status, code, message } = (error ?? {}) as { status?: unknown; code?: unknown; message?: unknown };
+  const { status, message } = (error ?? {}) as { status?: unknown; message?: unknown };
   // The reason is the platform's own sentence, about this account's documents. It is shown as text.
   if (status === 422 || status === 400) return { outcome: 'refused', ...(typeof message === 'string' && message ? { reason: message } : {}) };
-  if (status === 409 && code === 'asset_namespace_taken') return { outcome: 'taken' };
   if (status === 403) return { outcome: 'forbidden' };
   if (status === 404) return { outcome: 'gone' };
   if (status === 503) return { outcome: 'unavailable' };
@@ -97,15 +107,16 @@ const invalid = () => new Error('The platform returned an invalid list of metamo
 
 /** One stored set. Its names come from documents another account published: checked here, rendered as text. */
 export function readPublishedSet(result: unknown): PublishedSet {
-  const { id, sha256, namespace, documents, metamodels, publishedAt } = (result ?? {}) as Record<string, unknown>;
+  const { id, sha256, namespace, revision, documents, metamodels, publishedAt } = (result ?? {}) as Record<string, unknown>;
   if (typeof id !== 'string' || !SHA.test(id) || typeof sha256 !== 'string' || !SHA.test(sha256)
     || typeof namespace !== 'string' || !ADDRESS.test(namespace) || !namespace.endsWith('/')
+    || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1
     || !Array.isArray(documents) || !documents.length || documents.length > SET_DOCUMENT_LIMIT
     || !Array.isArray(metamodels) || !metamodels.length || metamodels.length > 16
     || typeof publishedAt !== 'string' || !Number.isFinite(Date.parse(publishedAt))) throw invalid();
   const seen = new Set<string>();
   return {
-    id, sha256, namespace, publishedAt,
+    id, sha256, namespace, revision, publishedAt,
     documents: documents.map((item: unknown): PublishedSetDocument => {
       const { iri, sha256: digest } = (item ?? {}) as Record<string, unknown>;
       if (typeof iri !== 'string' || !iri.startsWith(namespace) || /\s/.test(iri) || seen.has(iri)
@@ -129,6 +140,13 @@ export function readPublishedSetList(result: unknown): PublishedSetList {
     || (namespace !== undefined && (typeof namespace !== 'string' || !ADDRESS.test(namespace) || !namespace.endsWith('/')))) throw invalid();
   const sets = bundles.map(readPublishedSet);
   if (new Set(sets.map(set => set.id)).size !== sets.length
+    || new Set(sets.map(set => `${set.revision} ${set.namespace}`)).size !== sets.length
     || (namespace !== undefined && sets.some(set => !set.namespace.startsWith(namespace)))) throw invalid();
   return { publish, ...(namespace === undefined ? {} : { namespace }), sets };
+}
+
+/** The latest revision the list has at an address, which the next set published there follows (PD-16). */
+export function latestRevision(list: PublishedSetList | undefined, namespace: string): PublishedSet | undefined {
+  return list?.sets.filter(set => set.namespace === namespace)
+    .reduce<PublishedSet | undefined>((latest, set) => !latest || set.revision > latest.revision ? set : latest, undefined);
 }

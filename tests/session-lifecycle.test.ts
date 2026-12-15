@@ -608,7 +608,7 @@ async function adoptable(access: { adopt: boolean; directSave?: boolean } = { ad
     return { documentIri: iri, text, format: 'text/turtle', origin: 'uploaded' };
   } };
   const set: PublishedSet = {
-    id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: SET_BASE, publishedAt: '2026-12-11T09:00:00Z',
+    id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: SET_BASE, revision: 1, publishedAt: '2026-12-11T09:00:00Z',
     documents: [...documents.keys()].map(iri => ({ iri, sha256: 'd'.repeat(64) })),
     metamodels: [{ iri: SET_MANIFEST, name: 'Service operations', version: '1.0.0' }],
   };

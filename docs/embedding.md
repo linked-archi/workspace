@@ -164,26 +164,37 @@ account's access again when Review opens and when reviews or the version are ref
 given administration while its page is open gets the section then, without a reload.
 
 A workspace administrator also sees **Administration → Metamodel sets**: the metamodel sets the workspace
-published on the platform, each with its metamodels, its address and the time it was published, and a
-mark on the set the open version uses. Where the platform lets the account publish, the administrator
+published on the platform, each with its metamodels, its address, its revision at that address and the
+time it was published, and a mark on the set the open version uses. Where the platform lets the account publish, the administrator
 chooses the Turtle files of one metamodel in one version, as an authoring tool exported them. Before
 anything is sent, the workspace shows the metamodels the files declare and the address each document is
 answered at, and says what stands in the way. The documents of a published set are public: anyone who has
 an address can read the document there without signing in, and the set cannot be changed or removed in
 the workspace. The administrator confirms this before **Publish** is offered. The files are sent as they
-are. The platform decides whether they are a metamodel, and its reason for a refusal is shown. Publishing a
-set changes no model. The section appears when the platform's editing access reports `assetBundles` and
+are. The platform decides whether they are a metamodel, and its reason for a refusal is shown. Files for
+an address that holds a set are its next revision: the workspace says so before they are sent, and the
+platform takes them where they keep the set's metamodels with their language versions and every type, field,
+viewpoint and concept the latest revision defines, and give each changed document a new version. Publishing
+a set changes no model. The section appears when the platform's editing access reports `assetBundles` and
 the host sets no `access` limit.
 
 A model is put on a published set by a change of its own. Where the editing access reports
-`assetBundles.adopt`, the section offers **Adopt** beside each set, for a complete model on the bundled
-metamodel, at the current version of its branch with no draft open. **Adopt** opens a draft of that version
+`assetBundles.adopt`, the section offers **Adopt** beside the latest revision of each set, for a complete
+model on the bundled metamodel, at the current version of its branch with no draft open. **Adopt** opens a draft of that version
 on the set: the workspace reads the set's documents through the session, checks them against the set's pin
 and declares the set's metamodels in the draft. Nothing is sent until the draft is submitted under Review
 changes, where the workspace says that the draft adopts the set. The platform checks the model against the
 set, and the review says that the change puts the model on it. Once the change is published, the new
 version is pinned to the set and the section marks it. Discarding the draft ends the adoption. A model
 takes one set.
+
+A model on a set moves to another revision of it, later or earlier, by a change of its own as well. The
+section offers **Use this revision** beside the other revisions of the set the open version is on, under the
+same conditions as **Adopt**. It opens a draft of that version on the revision, which changes nothing in the
+model: Review changes says that the draft moves the model and what the revision changes in the forms of the
+model's types, and submitting it names the revision. The review says the same to its reviewers. Once the
+change is published, the new version is pinned to that revision. Discarding the draft keeps the revision
+the model is on.
 
 A member who may propose starts a branch at the open version with **New branch**. When the platform's
 editing access reports `git` for a model bound to a Git repository, and the host sets no `access` limit,
@@ -348,7 +359,12 @@ workspace offers:
   (`src/sources/metamodel-sets.ts`). Where the capability's `adopt` is true and the open model's `platform`
   has `adoptMetamodelSet`, the section offers **Adopt**: the function answers another open model, of the
   same version, that loads the set, declares its metamodels as its first change and names the set as its
-  `platform.adoption`. A review that puts a model on a set names the set as its `assetBundle`;
+  `platform.adoption`. Each listed set has its `revision` at its address. Where the open model is on a set
+  and its `platform` has `moveToRevision`, the section offers **Use this revision** beside the other
+  revisions of that set: the function answers another open model, of the same version, that loads the
+  revision and changes nothing, with `platform.adoption` naming the revision and, as `from`, the set the
+  version is on. A review that puts a model on a set, or on another revision of its set, names it as its
+  `assetBundle`;
 - with `sharedReports` among the capabilities and a `sharedReports` API on the open model's `platform`, Reports
   lists the model's shared report definitions. The capability's `add` and `manage` say whether the user shares
   definitions and removes other users'. Each change carries the revision of the list it was prepared against

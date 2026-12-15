@@ -882,7 +882,7 @@ describe('metamodel sets of the workspace', () => {
       { iri: base + 'metamodel#', name: 'operations-metamodel.ttl', content: '# Übersicht\n', address: base + 'metamodel' },
     ];
     const kept = (over: Record<string, unknown> = {}) => ({
-      id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: base,
+      id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: base, revision: 1,
       documents: documents.map(({ iri, name, content }) => ({ iri, path: `${'b'.repeat(64)}/${name}`, sha256: sha(content) })),
       metamodels: [{ iri: base + 'metamodel#Operations', name: 'Operations', version: '1.0' }],
       publishedAt: '2026-12-11T09:00:00Z', ...over,
@@ -925,17 +925,21 @@ describe('metamodel sets of the workspace', () => {
       expect((await adapter.capabilities()).metamodelSets).toEqual({ publish: true, adopt: false });
       const shown = await sets.list();
       expect(shown).toMatchObject({ publish: true, namespace: workspace });
-      expect(shown.sets).toEqual([{ id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: base, publishedAt: '2026-12-11T09:00:00Z',
+      expect(shown.sets).toEqual([{ id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: base, revision: 1, publishedAt: '2026-12-11T09:00:00Z',
         documents: documents.map(({ iri, content }) => ({ iri, sha256: sha(content) })),
         metamodels: [{ iri: base + 'metamodel#Operations', name: 'Operations', version: '1.0' }] }]);
 
       const published = await sets.publish(documents);
-      expect(published).toMatchObject({ created: true, set: { id: 'b'.repeat(64), namespace: base } });
+      expect(published).toMatchObject({ created: true, set: { id: 'b'.repeat(64), namespace: base, revision: 1 } });
+      // Other documents at the address are its next revision, which the platform numbers (PD-16).
+      answer = { status: 201, body: kept({ id: 'd'.repeat(64), revision: 2 }) };
+      expect(await sets.publish(documents)).toMatchObject({ created: true, set: { id: 'd'.repeat(64), namespace: base, revision: 2 } });
       // The same set again is the stored one.
       answer = { status: 200, body: kept() };
       expect((await sets.publish(documents)).created).toBe(false);
 
       const [read, sent] = requests;
+      expect(requests.filter(made => made.request.method === 'POST')).toHaveLength(3);
       expect([read, sent].map(made => [made!.request.method, made!.path])).toEqual([['GET', setsPath], ['POST', setsPath]]);
       expect(new Headers(read!.request.headers).has('X-Test-CSRF')).toBe(false);
       expect(new Headers(sent!.request.headers).get('X-Test-CSRF')).toMatch(/^token-/);
@@ -955,12 +959,15 @@ describe('metamodel sets of the workspace', () => {
         answer = { status: 201, body: different };
         await expect(sets.publish(documents), JSON.stringify(different)).rejects.toThrow('different metamodel set');
       }
-      answer = { status: 201, body: { ...kept(), id: 'none' } };
-      await expect(sets.publish(documents)).rejects.toThrow('invalid list of metamodel sets');
+      for (const malformed of [{ ...kept(), id: 'none' }, kept({ revision: 0 }), kept({ revision: undefined })]) {
+        answer = { status: 201, body: malformed };
+        await expect(sets.publish(documents), JSON.stringify(malformed)).rejects.toThrow('invalid list of metamodel sets');
+      }
 
       // The platform's refusal keeps its status, code and sentence, which say what the workspace tells the member.
+      // An address takes later revisions: a platform's refusal of one as taken is no reason the workspace tells.
       for (const [status, code, outcome] of [[422, 'invalid_asset_bundle', 'refused'], [400, 'invalid_request', 'refused'],
-        [409, 'asset_namespace_taken', 'taken'], [403, 'forbidden', 'forbidden'], [404, 'not_found', 'gone'],
+        [409, 'asset_namespace_taken', undefined], [403, 'forbidden', 'forbidden'], [404, 'not_found', 'gone'],
         [503, 'unavailable', 'unavailable']] as const) {
         answer = { status, body: { code, message: 'The platform says why.' } };
         const failure = await sets.publish(documents).catch((error: unknown) => error);
@@ -980,7 +987,7 @@ describe('metamodel sets of the workspace', () => {
   const BUNDLED = { ...VERSION, sha256: sha(MODEL_QUAD), assetBundle: { id: 'la-gram-bundled', sha256: '1'.repeat(64) } };
   const SET_BASE = 'https://platform.example.test/meta/team/architecture/operations/1.0.0/';
   const SET: PublishedSet = {
-    id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: SET_BASE, publishedAt: '2026-12-11T09:00:00Z',
+    id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: SET_BASE, revision: 1, publishedAt: '2026-12-11T09:00:00Z',
     documents: [{ iri: SET_BASE + 'metamodel#', sha256: 'd'.repeat(64) }],
     metamodels: [{ iri: SET_BASE + 'metamodel#Operations', name: 'Operations', version: '1.0' },
       { iri: SET_BASE + 'metamodel#Support', name: 'Support', version: '1.0' }],
@@ -1164,6 +1171,106 @@ describe('metamodel sets of the workspace', () => {
       await opened.close();
       vi.mocked(EditableModel.open).mockImplementation(plain);
     }
+  });
+
+  it('opens the head of a branch on another revision of its set, and names it in a change of the pin alone (Req 14.6, PD-16)', async () => {
+    // A version on revision 1 of a set, and revision 2 at the same address.
+    const ON_SET = { ...BUNDLED, assetBundle: SET_PIN };
+    const LATER: PublishedSet = { ...SET, id: 'e'.repeat(64), sha256: 'f'.repeat(64), revision: 2, publishedAt: '2026-12-15T09:00:00Z' };
+    const LATER_PIN = { id: LATER.id, sha256: LATER.sha256 };
+    const { source, access, fetcher, history } = prepare(ON_SET, MODEL_QUAD);
+    Object.assign(access, adopting);
+    const stored = `${API}/tenants/team/workspaces/architecture/asset-bundles/${LATER.id}`;
+    const requests: { path: string; request: RequestInit }[] = [];
+    const previous = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, request) => {
+      const path = new URL(url).pathname;
+      if (path === `${MODEL}/branches/${BRANCH.id}/change-sets`) {
+        requests.push({ path, request });
+        return Response.json({ id: 'move-review' }, { status: 201 });
+      }
+      if (!path.startsWith(stored)) return previous(url, request);
+      requests.push({ path, request });
+      return new Response(new TextEncoder().encode('{"documents": []}\n'));
+    });
+    // An editor that keeps the version's statements: neither the version nor the draft of a move changes one.
+    const editors: { readonly declareMetamodels: ReturnType<typeof vi.fn> }[] = [];
+    const plain = vi.mocked(EditableModel.open).getMockImplementation()!;
+    vi.mocked(EditableModel.open).mockImplementation(async text => {
+      const editor = {
+        iri: MODEL_IRI, writable: true, errors: [], label: 'Shop', dirty: false, dispose: vi.fn(), serialize: vi.fn(() => text),
+        declareMetamodels: vi.fn(async () => undefined), changeSet: vi.fn(() => 'draft'), io: { serializeQuads: () => '' },
+      };
+      editors.push(editor);
+      return editor as never;
+    });
+    const change = { id: 'urn:change', model: modelRef, base: { id: ON_SET.id }, origin: 'workspace' as const,
+      intent: 'propose' as const, trig: 'draft', sha256: sha('draft') };
+
+    const adapter = source();
+    await adapter.capabilities();
+    const opened = await adapter.open(modelRef);
+    try {
+      // A version on a set is offered the other revisions of that set, and no other set.
+      expect(opened.platform!.adoptMetamodelSet).toBeUndefined();
+      expect(typeof opened.platform!.moveToRevision).toBe('function');
+      // A draft that changes nothing has nothing to submit: only a move changes the pin alone.
+      await expect(opened.submit(change)).resolves.toEqual({ status: 'refused', reason: 'The draft has no RDF changes to submit.' });
+      expect(requests).toEqual([]);
+
+      const draft = await opened.platform!.moveToRevision!(LATER);
+      try {
+        // The same version of the same branch, read with the revision; the version keeps its pin until the move is published.
+        expect(draft.ref).toEqual(opened.ref);
+        expect(draft.base).toEqual(opened.base);
+        expect(draft.readOnly).toBe(false);
+        expect(draft.platform!.assetBundle).toEqual(SET_PIN);
+        expect(draft.platform!.adoption).toEqual({ ...LATER_PIN, from: SET_PIN });
+        expect(draft.platform!.moveToRevision).toBeUndefined();
+        expect(draft.platform!.adoptMetamodelSet).toBeUndefined();
+        const [pin, assets] = vi.mocked(makePlatformAssetSource).mock.calls.at(-1)!;
+        expect(pin).toEqual(LATER_PIN);
+        await assets.extension!.index();
+        expect(requests.map(made => [made.request.method, made.path])).toEqual([['GET', stored]]);
+        requests.length = 0;
+        // A revision has the metamodels of the set the version declares: the draft declares nothing.
+        expect(editors[1]!.declareMetamodels).not.toHaveBeenCalled();
+
+        // The change set changes no statement and names the revision as the platform lists it: its identifier and pin.
+        await expect(draft.submit(change)).resolves.toEqual({ status: 'proposed', reviewId: 'move-review' });
+        expect(JSON.parse(String(requests.at(-1)!.request.body))).toEqual({ baseVersion: ON_SET.id, origin: 'workspace',
+          removed: { trig: '', sha256: EMPTY_SHA }, added: { trig: '', sha256: EMPTY_SHA }, assetBundle: LATER_PIN });
+        expect(new Headers(requests.at(-1)!.request.headers).get('X-Test-CSRF')).toMatch(/^token-/);
+      } finally { await draft.close(); }
+
+      // The revision the version is on, what is not a set, or an account without the right opens nothing.
+      const move = opened.platform!.moveToRevision!;
+      await expect(move(SET)).rejects.toThrow('This model is on a metamodel set already.');
+      for (const malformed of [{ ...LATER, id: 'la-gram-bundled' }, { ...LATER, sha256: 'f'.repeat(63) }, { ...LATER, metamodels: [] }])
+        await expect(move(malformed), JSON.stringify(malformed)).rejects.toThrow('A metamodel set is adopted on the complete current version of a branch.');
+      Object.assign(access, { assetBundles: { publish: true, adopt: false } });
+      await adapter.capabilities();
+      await expect(move(LATER)).rejects.toThrow('This account cannot adopt a metamodel set for this model.');
+      Object.assign(access, adopting);
+      await adapter.capabilities();
+      expect(editors).toHaveLength(2);
+    } finally {
+      await opened.close();
+      vi.mocked(EditableModel.open).mockImplementation(plain);
+    }
+
+    // A move starts at the head of a branch, in a session of the member's own, from the whole model.
+    const offered = async (from: PlatformModelSource, version?: { id: string }) => {
+      const opened = await from.open(modelRef, version);
+      try { return typeof opened.platform!.moveToRevision === 'function'; } finally { await opened.close(); }
+    };
+    expect(await offered(adapter)).toBe(true);
+    history.set('earlier', { manifest: { ...ON_SET, id: 'earlier' }, rdf: MODEL_QUAD });
+    expect(await offered(adapter, { id: 'earlier' })).toBe(false);
+    expect(await offered(source({ access: 'propose' }))).toBe(false);
+    expect(await offered(source({ authentication: 'bearer' }))).toBe(false);
+    history.set(ON_SET.id, { manifest: { ...ON_SET, complete: false, graphs: ON_SET.graphs.slice(0, 1) }, rdf: MODEL_QUAD });
+    expect(await offered(adapter)).toBe(false);
   });
 
   it('reads the set a review names, and refuses one that is not a set (Req 14.6)', async () => {

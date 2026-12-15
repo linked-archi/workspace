@@ -262,13 +262,25 @@ export interface PlatformBranchSession {
   /** The metamodel sets the model's workspace published, where the platform keeps them (Req 14.5). */
   readonly metamodelSets?: MetamodelSets;
   readonly assetBundle: { readonly id: string; readonly sha256: string };
-  /** The published set the draft of this session adopts: its submission names it (Req 14.6). */
-  readonly adoption?: { readonly id: string; readonly sha256: string };
+  /**
+   * The published set the draft of this session adopts, or the revision it moves to: its submission names it
+   * (Req 14.6). `from` is the revision a move leaves, the version's own pin (PD-16).
+   */
+  readonly adoption?: {
+    readonly id: string; readonly sha256: string;
+    readonly from?: { readonly id: string; readonly sha256: string };
+  };
   /**
    * Opens the head of this branch as a draft on a set the workspace published, with the set's metamodels
    * declared (Req 14.6). Present for a complete model on the bundled assets, opened at its branch head.
    */
   adoptMetamodelSet?(set: PublishedSet): Promise<OpenModel>;
+  /**
+   * Opens the head of this branch as a draft on another revision of the set it is on, which the workspace
+   * published at the same address (Req 14.6, PD-16). The draft changes nothing but the pin, and can be
+   * submitted as it is. Present for a complete model on a published set, opened at its branch head.
+   */
+  moveToRevision?(set: PublishedSet): Promise<OpenModel>;
   /** Present when this session exposes a read-only subset of the model's graphs. */
   readonly visibleGraphRoles?: readonly PlatformGraphRole[];
   branches(): Promise<readonly PlatformBranch[]>;

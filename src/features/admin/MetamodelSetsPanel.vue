@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue';
 import { chosenSetFiles, readSetFiles, type SetDraft, type SetProblem } from '../../model/metamodel-set-files';
 import {
-  SET_BYTES, SET_DOCUMENT_BYTES, SET_DOCUMENT_LIMIT, type PublishedSet, type SetAdoption, type SetPublication,
+  SET_BYTES, SET_DOCUMENT_BYTES, SET_DOCUMENT_LIMIT, latestRevision, type PublishedSet, type SetAdoption, type SetPublication,
 } from '../../sources/metamodel-sets';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
@@ -29,8 +29,10 @@ let choice = 0;
 const adopted = shallowRef<{ readonly result: SetAdoption; readonly model: unknown }>();
 const adoptionOutcome = computed(() => adopted.value?.model === session.openModel ? adopted.value.result : undefined);
 const adopting = ref(false);
-// The column of the open model: where the account may put it on a set, and while its draft adopts one.
-const showsModel = computed(() => session.offersSetAdoption || !!session.adoption);
+// The column of the open model: where the account may put it on a set or on another revision of its set, and
+// while its draft adopts one or moves to one (Req 14.6, PD-16).
+const offersMove = computed(() => session.revisionsToMoveTo.length > 0);
+const showsModel = computed(() => session.offersSetAdoption || offersMove.value || !!session.adoption);
 
 // The list is the open model's workspace's, read for each model the session opens: a branch, a newer
 // version, the draft of an adoption. What was chosen for another one is not kept.
@@ -43,10 +45,11 @@ watch(() => session.openModel, () => {
 const ready = computed(() => !!draft.value?.documents.length && !draft.value.problems.length);
 // While the list is read again, what is stored and what the account may do are not known.
 const waiting = computed(() => session.metamodelSetBusy || session.metamodelSetStatus !== 'ready');
-const held = computed(() => {
-  const address = draft.value?.namespace;
-  return !!address && !!list.value?.sets.some(set => set.namespace === address);
-});
+// Files for an address that has a set are its next revision, which keeps what the latest one defines (PD-16).
+const latest = computed(() => draft.value?.namespace ? latestRevision(list.value, draft.value.namespace) : undefined);
+// A model takes the latest revision of a set; the earlier ones stay for the models on them, which may move back
+// to one by a change of their own (Req 14.6, PD-16).
+const adoptable = (set: PublishedSet) => latestRevision(list.value, set.namespace) === set;
 
 function time(value: string): string {
   return new Date(value).toLocaleString(config.locale);
@@ -92,15 +95,22 @@ async function publish() {
   input.value?.focus();
 }
 
-async function adopt(set: PublishedSet) {
+async function adopt(set: PublishedSet, move = false) {
   if (adopting.value || waiting.value || !session.atCleanHead) return;
   adopting.value = true;
   try {
-    const result = await session.adoptMetamodelSet(set);
+    const result = await (move ? session.moveToRevision(set) : session.adoptMetamodelSet(set));
     adopted.value = { result, model: session.openModel };
   } finally {
     adopting.value = false;
   }
+}
+
+function outcomeText(result: Extract<SetPublication, { readonly set: PublishedSet }>): string {
+  // A later revision is told as one: the address had a set already (PD-16).
+  return result.set.revision > 1
+    ? t(`admin.sets.outcome.${result.outcome}Revision`, { namespace: result.set.namespace, revision: result.set.revision })
+    : t(`admin.sets.outcome.${result.outcome}`, { namespace: result.set.namespace });
 }
 
 function problemText(problem: SetProblem): string {
@@ -130,6 +140,7 @@ function problemText(problem: SetProblem): string {
           <thead><tr>
             <th scope="col">{{ t('admin.sets.metamodels') }}</th>
             <th scope="col">{{ t('admin.sets.address') }}</th>
+            <th scope="col">{{ t('admin.sets.revision') }}</th>
             <th scope="col">{{ t('admin.sets.documents') }}</th>
             <th scope="col">{{ t('admin.sets.published') }}</th>
             <th v-if="showsModel" scope="col">{{ t('admin.sets.model') }}</th>
@@ -146,13 +157,19 @@ function problemText(problem: SetProblem): string {
                 <span v-if="set.id === pinned" class="law-sets-pinned">{{ t('admin.sets.pinned') }}</span>
               </th>
               <td><code class="law-iri">{{ set.namespace }}</code></td>
+              <td>{{ set.revision }}</td>
               <td>{{ set.documents.length }}</td>
               <td><time :datetime="set.publishedAt">{{ time(set.publishedAt) }}</time></td>
               <td v-if="showsModel">
-                <span v-if="set.id === session.adoption?.id" class="law-sets-pinned">{{ t('admin.sets.adopt.adopting') }}</span>
-                <button v-else-if="session.offersSetAdoption" type="button"
+                <span v-if="set.id === session.adoption?.id" class="law-sets-pinned">
+                  {{ t(session.moving ? 'admin.sets.move.moving' : 'admin.sets.adopt.adopting') }}
+                </span>
+                <button v-else-if="session.offersSetAdoption && adoptable(set)" type="button"
                   :aria-label="t('admin.sets.adopt.label', { namespace: set.namespace })"
                   :disabled="adopting || waiting || !session.atCleanHead" @click="adopt(set)">{{ t('admin.sets.adopt.action') }}</button>
+                <button v-else-if="session.revisionsToMoveTo.includes(set)" type="button"
+                  :aria-label="t('admin.sets.move.label', { revision: set.revision, namespace: set.namespace })"
+                  :disabled="adopting || waiting || !session.atCleanHead" @click="adopt(set, true)">{{ t('admin.sets.move.action') }}</button>
               </td>
             </tr>
           </tbody>
@@ -166,10 +183,17 @@ function problemText(problem: SetProblem): string {
         <p class="law-muted">{{ t('admin.sets.adopt.help') }}</p>
         <p v-if="!session.atCleanHead && !session.busy" class="law-muted">{{ t('admin.sets.adopt.needsHead') }}</p>
       </template>
+      <template v-if="offersMove">
+        <p class="law-muted">{{ t('admin.sets.move.help') }}</p>
+        <p v-if="!session.atCleanHead && !session.busy" class="law-muted">{{ t('admin.sets.move.needsHead') }}</p>
+      </template>
     </template>
     <p v-if="adopting" role="status">{{ t('admin.sets.adopt.busy') }}</p>
     <template v-if="adoptionOutcome">
       <p v-if="adoptionOutcome.outcome === 'adopting'" role="status">{{ t('admin.sets.adopt.outcome.adopting') }}</p>
+      <p v-else-if="adoptionOutcome.outcome === 'moving'" role="status">
+        {{ t('admin.sets.move.outcome', { revision: adoptionOutcome.revision }) }}
+      </p>
       <div v-else class="law-alert" role="alert">
         {{ t(`admin.sets.adopt.outcome.${adoptionOutcome.outcome}`) }}
         <!-- The reason is the platform's or the kernel's sentence about documents another account published: text, never markup. -->
@@ -177,7 +201,7 @@ function problemText(problem: SetProblem): string {
       </div>
     </template>
     <template v-if="outcome">
-      <p v-if="'set' in outcome" role="status">{{ t(`admin.sets.outcome.${outcome.outcome}`, { namespace: outcome.set.namespace }) }}</p>
+      <p v-if="'set' in outcome" role="status">{{ outcomeText(outcome) }}</p>
       <div v-else class="law-alert" role="alert">
         {{ t(`admin.sets.outcome.${outcome.outcome}`) }}
         <!-- The platform's reason is about the documents another tool made: text, never markup. -->
@@ -231,7 +255,7 @@ function problemText(problem: SetProblem): string {
           </table>
         </div>
         <template v-if="ready">
-          <p v-if="held" class="law-muted">{{ t('admin.sets.publish.held') }}</p>
+          <p v-if="latest" class="law-muted">{{ t('admin.sets.publish.revision', { latest: latest.revision, next: latest.revision + 1 }) }}</p>
           <p :id="publicNotice" class="law-sets-notice">{{ t('admin.sets.publish.public') }}</p>
           <label class="law-sets-confirm">
             <input v-model="confirmed" type="checkbox" :aria-describedby="publicNotice" :disabled="session.metamodelSetBusy">

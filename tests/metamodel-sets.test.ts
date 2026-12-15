@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
 import { chosenSetFiles, readSetFiles, type SetFile } from '../src/model/metamodel-set-files';
 import {
-  readPublishedSet, readPublishedSetList, setRefusal, SET_BYTES, SET_DOCUMENT_BYTES, SET_DOCUMENT_LIMIT,
+  latestRevision, readPublishedSet, readPublishedSetList, setRefusal, SET_BYTES, SET_DOCUMENT_BYTES, SET_DOCUMENT_LIMIT,
 } from '../src/sources/metamodel-sets';
 
 // The documents an authoring tool generated for one extension, under a workspace's address on a platform.
@@ -25,7 +25,7 @@ const held = (content: string | Uint8Array) => [...(typeof content === 'string' 
 
 const SHA = 'a'.repeat(64);
 const stored = (over: Record<string, unknown> = {}) => ({
-  id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: BASE,
+  id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: BASE, revision: 1,
   documents: [{ iri: `${BASE}onto#`, path: `${'b'.repeat(64)}/onto.ttl`, sha256: SHA }, { iri: `${BASE}metamodel#`, path: 'm.ttl', sha256: SHA }],
   metamodels: [{ iri: `${BASE}metamodel#ServiceOperations`, name: 'Service operations Metamodel', version: '1.0' }],
   publishedAt: '2026-12-11T09:00:00Z', ...over,
@@ -115,7 +115,7 @@ it('does not load a choice that is over the limits (Req 14.5)', async () => {
 it('checks the platform\'s list of sets before it is shown (Req 14.5)', () => {
   const list = readPublishedSetList({ publish: true, namespace: WORKSPACE, bundles: [stored()] });
   expect(list).toEqual({ publish: true, namespace: WORKSPACE, sets: [{
-    id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: BASE, publishedAt: '2026-12-11T09:00:00Z',
+    id: 'b'.repeat(64), sha256: 'c'.repeat(64), namespace: BASE, revision: 1, publishedAt: '2026-12-11T09:00:00Z',
     documents: [{ iri: `${BASE}onto#`, sha256: SHA }, { iri: `${BASE}metamodel#`, sha256: SHA }],
     metamodels: [{ iri: `${BASE}metamodel#ServiceOperations`, name: 'Service operations Metamodel', version: '1.0' }],
   }] });
@@ -126,6 +126,8 @@ it('checks the platform\'s list of sets before it is shown (Req 14.5)', () => {
     undefined, null, [], { bundles: [] }, { publish: 'yes', bundles: [] }, { publish: true }, { publish: true, bundles: {} },
     { publish: true, namespace: 'meta/acme/', bundles: [] }, { publish: true, namespace: `${WORKSPACE}x`, bundles: [] },
     { publish: true, bundles: [stored(), stored()] },
+    // An address numbers its revisions once each.
+    { publish: true, bundles: [stored(), stored({ id: 'd'.repeat(64) })] },
     { publish: true, namespace: `${WORKSPACE}other/`, bundles: [stored()] },
   ]) expect(() => readPublishedSetList(answer), JSON.stringify(answer)).toThrow('invalid list of metamodel sets');
 
@@ -140,7 +142,23 @@ it('checks the platform\'s list of sets before it is shown (Req 14.5)', () => {
     { metamodels: [] }, { metamodels: [{ ...metamodel, iri: 'https://elsewhere.example/metamodel#M' }] },
     { metamodels: [{ ...metamodel, name: ' ' }] }, { metamodels: [{ ...metamodel, version: 1 }] },
     { publishedAt: 'yesterday' }, { publishedAt: undefined },
+    { revision: undefined }, { revision: 0 }, { revision: 1.5 }, { revision: '2' }, { revision: Number.MAX_SAFE_INTEGER + 1 },
   ]) expect(() => readPublishedSet(stored(over)), JSON.stringify(over)).toThrow('invalid list of metamodel sets');
+});
+
+it('lists the revisions of an address, and finds the latest one the next set follows (PD-16)', () => {
+  const later = stored({ id: 'd'.repeat(64), revision: 2, publishedAt: '2026-12-15T09:00:00Z' });
+  const other = stored({ id: 'e'.repeat(64), namespace: `${WORKSPACE}operations/2.0.0/`,
+    documents: [{ iri: `${WORKSPACE}operations/2.0.0/onto#`, sha256: SHA }],
+    metamodels: [{ iri: `${WORKSPACE}operations/2.0.0/metamodel#ServiceOperations`, name: 'Service operations Metamodel', version: '2.0' }] });
+  const list = readPublishedSetList({ publish: true, namespace: WORKSPACE, bundles: [stored(), later, other] });
+  expect(list.sets.map(set => [set.namespace, set.revision])).toEqual([[BASE, 1], [BASE, 2], [`${WORKSPACE}operations/2.0.0/`, 1]]);
+  expect(latestRevision(list, BASE)?.id).toBe('d'.repeat(64));
+  expect(latestRevision(list, `${WORKSPACE}operations/2.0.0/`)?.revision).toBe(1);
+  // The order of the list does not decide which revision is the latest.
+  expect(latestRevision(readPublishedSetList({ publish: true, bundles: [later, stored()] }), BASE)?.revision).toBe(2);
+  expect(latestRevision(list, `${WORKSPACE}operations/3.0.0/`)).toBeUndefined();
+  expect(latestRevision(undefined, BASE)).toBeUndefined();
 });
 
 it('tells the platform\'s refusals of a set apart (Req 14.5)', () => {
@@ -150,11 +168,15 @@ it('tells the platform\'s refusals of a set apart (Req 14.5)', () => {
   expect(setRefusal(refused(400, 'invalid_request', 'A set names its documents.')))
     .toEqual({ outcome: 'refused', reason: 'A set names its documents.' });
   expect(setRefusal(refused(422))).toEqual({ outcome: 'refused' });
-  expect(setRefusal(refused(409, 'asset_namespace_taken'))).toEqual({ outcome: 'taken' });
+  // What a later set at the address must keep is the platform's reason, as any refusal of the documents.
+  expect(setRefusal(refused(422, 'invalid_asset_bundle', 'This set would be revision 2 of the address.')))
+    .toEqual({ outcome: 'refused', reason: 'This set would be revision 2 of the address.' });
   expect(setRefusal(refused(403, 'forbidden'))).toEqual({ outcome: 'forbidden' });
   expect(setRefusal(refused(404, 'not_found'))).toEqual({ outcome: 'gone' });
   expect(setRefusal(refused(503, 'unavailable'))).toEqual({ outcome: 'unavailable' });
   // Anything else says nothing of the set.
-  for (const error of [refused(409, 'conflict'), refused(500), refused(401), new Error('offline'), undefined, null, 'text'])
+  // An address takes later revisions: a platform that refused one as taken says nothing this workspace tells apart.
+  for (const error of [refused(409, 'asset_namespace_taken'), refused(409, 'conflict'), refused(500), refused(401),
+    new Error('offline'), undefined, null, 'text'])
     expect(setRefusal(error)).toBeUndefined();
 });
