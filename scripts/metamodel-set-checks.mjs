@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
 // An administrator of a hosted workspace publishes, in Administration, a metamodel set that an authoring tool
-// generated under the workspace's address (Req 14.5), and later revisions of it at the same address (PD-16). A
-// model is put on a published set, and moved to another revision of it, by a change of that model (Req 14.6).
-// A file is given as Playwright takes it: a path, or `{ name, mimeType, buffer }`.
+// generated under the workspace's address (Req 14.5), and later revisions of it at the same address (PD-16). The
+// set, or its next revision, can be made in the Metamodel Studio's own page, framed in the section (Req 14.2,
+// PD-21). A model is put on a published set, and moved to another revision of it, by a change of that model
+// (Req 14.6). A file is given as Playwright takes it: a path, or `{ name, mimeType, buffer }`.
 const notice = 'Anyone who has a document\'s address can read the document there, without signing in. ' +
   'A published set cannot be changed or removed on this screen.';
 // What the section says of files for an address whose latest revision is `latest`.
@@ -25,6 +26,16 @@ const formsHeading = 'What the revision changes in the forms';
 const checkHelp = 'The check loads each set as the platform loads it to read a version pinned to it, with the kernel the ' +
   'platform runs now. A newer kernel may not load a set an earlier one loaded. Nothing is changed.';
 const kernelColumn = 'This platform\'s kernel';
+const studioHelp = 'Metamodel Studio opens here to define an extension of a language of this installation: its types, ' +
+  'relationships, fields and viewpoints. Nothing is sent from it. The documents it makes are shown below and published as ' +
+  'chosen files are.';
+const studioEditHelp = 'Edit next revision opens the latest revision of a set in Metamodel Studio, as an extension of the ' +
+  'language chosen below. Metamodel Studio opens a set only when it can write its documents again as they are.';
+const studioKept = 'It is kept until its documents are published, it is discarded or this page is closed. Files are chosen ' +
+  'once it has ended.';
+// What the section says of an open session: what is open, then how long it is kept, in one paragraph.
+const studioOpen = what => `${what} ${studioKept}`;
+const studioTaken = 'These documents were made in Metamodel Studio. Continue there to change them.';
 
 const section = workspace => workspace.getByRole('region', { name: 'Metamodel sets', exact: true });
 const publish = panel => panel.getByRole('button', { name: 'Publish', exact: true });
@@ -40,6 +51,13 @@ const check = panel => panel.getByRole('button', { name: 'Check with this platfo
 const published = (panel, namespace, revision = 1) => table(panel, 'Published').getByRole('row')
   .filter({ has: panel.page().getByRole('cell', { name: namespace, exact: true }) })
   .filter({ has: panel.page().locator(`td:nth-child(3):text-is("${revision}")`) });
+const newExtension = panel => panel.getByRole('button', { name: 'New extension', exact: true });
+const continueStudio = panel => panel.getByRole('button', { name: 'Continue in Metamodel Studio', exact: true });
+const filesInput = panel => panel.getByLabel('Turtle files', { exact: true });
+// The dialog of the session in Metamodel Studio, named by its heading while it is shown, and the studio's page in it.
+const studioDialog = (workspace, heading) => workspace.getByRole('dialog', { name: heading, exact: true });
+const studioPage = dialog => dialog.frameLocator('iframe[title="Metamodel Studio"]');
+const take = dialog => dialog.getByRole('button', { name: 'Use these documents', exact: true });
 
 const texts = async found => (await found.allInnerTexts()).map(text => text.replace(/\s+/g, ' ').trim());
 
@@ -91,8 +109,12 @@ export async function checkMetamodelSetProblems(workspace, files, problems) {
  * a set, the revision the files would be. Sending is offered once the public reading is confirmed. Returns the
  * control that sends the files.
  */
-export async function chooseMetamodelSet(workspace, files, { metamodel, manifestIri, namespace, documents, latestRevision = 0 }) {
-  const panel = await choose(workspace, files);
+export async function chooseMetamodelSet(workspace, files, shown) {
+  return toPublish(await choose(workspace, files), shown);
+}
+
+/** What the section says of documents to publish, chosen or made in Metamodel Studio: see chooseMetamodelSet. */
+async function toPublish(panel, { metamodel, manifestIri, namespace, documents, latestRevision = 0 }) {
   const summary = panel.getByRole('definition');
   await summary.filter({ hasText: manifestIri }).waitFor();
   assert.deepEqual(await texts(summary), [`${metamodel} ${manifestIri}`, namespace]);
@@ -119,7 +141,7 @@ export async function checkMetamodelSetPublished(workspace, { metamodel, version
   const panel = section(workspace);
   const where = revision > 1 ? `${namespace} as revision ${revision}` : namespace;
   await said(panel, 'status', again ? `This set is already published at ${where}.` : `Published at ${where}.`);
-  const listed = await rows(table(panel, 'Published'));
+  const listed = (await rows(table(panel, 'Published'))).filter(row => row[1] === namespace);
   assert.deepEqual(listed.map(row => row.slice(0, 4)), Array.from({ length: revision }, (_, index) =>
     [`${metamodel}, version ${version} ${manifestIri}`, namespace, String(index + 1), String(documents.length)]));
   // No model of the workspace is on the set yet.
@@ -296,4 +318,186 @@ export async function checkMoveReview(workspace, namespace, from, to, forms) {
   // The forms are part of the review they are about.
   const panel = workspace.locator('section.law-panel').filter({ has: workspace.page().getByText(/^This change moves the model /) });
   await checkMoveForms(panel, 3, forms);
+}
+
+/**
+ * The dialog of the session in Metamodel Studio, once the studio is ready: its documents may be asked for, and the
+ * dialog says nothing is wrong or waiting.
+ */
+async function studioReady(workspace, heading) {
+  const dialog = studioDialog(workspace, heading);
+  await take(dialog).and(dialog.locator('button:enabled')).waitFor();
+  assert.equal(await dialog.getByRole('alert').count(), 0);
+  assert.equal(await dialog.getByRole('status').count(), 0);
+  return dialog;
+}
+
+/**
+ * New extension opens Metamodel Studio in a dialog, on a blank extension of the chosen language under the address of
+ * the workspace's sets (PD-21). The section says what its block does before it is asked for, and offers as languages
+ * to extend those the open model declares, by their labels. While the studio is open, the section says so and takes
+ * no files, and nothing else is started.
+ */
+export async function startNewExtension(workspace, languages) {
+  const panel = await openMetamodelSets(workspace);
+  await panel.getByRole('heading', { name: 'Make an extension in Metamodel Studio', exact: true }).waitFor();
+  await panel.getByText(studioHelp, { exact: true }).waitFor();
+  const choice = panel.getByRole('combobox', { name: 'Language to extend', exact: true });
+  assert.deepEqual(await choice.locator('option').evaluateAll(options => options.map(option => option.textContent.trim())),
+    languages);
+  await newExtension(panel).click();
+  await studioReady(workspace, 'New extension');
+  await panel.getByText(studioOpen('A new extension is open in Metamodel Studio.'), { exact: true }).waitFor();
+  assert.equal(await newExtension(panel).isDisabled(), true);
+  assert.equal(await filesInput(panel).isDisabled(), true);
+}
+
+/**
+ * Edit next revision, beside the latest revision of the set at this address alone, opens that revision in Metamodel
+ * Studio as the platform keeps it (PD-21). The section says what the action does before it is asked for. The dialog is
+ * headed with the set's address, and the studio is ready once it has found that it writes the revision's documents
+ * again as they are.
+ */
+export async function editNextRevision(workspace, namespace, revision) {
+  const panel = await openMetamodelSets(workspace);
+  await panel.getByText(studioEditHelp, { exact: true }).waitFor();
+  const name = `Edit the next revision of the set at ${namespace} in Metamodel Studio`;
+  assert.equal(await panel.getByRole('button', { name, exact: true }).count(), 1);
+  const control = published(panel, namespace, revision).getByRole('button', { name, exact: true });
+  assert.equal(await control.innerText(), 'Edit next revision');
+  await control.click();
+  await studioReady(workspace, `Next revision of ${namespace}`);
+  await panel.getByText(studioOpen(`The next revision of the set at ${namespace} is open in Metamodel Studio.`), { exact: true })
+    .waitFor();
+}
+
+/**
+ * Edit next revision is offered beside the latest revision of each address, and nowhere else. `latest`: each address
+ * with its latest revision, as `[namespace, revision]`.
+ */
+export async function checkNextRevisionOffered(workspace, latest) {
+  const panel = await openMetamodelSets(workspace);
+  const offered = panel.getByRole('button', { name: /^Edit the next revision of the set at / });
+  assert.deepEqual((await offered.evaluateAll(found => found.map(control => control.getAttribute('aria-label')))).sort(),
+    latest.map(([namespace]) => `Edit the next revision of the set at ${namespace} in Metamodel Studio`).sort());
+  for (const [namespace, revision] of latest)
+    await published(panel, namespace, revision).getByRole('button', { name: /^Edit the next revision of the set at / }).waitFor();
+}
+
+/**
+ * Use these documents hands nothing over while Metamodel Studio says why it cannot: the dialog lists the studio's
+ * sentences and stays open, and the section has no documents.
+ */
+export async function checkStudioBlocked(workspace, heading, problems) {
+  const dialog = studioDialog(workspace, heading);
+  await take(dialog).click();
+  const told = dialog.getByRole('alert');
+  await told.getByRole('listitem').first().waitFor();
+  assert.deepEqual(await texts(told.getByRole('listitem')), problems);
+  assert.deepEqual(await texts(told), [`Metamodel Studio cannot hand its documents over yet: ${problems.join(' ')}`]);
+  assert.equal(await dialog.isVisible(), true);
+  assert.equal(await table(section(workspace), 'Answered at').count(), 0);
+}
+
+/**
+ * In Metamodel Studio, the document version of what is open is set to `version`. The studio then has nothing against
+ * handing the documents over, and the dialog's list of what stops it empties by itself.
+ */
+export async function setStudioDocumentVersion(workspace, heading, version) {
+  const dialog = studioDialog(workspace, heading);
+  const field = studioPage(dialog).getByLabel('Document version');
+  await field.fill(version);
+  await field.press('Tab');
+  await dialog.getByRole('alert').waitFor({ state: 'detached' });
+}
+
+/**
+ * In Metamodel Studio, the new extension gets a title, a file slug and one element type under a type of the language
+ * it extends, through the fields of the studio's page (the version the workspace pins). Answers what the section is to
+ * say of its documents: the studio puts an extension at the address of the workspace's sets, `namespace`, with its slug
+ * and language version, names its metamodel after its title and writes six documents.
+ */
+export async function makeExtensionInStudio(workspace, namespace, { title, slug, element }) {
+  const studio = studioPage(studioDialog(workspace, 'New extension'));
+  const main = studio.locator('#main');
+  await main.getByRole('textbox', { name: /^Title\b/ }).fill(title);
+  const file = main.getByRole('textbox', { name: /^File slug\b/ });
+  await file.fill(slug);
+  await file.press('Tab');
+  await studio.locator('#sidebar').getByRole('button', { name: /^Elements\b/ }).click();
+  await main.getByRole('button', { name: '+ Element', exact: true }).click();
+  const id = main.getByLabel(/^Element id\b/);
+  await id.fill(element.id);
+  await id.press('Tab');
+  await main.getByLabel('Label (skos:prefLabel)', { exact: true }).fill(element.label);
+  const parent = main.getByPlaceholder('Add parent type…');
+  await parent.fill(element.parent);
+  await parent.press('Enter');
+  const address = `${namespace}${slug}/1.0/`;
+  return {
+    metamodel: `${title} Metamodel`, version: '1.0', manifestIri: `${address}metamodel#Extension`, namespace: address,
+    documents: ['metamodel', 'notation', 'onto', 'shapes', 'tax', 'viewpoints']
+      .map(part => ({ name: `${slug}-${part}.ttl`, address: address + part })),
+  };
+}
+
+/**
+ * Use these documents hands what Metamodel Studio made to the section. The dialog closes; the section shows the
+ * documents as it shows chosen files, says that they come from the studio, offers no Clear and takes no files while
+ * the session lasts. `shown` is what the section is to say of them, as for chooseMetamodelSet. Returns the control
+ * that sends them, enabled once the public reading is confirmed.
+ */
+export async function useStudioDocuments(workspace, heading, shown) {
+  const dialog = studioDialog(workspace, heading);
+  await take(dialog).click();
+  await dialog.waitFor({ state: 'hidden' });
+  const panel = section(workspace);
+  await panel.getByText(studioTaken, { exact: true }).waitFor();
+  assert.equal(await panel.getByRole('button', { name: 'Clear', exact: true }).count(), 0);
+  assert.equal(await filesInput(panel).isDisabled(), true);
+  await continueStudio(panel).waitFor();
+  return toPublish(panel, shown);
+}
+
+/**
+ * Continue in Metamodel Studio shows the session's dialog again, with the same page in it: the document version set
+ * there is still `version`. Closed again, the session is kept, with the documents it handed over.
+ */
+export async function continueInStudio(workspace, heading, version) {
+  const panel = section(workspace);
+  await continueStudio(panel).click();
+  const dialog = studioDialog(workspace, heading);
+  await dialog.waitFor();
+  assert.equal(await studioPage(dialog).getByLabel('Document version').inputValue(), version);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await continueStudio(panel).waitFor();
+  await panel.getByText(studioTaken, { exact: true }).waitFor();
+}
+
+/**
+ * The session in Metamodel Studio has ended: its page is gone, and the section says nothing of it and offers to start
+ * another and to choose files.
+ */
+export async function checkStudioEnded(workspace) {
+  const panel = section(workspace);
+  await workspace.locator('iframe[title="Metamodel Studio"]').waitFor({ state: 'detached' });
+  assert.equal(await continueStudio(panel).count(), 0);
+  assert.equal(await panel.getByText(studioKept).count(), 0);
+  assert.equal(await panel.getByText(studioTaken, { exact: true }).count(), 0);
+  assert.equal(await newExtension(panel).isEnabled(), true);
+  assert.equal(await filesInput(panel).isEnabled(), true);
+}
+
+/**
+ * Discard ends a session whose documents were handed over: they leave the section with it, nothing is sent, and the
+ * focus is on New extension.
+ */
+export async function discardStudioSession(workspace) {
+  const panel = section(workspace);
+  await panel.getByRole('button', { name: 'Discard', exact: true }).click();
+  await checkStudioEnded(workspace);
+  assert.equal(await table(panel, 'Answered at').count(), 0);
+  assert.equal(await publish(panel).count(), 0);
+  assert.equal(await newExtension(panel).evaluate(control => control.getRootNode().activeElement === control), true);
 }
