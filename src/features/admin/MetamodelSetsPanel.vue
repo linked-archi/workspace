@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue';
 import { chosenSetFiles, readSetFiles, type SetDraft, type SetProblem } from '../../model/metamodel-set-files';
+import { studioSetFiles } from '../../model/studio-edit';
 import {
   SET_BYTES, SET_DOCUMENT_BYTES, SET_DOCUMENT_LIMIT, latestRevision, type PublishedSet, type SetAdoption, type SetCheckRun,
-  type SetPublication,
+  type SetPublication, type StudioStart,
 } from '../../sources/metamodel-sets';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
@@ -13,6 +14,7 @@ const title = useId();
 // A field's name is its label; its help is its description (Req 15.1).
 const filesHelp = useId();
 const publicNotice = useId();
+const studioHelp = useId();
 
 const session = useSessionStore();
 const { config, t } = useWorkspace();
@@ -50,6 +52,25 @@ const checkSummary = computed(() => {
     : t('admin.sets.check.partLoad', { checked: checked.length, total: list.value?.sets.length ?? 0 });
 });
 
+// The Metamodel Studio, to make an extension here and not in another tool (Req 14.2, PD-21): for an account that
+// may publish, at the address the platform named, extending a language of the installation that the open model
+// declares. The next revision of a set, where its stored documents can be read back.
+const bases = computed(() => session.extensionBases);
+const offersStudio = computed(() => !!list.value?.publish && list.value.namespace !== undefined && bases.value.length > 0);
+const offersRevision = computed(() => offersStudio.value && session.readsSetDocuments && !!list.value?.sets.length);
+const base = ref('');
+const chosenBase = computed(() => bases.value.find(entry => entry.iri === base.value) ?? bases.value[0]);
+// The session in the studio: the store keeps it, so that it outlives this screen and the open model.
+const edit = computed(() => session.studioEdit);
+// While it has handed documents over, they are what this form shows.
+const studioFed = computed(() => !!edit.value?.files);
+const starting = ref(false);
+const started = shallowRef<{ readonly result: StudioStart; readonly model: unknown }>();
+const startOutcome = computed(() => started.value?.model === session.openModel ? started.value.result : undefined);
+const opener = shallowRef<HTMLButtonElement>();
+const newButton = ref<HTMLButtonElement>();
+const continueButton = ref<HTMLButtonElement>();
+
 // The list is the open model's workspace's, read for each model the session opens: a branch, a newer
 // version, the draft of an adoption. What was chosen for another one is not kept.
 watch(() => session.openModel, () => {
@@ -58,20 +79,53 @@ watch(() => session.openModel, () => {
   void session.loadMetamodelSets();
 }, { immediate: true });
 
+// What the studio handed over is read as chosen files are (Req 14.5), and again under each list that is read:
+// its session is the store's, and this form is not.
+watch([() => edit.value?.files, () => list.value?.namespace], ([files, namespace], before) => {
+  if (!files) {
+    // The session has ended: its documents go with it.
+    if (before?.[0]) clear();
+    return;
+  }
+  if (namespace === undefined) return;
+  clear();
+  outcome.value = undefined;
+  draft.value = readSetFiles(studioSetFiles(files), namespace);
+}, { immediate: true });
+
+// The studio's dialog closed: the focus was on a button that no longer takes it. It goes to where the session
+// continues, or back to what opened it (Req 15.1).
+watch(edit, async (now, before) => {
+  if (!before?.shown || now?.shown) return;
+  await nextTick();
+  if (now) continueButton.value?.focus();
+  else (opener.value?.isConnected && !opener.value.disabled ? opener.value : newButton.value)?.focus();
+});
+
 const ready = computed(() => !!draft.value?.documents.length && !draft.value.problems.length);
 // While the list is read again, what is stored and what the account may do are not known.
 const waiting = computed(() => session.metamodelSetBusy || session.metamodelSetStatus !== 'ready');
 // Files for an address that has a set are its next revision, which keeps what the latest one defines (PD-16).
 const latest = computed(() => draft.value?.namespace ? latestRevision(list.value, draft.value.namespace) : undefined);
-// A model takes the latest revision of a set; the earlier ones stay for the models on them, which may move back
-// to one by a change of their own (Req 14.6, PD-16).
-const adoptable = (set: PublishedSet) => latestRevision(list.value, set.namespace) === set;
+// The latest revision at an address. A model takes that one; the earlier ones stay for the models on them, which
+// may move back to one by a change of their own (Req 14.6, PD-16). The next revision follows it (Req 14.2).
+const isLatest = (set: PublishedSet) => latestRevision(list.value, set.namespace) === set;
+// One session at a time, started from a list that is known.
+const studioHeld = computed(() => starting.value || waiting.value || adopting.value || !!edit.value || !chosenBase.value);
+// A revision published since the one the studio opened: the platform compares what is sent with that one (PD-16).
+const overtaken = computed(() => {
+  const opened = edit.value?.set;
+  const now = opened && latestRevision(list.value, opened.namespace);
+  return opened && now && now.id !== opened.id ? { opened: opened.revision, latest: now.revision } : undefined;
+});
 
 function time(value: string): string {
   return new Date(value).toLocaleString(config.locale);
 }
 
 async function choose(event: Event) {
+  // The studio's documents are what is published while its session lasts.
+  if (edit.value) return;
   const files = [...((event.target as HTMLInputElement).files ?? [])];
   const current = ++choice;
   draft.value = undefined;
@@ -102,13 +156,38 @@ function clear() {
 async function publish() {
   const sent = draft.value;
   if (!sent || !ready.value || !confirmed.value || waiting.value) return;
+  const made = studioFed.value;
   const result = await session.publishMetamodelSet(sent.documents);
   outcome.value = result;
   if (result.outcome !== 'published' && result.outcome !== 'unchanged') return;
   clear();
+  // What the studio made is stored: its session has ended.
+  if (made) session.endStudioEdit();
   // The button that had the focus is gone with the files.
   await nextTick();
   input.value?.focus();
+}
+
+async function openStudio(event: Event, set?: PublishedSet) {
+  const language = chosenBase.value;
+  if (!language || studioHeld.value) return;
+  const model = session.openModel;
+  opener.value = event.currentTarget as HTMLButtonElement;
+  started.value = undefined;
+  starting.value = true;
+  try {
+    const result = await session.startStudioEdit(language.iri, set);
+    if (result.outcome !== 'open') started.value = { result, model };
+  } finally {
+    starting.value = false;
+  }
+}
+
+async function discardStudio() {
+  session.endStudioEdit();
+  // The button that had the focus is gone with the session.
+  await nextTick();
+  newButton.value?.focus();
 }
 
 async function adopt(set: PublishedSet, move = false) {
@@ -174,6 +253,7 @@ function problemText(problem: SetProblem): string {
             <th scope="col">{{ t('admin.sets.published') }}</th>
             <th v-if="showsCheck" scope="col">{{ t('admin.sets.check.column') }}</th>
             <th v-if="showsModel" scope="col">{{ t('admin.sets.model') }}</th>
+            <th v-if="offersRevision" scope="col">{{ t('admin.sets.studio.column') }}</th>
           </tr></thead>
           <tbody>
             <tr v-for="set in list.sets" :key="set.id">
@@ -203,12 +283,16 @@ function problemText(problem: SetProblem): string {
                 <span v-if="set.id === session.adoption?.id" class="law-sets-pinned">
                   {{ t(session.moving ? 'admin.sets.move.moving' : 'admin.sets.adopt.adopting') }}
                 </span>
-                <button v-else-if="session.offersSetAdoption && adoptable(set)" type="button"
+                <button v-else-if="session.offersSetAdoption && isLatest(set)" type="button"
                   :aria-label="t('admin.sets.adopt.label', { namespace: set.namespace })"
                   :disabled="adopting || waiting || !session.atCleanHead" @click="adopt(set)">{{ t('admin.sets.adopt.action') }}</button>
                 <button v-else-if="session.revisionsToMoveTo.includes(set)" type="button"
                   :aria-label="t('admin.sets.move.label', { revision: set.revision, namespace: set.namespace })"
                   :disabled="adopting || waiting || !session.atCleanHead" @click="adopt(set, true)">{{ t('admin.sets.move.action') }}</button>
+              </td>
+              <td v-if="offersRevision">
+                <button v-if="isLatest(set)" type="button" :aria-label="t('admin.sets.studio.editLabel', { namespace: set.namespace })"
+                  :disabled="studioHeld" @click="openStudio($event, set)">{{ t('admin.sets.studio.edit') }}</button>
               </td>
             </tr>
           </tbody>
@@ -233,6 +317,7 @@ function problemText(problem: SetProblem): string {
         <p class="law-muted">{{ t('admin.sets.move.help') }}</p>
         <p v-if="!session.atCleanHead && !session.busy" class="law-muted">{{ t('admin.sets.move.needsHead') }}</p>
       </template>
+      <p v-if="offersRevision" class="law-muted">{{ t('admin.sets.studio.editHelp') }}</p>
     </template>
     <p v-if="adopting" role="status">{{ t('admin.sets.adopt.busy') }}</p>
     <template v-if="adoptionOutcome">
@@ -254,12 +339,51 @@ function problemText(problem: SetProblem): string {
         <span v-if="outcome.reason" class="law-sets-reason">{{ outcome.reason }}</span>
       </div>
     </template>
+    <!-- Shown for a session too when the list is not: its session is continued or discarded from here alone. -->
+    <div v-if="offersStudio || edit" class="law-stack law-sets-studio">
+      <h3>{{ t('admin.sets.studio.title') }}</h3>
+      <template v-if="offersStudio">
+        <p :id="studioHelp" class="law-muted">{{ t('admin.sets.studio.help') }}</p>
+        <div class="law-sets-studio-start">
+          <label>
+            {{ t('admin.sets.studio.base') }}
+            <select :value="chosenBase?.iri" :disabled="starting || !!edit" @change="base = ($event.target as HTMLSelectElement).value">
+              <option v-for="entry in bases" :key="entry.iri" :value="entry.iri">
+                {{ entry.version ? t('admin.sets.metamodelVersion', { name: entry.label, version: entry.version }) : entry.label }}
+              </option>
+            </select>
+          </label>
+          <button ref="newButton" type="button" :aria-describedby="studioHelp" :disabled="studioHeld"
+            @click="openStudio($event)">{{ t('admin.sets.studio.new') }}</button>
+        </div>
+      </template>
+      <p v-if="starting" role="status">{{ t('admin.sets.studio.starting') }}</p>
+      <div v-if="startOutcome && startOutcome.outcome !== 'open'" class="law-alert" role="alert">
+        {{ t(`admin.sets.studio.outcome.${startOutcome.outcome}`) }}
+        <!-- The reason is the platform's sentence about documents another account published: text, never markup. -->
+        <span v-if="startOutcome.reason" class="law-sets-reason">{{ startOutcome.reason }}</span>
+      </div>
+      <div v-if="edit" class="law-stack law-sets-studio-open">
+        <p>
+          {{ edit.set ? t('admin.sets.studio.open.revision', { namespace: edit.set.namespace }) : t('admin.sets.studio.open.new') }}
+          {{ t('admin.sets.studio.open.help') }}
+        </p>
+        <p v-if="overtaken">{{ t('admin.sets.studio.open.overtaken', overtaken) }}</p>
+        <div class="law-actions">
+          <button ref="continueButton" type="button" :disabled="edit.shown || session.metamodelSetBusy"
+            @click="session.showStudioEdit()">{{ t('admin.sets.studio.continue') }}</button>
+          <button type="button" :disabled="edit.shown || session.metamodelSetBusy" @click="discardStudio">
+            {{ t('admin.sets.studio.discard') }}
+          </button>
+        </div>
+      </div>
+    </div>
     <form v-if="list?.publish" class="law-stack law-sets-form" @submit.prevent="publish">
       <h3>{{ t('admin.sets.publish.title') }}</h3>
       <label>
         {{ t('admin.sets.publish.files') }}
         <input ref="input" type="file" multiple accept=".ttl,text/turtle" :aria-label="t('admin.sets.publish.files')"
-          :aria-describedby="filesHelp" :disabled="session.metamodelSetBusy" @change="choose">
+          :aria-describedby="filesHelp" :disabled="session.metamodelSetBusy || !!edit" @change="choose">
         <span :id="filesHelp" class="law-muted">
           {{ t('admin.sets.publish.help') }}
           <template v-if="list.namespace">{{ t('admin.sets.publish.under', { namespace: list.namespace }) }}</template>
@@ -268,6 +392,7 @@ function problemText(problem: SetProblem): string {
       <p v-if="reading" role="status">{{ t('admin.sets.publish.reading') }}</p>
       <p v-if="readFailed" class="law-alert" role="alert">{{ t('admin.sets.publish.readFailed') }}</p>
       <template v-if="draft">
+        <p v-if="studioFed" class="law-muted">{{ t('admin.sets.studio.taken') }}</p>
         <div v-if="draft.problems.length" class="law-alert" role="alert">
           <strong>{{ t('admin.sets.publish.problems') }}</strong>
           <ul>
@@ -308,11 +433,12 @@ function problemText(problem: SetProblem): string {
             {{ t('admin.sets.publish.confirm') }}
           </label>
         </template>
-        <div class="law-actions">
+        <!-- The studio's documents go with its session, which is discarded above. -->
+        <div v-if="ready || !studioFed" class="law-actions">
           <button v-if="ready" type="submit" class="law-primary" :disabled="!confirmed || waiting">
             {{ t(session.metamodelSetBusy ? 'admin.sets.publish.busy' : 'admin.sets.publish.action') }}
           </button>
-          <button type="button" :disabled="session.metamodelSetBusy" @click="clear">{{ t('admin.sets.publish.clear') }}</button>
+          <button v-if="!studioFed" type="button" :disabled="session.metamodelSetBusy" @click="clear">{{ t('admin.sets.publish.clear') }}</button>
         </div>
       </template>
     </form>

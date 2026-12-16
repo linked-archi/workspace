@@ -62,7 +62,10 @@ export interface MetamodelSetAccess {
   readonly adopt: boolean;
 }
 
-/** A document as it is sent: the IRI the kernel asks for it at, its file's name and its Turtle. */
+/**
+ * A document as it is sent, and as a stored set gives it back: the IRI the kernel asks for it at, its file's name
+ * and its Turtle.
+ */
 export interface SetDocument {
   readonly iri: string;
   readonly name: string;
@@ -80,6 +83,12 @@ export interface MetamodelSets {
   publish(documents: readonly SetDocument[]): Promise<{ readonly set: PublishedSet; readonly created: boolean }>;
   /** Asks the platform whether its kernel loads the stored set `id` (Req 14.7). Nothing is stored or changed. */
   check(id: string): Promise<SetCheck>;
+  /**
+   * The documents of a listed set as the platform keeps them, each under the file name it was sent with, to edit
+   * the set's next revision (Req 14.2, PD-21). Absent where the source gives no stored set back: its next revision
+   * is then published from files.
+   */
+  documents?(set: PublishedSet): Promise<readonly SetDocument[]>;
 }
 
 /** The file names the platform takes: a Turtle file, in no folder. */
@@ -111,6 +120,15 @@ export type SetAdoption =
   | { readonly outcome: 'adopting' }
   | { readonly outcome: 'moving'; readonly revision: number }
   | { readonly outcome: 'forbidden' | 'gone' | 'failed'; readonly reason?: string };
+
+/**
+ * How opening the Metamodel Studio's page for an extension ended (Req 14.2, PD-21). `open`: the page is shown, in
+ * a frame. `failed`: the set's documents, or the language it extends, could not be read; the reason is the
+ * platform's or the workspace's own sentence.
+ */
+export type StudioStart =
+  | { readonly outcome: 'open' }
+  | { readonly outcome: 'forbidden' | 'gone' | 'unavailable' | 'failed'; readonly reason?: string };
 
 /**
  * How a check of the listed sets ended (Req 14.7). `checked`: each set has its answer. Otherwise the check stopped at

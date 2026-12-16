@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
-import { start } from './serve.mjs';
+import { start, STUDIO_CSP } from './serve.mjs';
 import { checkReportImages, checkReportSvg } from './report-image-checks.mjs';
 import { checkShopDiagramComparison, stageShopDiagramMove } from './review-diagram-checks.mjs';
 
@@ -1513,6 +1513,95 @@ mg:semantic {
       await stub.getByRole('status').filter({ hasText: 'Validation is unavailable for this source or its loaded metamodels.' }).waitFor();
     } finally {
       await localPage.close();
+    }
+  });
+
+  await check('serves the Metamodel Studio beside the workspace, where a page of the site frames and opens it (Req 14.2)', async () => {
+    // Administration frames this page for a hosted workspace's administrator, which no source of this page is. Here
+    // the page of the build is opened as the workspace opens it: by its own origin, with one message and a port.
+    const path = '/dist/metamodel-studio/index.html';
+    const framing = await browser.newPage();
+    framing.on('console', message => { if (message.type() === 'error') errors.push(`${path}: ${message.text()}`); });
+    framing.on('pageerror', error => errors.push(`${path}: ${error.message}`));
+    try {
+      // Its own policy: no inline script or style and no WebAssembly, and framed by its own origin alone.
+      const served = await framing.request.get(`${origin}${path}?host`);
+      assert.equal(served.status(), 200);
+      assert.equal(served.headers()['content-security-policy'], STUDIO_CSP);
+      // What a browser loads, and not the package's command line or its entry for Node.
+      for (const [file, status] of [['js/app.js', 200], ['vendor/n3.min.js', 200], ['NOTICE', 200], ['index.js', 404],
+        ['scripts/cli.js', 404], ['package.json', 404]]) {
+        assert.equal((await framing.request.get(`${origin}/dist/metamodel-studio/${file}`)).status(), status, file);
+      }
+
+      await framing.goto(`${origin}/host-test/`);
+      const address = 'https://platform.example.test/meta/acme/architecture/';
+      await framing.evaluate(async ({ address, path }) => {
+        // The language to extend, as the build ships it: the manifest, and the ontology and taxonomy it names.
+        const base = await Promise.all(['metamodel', 'onto', 'tax'].map(async part => {
+          const name = `archimate4-${part}.ttl`;
+          return { name, text: await (await fetch(`/dist/assets/archimate4/${name}`)).text() };
+        }));
+        const dialog = document.createElement('dialog');
+        const frame = document.createElement('iframe');
+        frame.id = 'studio';
+        frame.width = '1200';
+        frame.height = '700';
+        dialog.append(frame);
+        document.body.append(dialog);
+        dialog.showModal();
+        const check = window.studioCheck = { dialog, loads: 0, replies: [], port: undefined };
+        const loaded = new Promise(resolve => frame.addEventListener('load', () => { check.loads++; resolve(); }));
+        frame.src = `${path}?host`;
+        await loaded;
+        const channel = new MessageChannel();
+        check.port = channel.port1;
+        channel.port1.onmessage = event => check.replies.push(event.data);
+        frame.contentWindow.postMessage({ type: 'metamodel-studio:open', protocol: 1, address, base, published: [], theme: 'light' },
+          location.origin, [channel.port2]);
+      }, { address, path });
+      const reply = async at => (await framing.waitForFunction(index => window.studioCheck.replies[index], at, { timeout: 15000 })).jsonValue();
+
+      // A new extension of ArchiMate 4.0, at the address the sets are under.
+      const ready = await reply(0);
+      assert.deepEqual({ ...ready, problems: ready.problems.map(problem => problem.kind) },
+        { type: 'ready', baseIri: `${address}extension/1.0/`, revision: null, version: '1.0.0', changed: false, problems: [] });
+
+      // What is typed there is the extension's: its name in the address follows the file slug.
+      const studio = framing.frameLocator('#studio');
+      await studio.getByLabel('File slug').fill('operations');
+      const state = await reply(1);
+      assert.deepEqual({ type: state.type, changed: state.changed }, { type: 'state', changed: true });
+
+      // Closing the dialog keeps the frame's document, which is all that holds the work: shown again, it is as it was left.
+      await framing.evaluate(() => {
+        window.studioCheck.dialog.close();
+        window.studioCheck.dialog.showModal();
+      });
+      assert.equal(await studio.getByLabel('File slug').inputValue(), 'operations');
+      assert.equal(await framing.evaluate(() => window.studioCheck.loads), 1);
+
+      // The documents come over the port when they are asked for, as text under file names.
+      const asked = await framing.evaluate(() => {
+        window.studioCheck.port.postMessage({ type: 'collect' });
+        return window.studioCheck.replies.length;
+      });
+      const handed = await reply(asked);
+      assert.equal(handed.type, 'files', JSON.stringify(handed.problems?.map(problem => problem.message)));
+      assert.equal(handed.changed, true);
+      const names = handed.files.map(file => file.name).sort();
+      assert.ok(names.includes('operations-onto.ttl') && names.includes('operations-metamodel.ttl'), names.join(', '));
+      assert.ok(names.every(name => /^operations-[a-z]+\.ttl$/.test(name)), names.join(', '));
+      const manifest = handed.files.find(file => file.name === 'operations-metamodel.ttl').text;
+      assert.ok(manifest.includes(`${address}operations/1.0/`), 'the manifest is at the address the slug names');
+      assert.ok(manifest.includes('https://meta.linked.archi/archimate4/onto/4.0#'), 'the manifest pins the language it extends');
+
+      // The page keeps nothing in the browser. A request for anything but its own files would break its policy, and
+      // be among the errors the last check reads.
+      const kept = await studio.locator('body').evaluate(() => ({ local: localStorage.length, session: sessionStorage.length, cookie: document.cookie }));
+      assert.deepEqual(kept, { local: 0, session: 0, cookie: '' });
+    } finally {
+      await framing.close();
     }
   });
 

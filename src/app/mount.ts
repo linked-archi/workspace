@@ -94,7 +94,8 @@ export function mountWorkspace(container: Element, config: ResolvedConfig, emit:
     if (session.error) emit('la-error', { code: session.error.code, message: session.error.message });
   }
 
-  const isDirty = () => session.dirty || session.stagedEditOpen;
+  // An extension open in the Metamodel Studio's page is kept by this page alone (PD-21), as a draft is.
+  const isDirty = () => session.dirty || session.stagedEditOpen || session.studioEditOpen;
   const beforeUnload = (event: BeforeUnloadEvent) => {
     if (isDirty()) { event.preventDefault(); event.returnValue = ''; }
   };

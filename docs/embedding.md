@@ -51,7 +51,7 @@ The element's `config` property (`WorkspaceConfig`):
 | `getToken` | `() => Promise<string \| null>` | returns `null` |
 | `routing` | `{ mode: 'history', base: '/ea/' }`, `{ mode: 'hash' }`, `{ mode: 'memory', initial: '/inventory' }` | **memory** |
 | `metamodels` | bundled identifiers or IRIs | the source's |
-| `assetBase` | URL of the folder holding the WebAssembly file, bundled metamodels and `la-gram-session/` (W02, W06) | the folder `la-workspace.js` is served from |
+| `assetBase` | URL of the folder holding the WebAssembly file, bundled metamodels, `la-gram-session/` and `metamodel-studio/` (W02, W06, W08) | the folder `la-workspace.js` is served from |
 | `locale` | a language tag | the page's `lang`, else `en` |
 | `features` | `{ reports, diagrams, admin, import, export }`, each `true` or `false` | all `true` |
 | `privacy` | `{ showContactDetails: boolean }` | `false` |
@@ -70,8 +70,26 @@ origin. The frame exchanges draft RDF and metamodels over a private message port
 the frame document with `frame-ancestors 'self'` and lets la-gram render its inline styles. Its parent
 document uses the workspace's strict CSP.
 
-Setting `config` again mounts the workspace with the new configuration after the staged editor is closed and
-the workspace draft is clean. A `config`
+To support **New extension** and **Edit next revision** under Administration → Metamodel sets, serve
+`metamodel-studio/` under the workspace asset base on the host page's origin. The folder is the Metamodel
+Studio's own page, which each build copies from the `@linked.archi/metamodel-studio` package. The workspace
+frames `metamodel-studio/index.html?host` in a dialog and tells it over a private message port what to open:
+the address the workspace's sets are under, the language to extend and, for a revision, the set's documents.
+The page sends nothing and keeps nothing in the browser: the documents it hands over are published by the
+workspace, as chosen files are. It needs no inline script or style and no WebAssembly, and loads only its own
+files, so the supplied host serves the frame document with this policy:
+
+```
+default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self';
+object-src 'none'; base-uri 'none'; frame-ancestors 'self'
+```
+
+A page on another origin than the host page's is not framed: the dialog says that the Metamodel Studio has to
+be served from the workspace's host. The frame is kept while another screen is open, so that what was made in
+it is there to continue until its documents are published or it is discarded.
+
+Setting `config` again mounts the workspace with the new configuration after the staged editor is closed, no
+extension is open in the Metamodel Studio and the workspace draft is clean. A `config`
 set before the script has loaded is picked up when the element is defined. If your host offers independent local
 sources, give each a stable ID, for example `{ kind: 'local', sourceId: 'architecture-sandbox' }`. An unnamed
 local source still offers recovery from its existing checkpoints.
@@ -341,6 +359,9 @@ connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
 - **Workers** load from the workspace bundle's origin. Serve the emitted worker and WASM files with the rest
   of `dist/`. A policy with an explicit `worker-src` allows these with `worker-src 'self'`.
 - **`connect-src`** must also name the platform or SPARQL endpoint a source talks to.
+- **Frames.** The workspace frames two documents of its own asset base, `la-gram-session/index.html` and
+  `metamodel-studio/index.html`, each served with the policy [Configuration](#configuration) gives for it. A
+  policy with an explicit `frame-src` allows them with `frame-src 'self'`.
 - **Styles** are one constructed stylesheet in the shadow root, so `style-src` needs nothing for them.
 - **Report PNGs** render the standalone SVG through an in-memory data image. Keep `data:` in `img-src`
   when enabling these downloads.
@@ -362,7 +383,11 @@ workspace offers:
 - with `metamodelSets` among the capabilities and a `metamodelSets` API on the open model's `platform`,
   Administration lists the metamodel sets the model's workspace published, and offers publishing where the
   list's `publish` is true. Publishing answers the stored set and whether it is new
-  (`src/sources/metamodel-sets.ts`). Where the capability's `adopt` is true and the open model's `platform`
+  (`src/sources/metamodel-sets.ts`). Where the list also names the `namespace` its sets are under, and the
+  open model declares a metamodel that came from the bundled assets, the section offers **New extension**, in
+  the Metamodel Studio; where the API has `documents` too, which answers a stored set's documents with the
+  file names they were sent under, it offers **Edit next revision** beside the latest revision of each set.
+  Where the capability's `adopt` is true and the open model's `platform`
   has `adoptMetamodelSet`, the section offers **Adopt**: the function answers another open model, of the
   same version, that loads the set, declares its metamodels as its first change and names the set as its
   `platform.adoption`. Each listed set has its `revision` at its address. Where the open model is on a set

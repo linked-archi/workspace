@@ -55,7 +55,11 @@ vi.mock('../src/sources/local-source', () => ({
   // The digest a submission is checked with, as the local source computes it.
   digest: async (text: string) => sha(text),
 }));
-vi.mock('../src/sources/platform-assets', () => ({ makePlatformAssetSource: vi.fn(async () => ({ kind: 'bundled' })) }));
+// A version opens on a stand-in for its pinned assets; a stored set is read as the module reads it.
+vi.mock('../src/sources/platform-assets', async original => ({
+  ...await original<typeof import('../src/sources/platform-assets')>(),
+  makePlatformAssetSource: vi.fn(async () => ({ kind: 'bundled' })),
+}));
 
 const config: PlatformSourceConfig = {
   kind: 'platform', url: API, tenantId: 'team', modelId: 'shop',
@@ -981,6 +985,88 @@ describe('metamodel sets of the workspace', () => {
       const limited = await source(settings).open(modelRef);
       try { expect(limited.platform!.metamodelSets).toBeUndefined(); } finally { await limited.close(); }
     }
+  });
+
+  it('reads a set of the workspace back as the platform keeps it, to edit its next revision (Req 14.2)', async () => {
+    const { source, fetcher, access } = prepare();
+    Object.assign(access, { workspaceId: 'architecture', assetBundles: { publish: true } });
+    const base = 'https://platform.example.test/meta/team/architecture/operations/1.0.0/';
+    const id = 'b'.repeat(64);
+    const stored = `${API}/tenants/team/workspaces/architecture/asset-bundles/${id}`;
+    // The platform names each document of a set by the set and the file name it was sent with.
+    const texts = [['onto#', 'operations-onto.ttl', '<urn:a> a <urn:b> .\n'], ['metamodel#', 'operations-metamodel.ttl', '# Übersicht\n']] as const;
+    const entries = texts.map(([part, name, text]) => ({ iri: base + part, path: `${id}/${name}`, sha256: sha(text) }));
+    const indexOf = (listed: readonly unknown[]) => JSON.stringify({ documents: listed }, null, 2) + '\n';
+    const pinOf = (index: string, listed: readonly { iri: string; path: string; sha256: string }[]) => sha(['linked-archi.model-assets/v2', id,
+      sha(index), listed.map(entry => `${entry.iri}\t${entry.path}\t${entry.sha256}\n`).sort().join('')].join('\n'));
+    const kept = (over: Partial<PublishedSet> = {}): PublishedSet => ({
+      id, sha256: pinOf(indexOf(entries), entries), namespace: base, revision: 1, publishedAt: '2026-12-11T09:00:00Z',
+      documents: entries.map(({ iri, sha256 }) => ({ iri, sha256 })),
+      metamodels: [{ iri: base + 'metamodel#Operations', name: 'Operations', version: '1.0' }], ...over,
+    });
+    const state: { index: string; refusal?: { status: number; code: string } } = { index: indexOf(entries) };
+    const requests: { path: string; request: RequestInit }[] = [];
+    const previous = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, request) => {
+      const path = new URL(url).pathname;
+      if (!path.startsWith(stored)) return previous(url, request);
+      requests.push({ path, request });
+      if (state.refusal) return Response.json({ code: state.refusal.code, message: 'The platform says why.' }, { status: state.refusal.status });
+      if (path === stored) return new Response(new TextEncoder().encode(state.index));
+      const text = texts.find(([, , content]) => path === `${stored}/documents/${sha(content)}`)?.[2];
+      return text === undefined ? Response.json({ code: 'not_found' }, { status: 404 }) : new Response(new TextEncoder().encode(text));
+    });
+
+    const adapter = source();
+    await adapter.capabilities();
+    const opened = await adapter.open(modelRef);
+    try {
+      const sets = opened.platform!.metamodelSets!;
+      // Each document under the file name it was published with, with its text: what a tool that edits it is given.
+      expect(await sets.documents!(kept())).toEqual(texts.map(([part, name, content]) => ({ iri: base + part, name, content })));
+      expect(requests.map(made => [made.request.method, made.path])).toEqual([
+        ['GET', stored], ['GET', `${stored}/documents/${sha(texts[0][2])}`], ['GET', `${stored}/documents/${sha(texts[1][2])}`]]);
+      // Reading changes nothing: no request carries the token a change needs.
+      expect(requests.every(made => !new Headers(made.request.headers).has('X-Test-CSRF'))).toBe(true);
+      expect(requests[0]!.request).toMatchObject({ mode: 'same-origin', credentials: 'same-origin' });
+
+      // What is not a set of the list is not asked for.
+      requests.length = 0;
+      for (const malformed of [kept({ id: 'la-gram-bundled' }), kept({ id: 'b'.repeat(63) }), kept({ sha256: 'none' })])
+        await expect(sets.documents!(malformed), JSON.stringify(malformed)).rejects.toThrow('The metamodel set identifier is invalid.');
+      expect(requests).toEqual([]);
+
+      // The stored set has to be the listed one: its pin, its documents and their bytes, under names a set is sent with.
+      await expect(sets.documents!(kept({ sha256: 'a'.repeat(64) }))).rejects.toThrow('does not match its pin');
+      await expect(sets.documents!(kept({ documents: kept().documents.slice(0, 1) }))).rejects.toThrow('different metamodel set');
+      await expect(sets.documents!(kept({ documents: [...kept().documents, { iri: base + 'shapes#', sha256: sha('') }] })))
+        .rejects.toThrow('different metamodel set');
+      await expect(sets.documents!(kept({ documents: [kept().documents[0]!, { iri: base + 'metamodel#', sha256: sha('# Ubersicht\n') }] })))
+        .rejects.toThrow('different metamodel set');
+      const renamed = [entries[0]!, { ...entries[1]!, path: `${id}/operations metamodel.ttl` }];
+      state.index = indexOf(renamed);
+      await expect(sets.documents!(kept({ sha256: pinOf(state.index, renamed) }))).rejects.toThrow('The index of the metamodel bundle');
+      const foreign = [entries[0]!, { ...entries[1]!, path: `${id}/operations-metamodel.trig` }];
+      state.index = indexOf(foreign);
+      await expect(sets.documents!(kept({ sha256: pinOf(state.index, foreign) }))).rejects.toThrow('different metamodel set');
+      state.index = indexOf(entries);
+
+      // The platform's refusal keeps its status and code, which say what the workspace tells the member.
+      for (const [status, code, outcome] of [[403, 'forbidden', 'forbidden'], [404, 'not_found', 'gone'], [503, 'unavailable', 'unavailable']] as const) {
+        state.refusal = { status, code };
+        const failure = await sets.documents!(kept()).catch((error: unknown) => error);
+        expect(failure).toMatchObject({ status, code, message: 'The platform says why.' });
+        expect(setRefusal(failure)?.outcome).toBe(outcome);
+      }
+      state.refusal = undefined;
+
+      // Until the platform has named the workspace for this account, nothing is asked.
+      requests.length = 0;
+      Object.assign(access, { assetBundles: undefined });
+      await adapter.capabilities();
+      await expect(sets.documents!(kept())).rejects.toThrow('lists no metamodel sets');
+      expect(requests).toEqual([]);
+    } finally { await opened.close(); }
   });
 
   it('asks the platform to check a set of the workspace, with fresh CSRF and nothing else sent (Req 14.7)', async () => {

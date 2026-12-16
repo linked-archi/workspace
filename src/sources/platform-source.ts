@@ -7,9 +7,9 @@ import type { PlatformSourceConfig } from '../config';
 import { digest, openLocal } from './local-source';
 import { INVITATION_ID, readMemberDirectory, graphRoles, type MemberDirectory, type WorkspaceMembers } from './workspace-members';
 import {
-  readPublishedSet, readPublishedSetList, readSetCheck, type MetamodelSetAccess, type MetamodelSets, type PublishedSet,
+  SET_FILE_NAME, readPublishedSet, readPublishedSetList, readSetCheck, type MetamodelSetAccess, type MetamodelSets, type PublishedSet,
 } from './metamodel-sets';
-import { makePlatformAssetSource, type PinnedBundleReader } from './platform-assets';
+import { makePlatformAssetSource, readPinnedDocuments, type PinnedBundleReader } from './platform-assets';
 import { readGitStatus } from './platform-git';
 import {
   readSharedReportList, sameReportDefinition, SHARED_REPORT_ID, type SharedReportAccess, type SharedReportList, type SharedReports,
@@ -393,6 +393,18 @@ export class PlatformModelSource implements ModelSource {
       check: async id => {
         if (!SHA.test(id)) throw new Error('The metamodel set identifier is invalid.');
         return readSetCheck(await (await this.authenticatedRequest(`${url()}/${id}/check`, 'POST', undefined, signal)).json(), id);
+      },
+      // The set as the platform keeps it, read and checked as the set a model adopts is (WD-76): against its pin,
+      // and against the documents the list gave for it. The index names each document `<set>/<file name>`.
+      documents: async set => {
+        if (!SHA.test(set.id) || !SHA.test(set.sha256)) throw new Error('The metamodel set identifier is invalid.');
+        const stored = await readPinnedDocuments({ id: set.id, sha256: set.sha256 }, this.publishedBundle(set.id, signal));
+        const listed = new Map(set.documents.map(document => [document.iri, document.sha256]));
+        const documents = stored.map(({ iri, path, text }) => ({ iri, name: path.slice(path.lastIndexOf('/') + 1), content: text }));
+        if (stored.length !== listed.size || stored.some(document => listed.get(document.iri) !== document.sha256)
+            || documents.some(document => !SET_FILE_NAME.test(document.name)))
+          throw new Error('The platform returned a different metamodel set.');
+        return documents;
       },
     };
   }

@@ -10,7 +10,7 @@ import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { CSP } from './serve.mjs';
+import { policyFor } from './serve.mjs';
 import { inspectListedReview } from './review-inbox-checks.mjs';
 import { checkPublishedReports, checkSeedReports } from './report-version-checks.mjs';
 import { checkShopDiagramComparison, stageShopDiagramMove } from './review-diagram-checks.mjs';
@@ -116,12 +116,10 @@ async function startHost(upstream, { assets, files }) {
         payload = await readFile(file);
       }
       if (payload === undefined) return res.writeHead(404).end();
-      const csp = path === '/dist/la-gram-session/index.html'
-        ? CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'").replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
-        : CSP;
       res.writeHead(200, {
         'Content-Type': contentTypes[extname(path)] ?? 'application/octet-stream',
-        'Content-Security-Policy': csp,
+        // The two framed pages, la-gram's and the Metamodel Studio's, each have a policy of their own.
+        'Content-Security-Policy': policyFor(path),
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       }).end(payload);

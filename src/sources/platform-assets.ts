@@ -86,6 +86,44 @@ async function readBundle(id: string, index: ArrayBuffer) {
   return { pin, documents };
 }
 
+/** A document of a stored bundle, read whole: its IRI, the path the index gives it, its digest and its text. */
+export interface PinnedDocument {
+  readonly iri: string;
+  readonly path: string;
+  readonly sha256: string;
+  readonly text: string;
+}
+
+/**
+ * Every document of a bundle a source stores, to hand to an editor of its next revision (Req 14.2, PD-21). The
+ * index is read under the codec's rules and has to be the pin's, and each document the SHA-256 the index gives
+ * it, within the codec's sizes: what is edited is what the platform keeps. A byte order mark stays in the text,
+ * so that a document handed on is the one stored. The documents come in the index's order.
+ */
+export async function readPinnedDocuments(pin: { id: string; sha256: string }, reader: PinnedBundleReader): Promise<readonly PinnedDocument[]> {
+  if (pin.id === BUNDLED_SET || !BUNDLE_ID.test(pin.id) || !SHA256.test(pin.sha256))
+    throw new Error('The metamodel bundle pin is invalid.');
+  const bundle = await readBundle(pin.id, await reader.index());
+  if (bundle.pin !== pin.sha256) throw new Error(`The metamodel bundle "${pin.id}" does not match its pin.`);
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const documents: PinnedDocument[] = [];
+  let total = 0;
+  for (const entry of bundle.documents.values()) {
+    const bytes = await reader.document(entry.sha256);
+    total += bytes.byteLength;
+    if (bytes.byteLength > DOCUMENT_BYTES || total > BUNDLE_BYTES || await sha256(bytes) !== entry.sha256)
+      throw new Error(`The pinned metamodel document "${entry.path}" failed its SHA-256 or size check.`);
+    let text: string;
+    try {
+      text = decoder.decode(bytes);
+    } catch {
+      throw new Error(`The pinned metamodel document "${entry.path}" is not UTF-8.`);
+    }
+    documents.push({ ...entry, text });
+  }
+  return documents;
+}
+
 /**
  * Load the version's pinned assets through the kernel's bundled document registry (Req 2.3). A version pinned
  * to a bundle of its own also gets that bundle's documents, from a source that stores bundles. A version

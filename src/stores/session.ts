@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { toWorkspaceError, WorkspaceError } from '../errors';
 import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformGitStatus, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef } from '../sources/model-source';
 import { isPlatformAccessLost } from '../sources/platform-source';
@@ -8,13 +8,15 @@ import {
   canRemoveSharedReport, sharedReportRefusal, type NewSharedReport, type SharedReportList, type SharedReportOutcome, type SharedReports,
 } from '../sources/shared-reports';
 import {
-  setRefusal, type PublishedSet, type PublishedSetList, type SetAdoption, type SetCheck, type SetCheckRun, type SetDocument,
-  type SetPublication,
+  latestRevision, setRefusal, type PublishedSet, type PublishedSetList, type SetAdoption, type SetCheck, type SetCheckRun,
+  type SetDocument, type SetPublication, type StudioStart,
 } from '../sources/metamodel-sets';
 import type { EditableModel, EditableSnapshot } from '../model/editor-session';
 import { formChanges, formTypes, readForms, type FormChange } from '../model/revision-forms';
 import type { SessionOpen, SessionSnapshot } from '@linked.archi/la-gram-session';
 import { stagedEditDiff, stagedEditInput } from '../model/staged-edit';
+import type { StudioHostDocument } from '@linked.archi/metamodel-studio/host';
+import { studioBaseDocuments, studioEditInput, type StudioEdit } from '../model/studio-edit';
 import { readCapabilityReport } from '../model/capability-report';
 import { readDependencyMatrix } from '../model/dependency-matrix';
 import { readInterfaceFlow } from '../model/interface-flow';
@@ -113,6 +115,16 @@ export const useSessionStore=defineStore('session',()=>{
   const metamodelSetChecking = shallowRef<{ readonly done: number; readonly total: number }>();
   /** Whether the open model's workspace lists its published sets to this session. */
   const listsMetamodelSets = computed(() => !!openModel.value?.platform?.metamodelSets && !!capabilities.value?.metamodelSets);
+  // The session Administration has open in the Metamodel Studio's page (Req 14.2, PD-21). The studio keeps nothing
+  // itself, so the session stays here while another screen, branch or version is opened, and what was made there
+  // is lost with this page alone: the element says so before it is unloaded or mounted again, as it does for a draft.
+  const studioEdit = shallowRef<StudioEdit>();
+  const studioEditOpen = computed(() => !!studioEdit.value);
+  let studioEdits = 0;
+  // It ends with the listing: without it Administration has no place to continue it, or to publish from.
+  watch(listsMetamodelSets, lists => { if (!lists) studioEdit.value = undefined; }, { flush: 'sync' });
+  /** Whether the open model's source gives a stored set back, for its next revision to be edited (Req 14.2). */
+  const readsSetDocuments = computed(() => listsMetamodelSets.value && !!openModel.value?.platform?.metamodelSets?.documents);
   /** The published set the open draft adopts, or the revision it moves to: its submission names it (Req 14.6). */
   const adoption = computed(() => openModel.value?.platform?.adoption);
   /** Whether the open model can take a set of its workspace, and the platform offers that to the account (Req 14.6). */
@@ -1337,6 +1349,9 @@ export const useSessionStore=defineStore('session',()=>{
       metamodelSetStatus.value = 'ready';
       // A check answered for the list as it was: the sets, or the kernel, may be others now.
       metamodelSetChecks.value = new Map();
+      // An extension open in the studio is made for the address it was opened with: under another one, or
+      // under none, its documents could not be published.
+      if (studioEdit.value && studioEdit.value.input.address !== list.namespace) studioEdit.value = undefined;
     } catch {
       if (!current()) return;
       metamodelSets.value = undefined;
@@ -1411,6 +1426,73 @@ export const useSessionStore=defineStore('session',()=>{
     } finally {
       if (current()) metamodelSetBusy.value = false;
     }
+  }
+  /**
+   * Opens the Metamodel Studio's page (Req 14.2, PD-21) on a new extension of `base`, a metamodel of the open
+   * model, or with `set` on the next revision of that set, the latest at its address, whose documents are read
+   * from the platform as it keeps them. Nothing is sent, and the studio's documents are published as chosen
+   * files are. One session is open at a time, for an account the list says may publish, where the platform named
+   * the address of the workspace's sets.
+   */
+  async function startStudioEdit(base: string, set?: PublishedSet): Promise<StudioStart> {
+    const model = openModel.value;
+    const sets = model?.platform?.metamodelSets;
+    const list = metamodelSets.value;
+    const namespace = list?.namespace;
+    if (!model || !sets || !listsMetamodelSets.value || !list?.publish || namespace === undefined) return { outcome: 'forbidden' };
+    const language = model.editor ? studioBaseDocuments(model.editor, base) : [];
+    if (studioEdit.value || metamodelSetBusy.value || metamodelSetStatus.value !== 'ready' || !language.length) return { outcome: 'failed' };
+    // A revision follows the latest one the list has at its address.
+    if (set && (!sets.documents || latestRevision(list, set.namespace) !== set)) return { outcome: 'failed' };
+    const current = () => !stopped && model === openModel.value && list === metamodelSets.value && !studioEdit.value;
+    let stored: readonly SetDocument[] | undefined;
+    if (set) {
+      metamodelSetBusy.value = true;
+      try {
+        stored = await sets.documents!(set);
+      } catch (error) {
+        const refusal = setRefusal(error)?.outcome;
+        if (model !== openModel.value || stopped) return { outcome: 'failed' };
+        // The account's role, or the workspace's list, is not what this session showed: read the list again.
+        if (refusal === 'forbidden' || refusal === 'gone') {
+          metamodelSetBusy.value = false;
+          await loadMetamodelSets();
+          return { outcome: refusal };
+        }
+        return refusal === 'unavailable' ? { outcome: refusal }
+          : { outcome: 'failed', reason: error instanceof Error ? error.message : String(error) };
+      } finally {
+        if (!stopped && model === openModel.value) metamodelSetBusy.value = false;
+      }
+      if (!current()) return { outcome: 'failed' };
+    }
+    const input = studioEditInput({ ...list, namespace }, language, set && stored ? { set, documents: stored } : undefined);
+    studioEdit.value = { id: ++studioEdits, input, ...(set ? { set } : {}), shown: true };
+    return { outcome: 'open' };
+  }
+  /** Shows the studio's dialog again, as it was left. */
+  function showStudioEdit(): void {
+    if (studioEdit.value) studioEdit.value = { ...studioEdit.value, shown: true };
+  }
+  /**
+   * The dialog of session `id` was closed. `changed`: the studio holds changes made since it opened. The session
+   * goes on, hidden, unless there is nothing to keep: nothing made there, and no documents taken from it.
+   */
+  function hideStudioEdit(id: number, changed: boolean): void {
+    const edit = studioEdit.value;
+    if (edit?.id === id) studioEdit.value = changed || edit.files ? { ...edit, shown: false } : undefined;
+  }
+  /**
+   * The studio of session `id` handed its documents over: they wait in Administration to be published, as chosen
+   * files do (Req 14.5).
+   */
+  function takeStudioFiles(id: number, files: readonly StudioHostDocument[]): void {
+    const edit = studioEdit.value;
+    if (edit?.id === id) studioEdit.value = { ...edit, files, shown: false };
+  }
+  /** The session in the studio has ended: its documents were published, or it was discarded. */
+  function endStudioEdit(): void {
+    studioEdit.value = undefined;
   }
   /**
    * Open the head of the branch as a draft on a set of the workspace (Req 14.6, WD-76). Nothing is sent: the
@@ -1791,6 +1873,16 @@ export const useSessionStore=defineStore('session',()=>{
       return { iri, label: label === asset?.metamodelIri ? asset.info.name || label : label, asset, error: result?.error, status };
     });
   });
+  /**
+   * The languages an extension made in Administration can extend (Req 14.2, PD-21): the metamodels of the open
+   * model that came from the installation's own assets, each with its language version.
+   */
+  const extensionBases = computed(() => {
+    const model = editor.value;
+    if (!model) return [];
+    return metamodelInventory.value.filter(entry => studioBaseDocuments(model, entry.iri).length > 0)
+      .map(entry => ({ iri: entry.iri, label: entry.label, version: entry.asset?.info.version ?? '' }));
+  });
   function placements(view:string){revision.value;return editor.value?.views.getNodes(view)??[];}
   function viewLinks(view: string) {
     revision.value;
@@ -1863,6 +1955,8 @@ export const useSessionStore=defineStore('session',()=>{
     savedReportScope, reportBindings, exportReportImage,
     sharedReportAccess, sharedReports, sharedReportStatus, sharedReportBusy, loadSharedReports, shareReport, removeSharedReport,
     listsMetamodelSets, metamodelSets, metamodelSetStatus, metamodelSetBusy, loadMetamodelSets, publishMetamodelSet,
+    extensionBases, readsSetDocuments, studioEdit, studioEditOpen, startStudioEdit, showStudioEdit, hideStudioEdit,
+    takeStudioFiles, endStudioEdit,
     metamodelSetChecks, metamodelSetChecking, checkMetamodelSets,
     adoption, offersSetAdoption, adoptMetamodelSet,
     pinnedSet, revisionsToMoveTo, moving, submittable, moveToRevision, readMoveForms, revisionFormChanges,

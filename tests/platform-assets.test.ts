@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BUNDLED_ASSETS, BUNDLED_CATALOGUE_PATH, CATALOGUE_IRI,
 } from '@linked.archi/kernel/metamodel-manager/bundled-assets.js';
-import { makePlatformAssetSource, type PinnedBundleReader } from '../src/sources/platform-assets';
+import { makePlatformAssetSource, readPinnedDocuments, type PinnedBundleReader } from '../src/sources/platform-assets';
 
 const ORIGIN = 'https://workspace.example.test';
 const MANIFEST = ORIGIN + '/workspace/assets/files.json';
@@ -248,5 +248,53 @@ describe('the pinned assets of a platform version (Req 2.3)', () => {
     await expect(open({ id: BUNDLE, sha256: 'not-a-digest' }, stored)).rejects.toThrow('The metamodel bundle pin has an invalid SHA-256 digest.');
     const refusal = Object.assign(new Error('The requested resource was not found.'), { status: 404 });
     await expect(open({ id: BUNDLE, sha256: pin }, { ...stored, index: async () => { throw refusal; } })).rejects.toBe(refusal);
+  });
+});
+
+describe('the documents of a stored bundle, to edit its next revision (Req 14.2)', () => {
+  it('reads every document the index lists, each as it is stored', async () => {
+    // A byte order mark is part of what is stored: the text handed on is the document.
+    const marked = encode('\uFEFF# A document that starts with a byte order mark\n');
+    const listed = [...entries, { iri: EXTENSION + 'tax#', path: 'extension-tax.ttl', sha256: sha(marked) }];
+    const index = indexOf(listed);
+    const stored = reader(index, new Map([...documents, [sha(marked), marked]]));
+
+    expect(await readPinnedDocuments({ id: BUNDLE, sha256: bundlePin(index, listed) }, stored)).toEqual([
+      { ...entries[0], text: new TextDecoder().decode(ONTO) },
+      { ...entries[1], text: new TextDecoder().decode(SHAPES) },
+      { ...listed[2], text: '\uFEFF# A document that starts with a byte order mark\n' },
+    ]);
+    expect(stored.index).toHaveBeenCalledTimes(1);
+    expect(stored.document.mock.calls.map(call => call[0])).toEqual([sha(ONTO), sha(SHAPES), sha(marked)]);
+  });
+
+  it('refuses another bundle than the pinned one, and a document that is not the one listed', async () => {
+    const index = indexOf(entries);
+    const pin = bundlePin(index);
+    // Neither the bundled set's name nor a malformed pin is asked for.
+    const unasked = reader(index);
+    for (const invalid of [{ id: 'la-gram-bundled', sha256: pin }, { id: '../' + BUNDLE, sha256: pin }, { id: BUNDLE, sha256: 'not-a-digest' }])
+      await expect(readPinnedDocuments(invalid, unasked), JSON.stringify(invalid)).rejects.toThrow('The metamodel bundle pin is invalid.');
+    expect(unasked.index).not.toHaveBeenCalled();
+
+    // An index that is not the pin's: no document of it is read.
+    const other = reader(index);
+    await expect(readPinnedDocuments({ id: BUNDLE, sha256: 'a'.repeat(64) }, other)).rejects
+      .toThrow('The metamodel bundle "extension-1" does not match its pin.');
+    await expect(readPinnedDocuments({ id: 'extension-2', sha256: pin }, other)).rejects.toThrow('does not match its pin');
+    expect(other.document).not.toHaveBeenCalled();
+    await expect(readPinnedDocuments({ id: BUNDLE, sha256: pin }, reader(encode('{"documents": []}\n')))).rejects
+      .toThrow('The index of the metamodel bundle "extension-1" is invalid.');
+
+    // Other bytes under a listed digest, and bytes that are no text.
+    const changed = new Map([[sha(ONTO), encode('# Another ontology\n')], [sha(SHAPES), SHAPES]]);
+    await expect(readPinnedDocuments({ id: BUNDLE, sha256: pin }, reader(index, changed))).rejects
+      .toThrow('The pinned metamodel document "extension-onto.ttl" failed its SHA-256 or size check.');
+    const binary = new Uint8Array([0xff, 0xfe, 0xfd]);
+    const listed = [{ iri: EXTENSION + 'binary#', path: 'binary.ttl', sha256: sha(binary) }];
+    await expect(readPinnedDocuments({ id: BUNDLE, sha256: bundlePin(indexOf(listed), listed) },
+      reader(indexOf(listed), new Map([[sha(binary), binary]])))).rejects.toThrow('The pinned metamodel document "binary.ttl" is not UTF-8.');
+    // A refusal of the source keeps what the source said, so that a lost sign-in is still recognised.
+    await expect(readPinnedDocuments({ id: BUNDLE, sha256: pin }, reader(index, new Map()))).rejects.toThrow('not listed');
   });
 });

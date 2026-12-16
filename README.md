@@ -44,7 +44,12 @@ Metamodel sets**, the administrator sees the metamodel sets the workspace publis
 publishes a generated one: the Turtle files of one metamodel in one version, shown with the address each
 document is answered at before they are sent. Anyone who has a document's address can read it there, which
 the administrator confirms first. Files for an address that holds a set are its next revision, which keeps
-what the latest one defines. Beside the latest revision of a set, **Adopt** opens a draft of the open model
+what the latest one defines. **New extension** opens the Metamodel Studio in the page, to make an extension of
+a language of the installation that the open model declares; **Edit next revision**, beside the latest
+revision of a set, opens that set there from the documents the platform keeps. The Studio sends nothing: the
+documents it hands over are shown and published as chosen files are. What is made there is kept while another
+screen is open, until its documents are published, it is discarded or the page is closed. Beside the latest
+revision of a set, **Adopt** opens a draft of the open model
 on it. Submitted under Review changes and published, the change puts the model on the set, and every later
 version of the branch is read and checked with it. A model on a set moves to another revision of it with
 **Use this revision**: the draft changes nothing but the revision, and Review says what the move changes in
@@ -200,8 +205,8 @@ If required assets are missing, the model opens for inspection and the workspace
 
 The local browser suite covers an extension authored in Studio alongside the pinned ArchiMate 4.0 base.
 E1/A still requires scroll qualification and verification on the shared kernel release.
-Staged la-gram editing and reports use the local RDF draft. Hosted metamodel authoring, shared API/Git
-persistence and live collaboration remain open.
+Staged la-gram editing and reports use the local RDF draft. Shared API/Git persistence and live collaboration
+remain open.
 
 The decisions behind the repository are in `docs/decisions.md` in the `linked-archi-platform` checkout.
 
@@ -211,9 +216,10 @@ The decisions behind the repository are in `docs/decisions.md` in the `linked-ar
 | PD-03 | the clean-room rule |
 | PD-13 | the workspace is a separate, embeddable app |
 | PD-14 | the shared kernel |
-| PD-16 | Administration uses the Metamodel Studio authoring engine |
+| PD-16 | one metamodel authoring engine, from the Metamodel Studio |
 | PD-17 | Chosen metamodel, fixed screens, ArchiMate 4.0 bundled default; two-tool gates |
 | PD-19 | la-gram's preview and editing packages come from la-gram's releases, under its version |
+| PD-21 | Administration edits extensions in the Metamodel Studio's own page |
 
 | To read | Where |
 |---|---|
