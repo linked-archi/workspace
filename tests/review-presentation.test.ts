@@ -84,3 +84,31 @@ it('names an element of an extension type, and its fields, as the fact sheet doe
     ]));
   } finally { model.dispose(); }
 });
+
+it('never names an element by a class it has beside its own, however many classes that one is under (Req 9.4, WD-74)', async () => {
+  const model = await EditableModel.open(shop, 'shop.trig');
+  try {
+    const terms = 'https://example.org/review/';
+    // A profile: a class the element is typed with that specializes none of its types, under more classes than
+    // the element's own type is, so the most ancestors alone would choose it.
+    const chain = Array.from({ length: 12 }, (_, level) => `ex:Level${level} rdfs:subClassOf ex:Level${level + 1} .`);
+    model.store.addQuads(new Parser().parse(`
+      @prefix ex: <${terms}> .
+      @prefix owl: <http://www.w3.org/2002/07/owl#> .
+      @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+      @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+      ex:concepts {
+        ex:Audited a owl:Class ; rdfs:subClassOf ex:Level0 ; skos:prefLabel "Audited"@en .
+        ${chain.join('\n')}
+      }`));
+    const payments = 'https://example.org/acme/shop/payments';
+    model.store.addQuads(new Parser().parse(`<${payments}> a <${terms}Audited> ; <${terms}auditor> "Internal audit" .`));
+    const before = model.snapshot();
+    model.setValues(payments, terms + 'auditor', [{ kind: 'literal', value: 'External audit' }]);
+    const { diff } = model.compareVersions(before, model.snapshot());
+    const card = reviewPresenter(model, diff)(diff.changes.find(change => change.subject === payments)!);
+
+    expect(card.typeLabel).toBe(model.labelOf(model.typeOf(payments)));
+    expect(card.typeLabel).not.toBe('Audited');
+  } finally { model.dispose(); }
+});

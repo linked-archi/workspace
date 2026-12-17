@@ -76,7 +76,7 @@
   "dependencies": {
     "@linked.archi/capability-map": "0.1.0",
     "@linked.archi/diagram-viewport": "0.1.0",
-    "@linked.archi/kernel": "0.1.8",
+    "@linked.archi/kernel": "0.1.12",
     "@linked.archi/la-gram-canvas": "0.6.0",
     "@linked.archi/la-gram-session": "0.6.0",
     "@linked.archi/metamodel-studio": "0.3.1",
@@ -84,5 +84,13 @@
     "@linked.archi/view-contracts": "0.1.0",
     "fflate": "^0.8.3",
     "n3": "^2.13.12"
+  },
+  "overrides": {
+    "@linked.archi/la-gram-canvas": {
+      "@linked.archi/kernel": "$@linked.archi/kernel"
+    },
+    "@linked.archi/la-gram-session": {
+      "@linked.archi/kernel": "$@linked.archi/kernel"
+    }
   }
 }

@@ -10,6 +10,12 @@ mkdir -p "$1"
 release_dir="$(cd "$1" && pwd)"
 cd "$(dirname "$0")/.."
 workspace="$PWD"
+# A project that installs the archive gets none of its overrides, so la-gram's canvas and session would ask
+# there for the kernel they name, not the one the checks ran with (PD-22). Release only without them.
+if node -e 'process.exit(require("./package.json").overrides ? 0 : 1)'; then
+  echo "package.json has overrides, which a project installing the archive would not get; no release with them." >&2
+  exit 1
+fi
 version="$(node -p 'require("./package.json").version')"
 archive="linked.archi-workspace-$version.tgz"
 npm pack --ignore-scripts --pack-destination "$release_dir"
