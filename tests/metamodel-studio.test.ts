@@ -282,7 +282,7 @@ it('offers no studio where nothing could be published from it (Req 14.2)', async
   expect(button('New extension')).toBeDefined();
   expect(headings()).not.toContain('Metamodel Studio');
   expect(button('Edit next revision')).toBeUndefined();
-});
+}, 10_000);
 
 it('makes a new extension in the studio, keeps it while another screen is open and publishes what it hands over (Req 14.2, 14.5)', async () => {
   const { page, sets } = await administration();

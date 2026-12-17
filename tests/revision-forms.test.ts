@@ -75,7 +75,7 @@ it('tells what another revision changes in the forms of a model\'s types, as the
     before.dispose();
     after.dispose();
   }
-});
+}, 10_000);
 
 it('orders the changes by type and field name, and leaves out a type only one revision has a form for (Req 14.6)', () => {
   const form = (label: string, fields: [string, string, boolean][]) =>

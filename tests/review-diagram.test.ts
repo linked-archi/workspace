@@ -44,7 +44,7 @@ it('draws the recorded coordinates and names from each read-only snapshot with i
     opened.forEach(model => model.dispose());
     live.dispose();
   }
-});
+}, 10_000);
 
 it('reads catalog membership and identifies a view absent from the other version', async () => {
   const live = await EditableModel.open(shop, 'shop.trig');

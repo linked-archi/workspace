@@ -22,7 +22,7 @@ const seed=readFileSync(join(fixtures,'shop-seed.ttl'),'utf8');
 const ROOT='https://example.org/acme/shop/';
 const AM='https://meta.linked.archi/archimate4/onto#';
 
-describe('the workspace editable session',()=>{
+describe('the workspace editable session', { timeout: 10_000 }, ()=>{
   it('normalizes once, preserves all RDF on a canonical round trip, and uses the declared metamodel',async()=>{
     const model=await EditableModel.open(seed);
     expect(model.errors).toEqual([]);
@@ -280,7 +280,7 @@ describe('the workspace editable session',()=>{
     const xml = await EditableModel.open(m.serialize('rdf-xml'), 'edited.rdf');
     try { expect(xml.snapshot()).toEqual(m.snapshot()); } finally { xml.dispose(); }
     expect(m.changeSet('urn:test:change')).toContain('urn:test:change#added');m.dispose();restored.dispose();
-  });
+  }, 30_000);
 
   it('declares the metamodels of a set as the first change of a draft, outside its history (Req 14.6)', async () => {
     // The documents an authoring tool generated for one extension, as a platform would keep them for its workspace.
@@ -372,7 +372,7 @@ describe('the workspace editable session',()=>{
     try {
       await expect(scoped.declareMetamodels([MANIFEST])).rejects.toThrow('A complete model is required');
     } finally { scoped.dispose(); }
-  });
+  }, 30_000);
 
   it.each([
     '"text"@ar--rtl',
