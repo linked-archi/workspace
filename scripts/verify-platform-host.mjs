@@ -10,7 +10,12 @@ import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { CSP } from './serve.mjs';
+import { policyFor } from './serve.mjs';
+import { inspectListedReview } from './review-inbox-checks.mjs';
+import { checkPublishedReports, checkSeedReports } from './report-version-checks.mjs';
+import { checkShopDiagramComparison, stageShopDiagramMove } from './review-diagram-checks.mjs';
+import { checkImportInReview, checkImportedNames, importShopNames, importedNames } from './spreadsheet-import-checks.mjs';
+import { checkShopDiagram, checkShopDiagramInReview, createShopDiagram, createdDiagram } from './view-creation-checks.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../', import.meta.url));
 const platformRoot = resolve(workspaceRoot, '../linked-archi-platform');
@@ -111,12 +116,10 @@ async function startHost(upstream, { assets, files }) {
         payload = await readFile(file);
       }
       if (payload === undefined) return res.writeHead(404).end();
-      const csp = path === '/dist/la-gram-session/index.html'
-        ? CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'").replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
-        : CSP;
       res.writeHead(200, {
         'Content-Type': contentTypes[extname(path)] ?? 'application/octet-stream',
-        'Content-Security-Policy': csp,
+        // The two framed pages, la-gram's and the Metamodel Studio's, each have a policy of their own.
+        'Content-Security-Policy': policyFor(path),
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       }).end(payload);
@@ -250,8 +253,15 @@ async function exercise(browser, origin, upstream, tokens, seed, assetBundle) {
   await name(reader, 'Payments').waitFor();
 
   await rename(editor, 'Payments', renamed);
+  // A reviewed spreadsheet import and a diagram made from Inventory rows are part of the same change set
+  // (Req 6.6, 13.3).
+  await importShopNames(editor.workspace);
+  const created = await createShopDiagram(editor.workspace);
+  const positions = await stageShopDiagramMove(editor.workspace);
   await editor.workspace.getByRole('link', { name: /^Review\b/ }).click();
   const branchPath = `${modelPath}/branches/${seed.id}`;
+  const title = 'Update Payments and reposition Online ordering';
+  await editor.workspace.getByRole('textbox', { name: 'Review title', exact: true }).fill(title);
   const review = await fromClick(editor.page, `${branchPath}/change-sets`, 'POST', 201,
     editor.workspace.getByRole('button', { name: 'Submit for review', exact: true }));
   assert.equal(review.authorId, 'editor');
@@ -262,15 +272,31 @@ async function exercise(browser, origin, upstream, tokens, seed, assetBundle) {
   const reviewPath = `${modelPath}/reviews/${review.id}`;
   const candidate = await api(`${upstream}${reviewPath}/rdf`, tokens.curator, 200);
   assert.equal(sha256(candidate), review.candidateSha256);
-  assert(candidate.includes(Buffer.from(`"${renamed}"`)));
+  for (const literal of [renamed, createdDiagram.name, ...Object.values(importedNames)]) {
+    assert(candidate.includes(Buffer.from(`"${literal}"`)), `The candidate holds ${literal}`);
+  }
 
   await curator.workspace.getByRole('link', { name: /^Review\b/ }).click();
-  await curator.workspace.getByRole('textbox', { name: 'Review ID', exact: true }).fill(review.id);
-  const loaded = await fromClick(curator.page, reviewPath, 'GET', 200,
-    curator.workspace.getByRole('button', { name: 'Load review', exact: true }));
+  const loaded = await inspectListedReview(curator, reviewPath, review.id, title);
   assert.equal(loaded.id, review.id);
   await curator.workspace.getByRole('heading', { name: 'Ready to publish', exact: true }).waitFor();
   await curator.workspace.getByText(review.candidateSha256, { exact: true }).waitFor();
+  await curator.workspace.getByRole('heading', { name: 'Changes by element', exact: true }).waitFor();
+  const paymentChange = curator.workspace.locator('.law-review-change').filter({
+    has: curator.page.getByRole('heading', { name: renamed, exact: true }),
+  });
+  const nameChange = paymentChange.getByRole('row').filter({
+    has: curator.page.getByRole('rowheader', { name: 'Name (en)', exact: true }),
+  });
+  await nameChange.waitFor();
+  assert.deepEqual(await nameChange.getByRole('cell').allTextContents(), ['“Payments”', `“${renamed}”`]);
+  const statements = curator.workspace.locator('summary').filter({ hasText: /^RDF statements$/ });
+  assert.ok(await statements.count());
+  assert.ok(await statements.evaluateAll(items => items.every(summary => !summary.parentElement.open)),
+    'The curator must be able to inspect the proposed values while the RDF is collapsed');
+  await checkShopDiagramComparison(curator.workspace, positions);
+  await checkImportInReview(curator.workspace);
+  await checkShopDiagramInReview(curator.workspace);
   const published = await fromClick(curator.page, `${reviewPath}/publish`, 'POST', 201,
     curator.workspace.getByRole('button', { name: 'Publish', exact: true }));
   assert.deepEqual(published.parents, [seed.headVersion]);
@@ -282,8 +308,18 @@ async function exercise(browser, origin, upstream, tokens, seed, assetBundle) {
   assert.deepEqual(await api(`${upstreamModel}/versions/${seed.headVersion}/rdf`, tokens.reader, 200), initialRdf);
   assert.equal((await api(`${upstreamModel}/branches/${independent.id}`, tokens.reader, 200)).headVersion, seed.headVersion);
 
+  // The reader still has the seed open: its reports answer from that version, not from the new head (Req 12.2).
+  await checkSeedReports(reader.workspace);
+  // A host that signs in with a bearer token is offered neither the shared definitions nor sharing (Req 12.15).
+  assert.equal(await reader.workspace.getByRole('region', { name: 'Shared reports', exact: true }).count(), 0);
+  assert.equal(await reader.workspace.getByRole('button', { name: 'Share report', exact: true }).count(), 0);
+  await reader.workspace.getByRole('link', { name: 'Inventory', exact: true }).click();
   await reader.workspace.getByRole('button', { name: 'Refresh version', exact: true }).click();
   await name(reader, renamed).waitFor();
+  // After the refresh the imported names, the new diagram and the reports come from the published version.
+  await checkImportedNames(reader.workspace);
+  await checkShopDiagram(reader.workspace, created);
+  await checkPublishedReports(reader.workspace, renamed);
   const reloaded = await openWorkspace(browser, origin, 'read', tokens.reader);
   await name(reloaded, renamed).waitFor();
   const historical = await openWorkspace(browser, origin, 'propose', tokens.editor, seed.headVersion);
@@ -339,7 +375,7 @@ async function qualify(backend, browser, assetTree, fixture) {
     host = await startHost(upstream, assetTree);
     const origin = `http://127.0.0.1:${host.address().port}`;
     await exercise(browser, origin, upstream, tokens, seeded.main, assetBundle);
-    console.log(`PASS ${backend} workspace browser review, publication, version reload and stale draft retention (${assetBundle.sha256})`);
+    console.log(`PASS ${backend} workspace browser property, import and diagram review, publication, version reload, reports per version and stale draft retention (${assetBundle.sha256})`);
   } catch (error) {
     if (platform) console.error(platform.output());
     throw error;

@@ -15,6 +15,7 @@ import LifecycleRoadmap from './LifecycleRoadmap.vue';
 import PortfolioReport from './PortfolioReport.vue';
 import ReportImageActions from './ReportImageActions.vue';
 import SavedReports from './SavedReports.vue';
+import SharedReports from './SharedReports.vue';
 
 const session=useSessionStore(),{config,t}=useWorkspace(),chosen=ref(''),bindings=ref<Record<string,string>>({});
 type SupplementalReport = 'quality' | 'roadmap' | 'portfolio';
@@ -244,6 +245,7 @@ function closeViewDialog() {
           @click="toggleSupplemental('portfolio')">{{ t('reports.portfolio') }}</button>
       </form>
       <SavedReports :definition="definition" :restore="restore" />
+      <SharedReports :restore="restore" />
     </div>
     <div v-if="supplemental === 'quality'" class="law-report-result">
       <DataQualityReport v-model:severity="qualitySeverity" />

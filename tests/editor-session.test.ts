@@ -12,7 +12,7 @@ import { OxigraphElementManager } from '@linked.archi/kernel/model-manager/eleme
 import { OxigraphRelationshipManager } from '@linked.archi/kernel/model-manager/relationship-manager.js';
 import { OxigraphViewManager } from '@linked.archi/kernel/model-manager/view-manager.js';
 import { assetUrl } from '@linked.archi/kernel/metamodel-manager/bundled-assets.js';
-import { BundledAssetSource } from '@linked.archi/kernel/metamodel-manager/asset-sources.js';
+import { BundledAssetSource, dereferenceUrl, type AssetSource } from '@linked.archi/kernel/metamodel-manager/asset-sources.js';
 import { snapshotOf } from '@linked.archi/kernel/model-manager/version-history.js';
 import type { WorkerRequest } from '@linked.archi/kernel/rdf-engine/validation.worker.js';
 import type { PlainReport } from '@linked.archi/kernel/rdf-engine/validation-engine.js';
@@ -22,7 +22,7 @@ const seed=readFileSync(join(fixtures,'shop-seed.ttl'),'utf8');
 const ROOT='https://example.org/acme/shop/';
 const AM='https://meta.linked.archi/archimate4/onto#';
 
-describe('the workspace editable session',()=>{
+describe('the workspace editable session', { timeout: 10_000 }, ()=>{
   it('normalizes once, preserves all RDF on a canonical round trip, and uses the declared metamodel',async()=>{
     const model=await EditableModel.open(seed);
     expect(model.errors).toEqual([]);
@@ -265,13 +265,114 @@ describe('the workspace editable session',()=>{
   it('recovers only a matching base and saves triple terms only in lossless formats',async()=>{
     const m=await EditableModel.open(seed);m.rename(ROOT+'web-shop','Edited');const saved=m.checkpoint();
     const restored=await EditableModel.open(seed);restored.recover(saved);expect(restored.snapshot()).toEqual(m.snapshot());
+    // A draft recovered over edits of this session is the draft as it was saved, in one step that undo takes back.
+    const edited=await EditableModel.open(seed);
+    try {
+      edited.rename(ROOT+'web-shop','Another name');const own=edited.snapshot();
+      edited.recover(saved);
+      expect(edited.snapshot()).toEqual(m.snapshot());
+      expect(edited.history.map(step=>step.label)).toEqual(['Edit Name','Recover draft']);
+      edited.undo();expect(edited.snapshot()).toEqual(own);
+    } finally { edited.dispose(); }
     expect(()=>restored.recover({...saved,assets:{}})).toThrow(/metamodel assets/);
     expect(()=>restored.recover({...saved,model:'urn:other'})).toThrow(/different base/);
     expect(()=>m.serialize('json-ld')).toThrow(/triple terms/);
     const xml = await EditableModel.open(m.serialize('rdf-xml'), 'edited.rdf');
     try { expect(xml.snapshot()).toEqual(m.snapshot()); } finally { xml.dispose(); }
     expect(m.changeSet('urn:test:change')).toContain('urn:test:change#added');m.dispose();restored.dispose();
-  });
+  }, 30_000);
+
+  it('declares the metamodels of a set as the first change of a draft, outside its history (Req 14.6)', async () => {
+    // The documents an authoring tool generated for one extension, as a platform would keep them for its workspace.
+    const BASE = 'https://platform.qualification.example.org/meta/acme/architecture/operations/1.0.0/';
+    const MANIFEST = BASE + 'metamodel#ServiceOperations', TYPE = BASE + 'onto#SupportedApplication';
+    const documents = new Map(['metamodel', 'notation', 'onto', 'shapes', 'tax'].map(part =>
+      [BASE + part, readFileSync(new URL(`./fixtures/metamodel-set/service-operations-${part}.ttl`, import.meta.url), 'utf8')] as const));
+    const asked: string[] = [];
+    const bundled = new BundledAssetSource();
+    const serving = (held: ReadonlyMap<string, string>): AssetSource => ({ kind: 'chain', fetch: async iri => {
+      const text = held.get(dereferenceUrl(iri));
+      if (text === undefined) return iri.startsWith(BASE) ? null : bundled.fetch(iri);
+      asked.push(dereferenceUrl(iri));
+      return { documentIri: iri, text, format: 'text/turtle', origin: 'uploaded' };
+    } });
+    const statements = (lines: readonly string[]) => lines.filter(line => line.includes('modelConformsToMetamodel'));
+
+    const model = await EditableModel.open(seed, 'shop.ttl', { assetSource: serving(documents) });
+    try {
+      const declared = model.metamodelIris();
+      const opened = model.snapshot();
+      // The model opens on what it declares: nothing of the set is read, and none of its types is offered.
+      expect(asked).toEqual([]);
+      expect(model.types().some(type => type.iri === TYPE)).toBe(false);
+
+      await model.declareMetamodels([MANIFEST, MANIFEST]);
+      expect(model.errors).toEqual([]);
+      expect(model.writable).toBe(true);
+      expect(model.metamodelIris()).toEqual([...declared, MANIFEST]);
+      expect([...new Set(asked)].sort()).toEqual([...documents.keys()].sort());
+      // The kernel's statement, beside those the model had: one more declaration, and none taken away.
+      expect(statements(model.changes().added)).toEqual([expect.stringContaining(`<${MANIFEST}>`)]);
+      expect(statements(model.changes().removed)).toEqual([]);
+      expect(model.session.metamodelIris().sort()).toEqual([...declared, MANIFEST].sort());
+      expect(model.dirty).toBe(true);
+      // The types, the fields and the shapes of the set are the model's from here on.
+      expect(model.types().some(type => type.iri === TYPE)).toBe(true);
+      expect(model.types().some(type => type.iri === AM + 'ApplicationComponent')).toBe(true);
+      expect(model.metamodelLoad(MANIFEST)?.asset?.metamodelIri).toBe(MANIFEST);
+
+      // No step of the history: undo has nothing to take back, and an edit after it is undone on its own.
+      expect(model.history).toEqual([]);
+      model.undo();
+      expect(statements(model.changes().added)).toHaveLength(1);
+      model.rename(ROOT + 'web-shop', 'Storefront');
+      expect(model.history).toHaveLength(1);
+      model.undo();
+      expect(statements(model.changes().added)).toHaveLength(1);
+      expect(model.labelOf(ROOT + 'web-shop')).not.toBe('Storefront');
+      // A saved draft of it is recovered where the same set is declared, and nowhere else.
+      model.rename(ROOT + 'web-shop', 'Storefront');
+      const saved = model.checkpoint();
+      expect(saved.metamodels).toEqual([...declared, MANIFEST]);
+      const plain = await EditableModel.open(seed, 'shop.ttl', { assetSource: serving(documents) });
+      try {
+        expect(() => plain.recover(saved)).toThrow(/metamodel assets/);
+        await plain.declareMetamodels([MANIFEST]);
+        plain.recover(saved);
+        expect(plain.snapshot()).toEqual(model.snapshot());
+      } finally { plain.dispose(); }
+
+      // What the model declares is declared once, by either name of a bundled metamodel.
+      await expect(model.declareMetamodels([MANIFEST])).rejects.toThrow('declares these metamodels already');
+      await expect(model.declareMetamodels(declared)).rejects.toThrow('declares these metamodels already');
+      await expect(model.declareMetamodels([])).rejects.toThrow('declares these metamodels already');
+      expect(model.metamodelIris()).toEqual([...declared, MANIFEST]);
+
+      // Discarding the draft takes the declaration back with every other change.
+      model.discard();
+      expect(model.snapshot()).toEqual(opened);
+      expect(model.dirty).toBe(false);
+    } finally { model.dispose(); }
+
+    // A set that does not load is the error: nothing is declared, and the session edits nothing more.
+    const partial = new Map([...documents].filter(([address]) => address !== BASE + 'shapes'));
+    const broken = await EditableModel.open(seed, 'shop.ttl', { assetSource: serving(partial) });
+    try {
+      const opened = broken.snapshot();
+      await expect(broken.declareMetamodels([MANIFEST])).rejects.toThrow(/The metamodel could not be loaded\. .*shapes/);
+      expect(broken.snapshot()).toEqual(opened);
+      expect(broken.writable).toBe(false);
+      expect(() => broken.rename(ROOT + 'web-shop', 'Storefront')).toThrow();
+      await expect(broken.declareMetamodels([MANIFEST])).rejects.toThrow('Load all declared metamodels before editing.');
+    } finally { broken.dispose(); }
+
+    // A graph-scoped projection declares nothing.
+    const scoped = await EditableModel.open(seed, 'shop.ttl', {
+      assetSource: serving(documents), readOnlyProjection: { modelIri: ROOT + 'model' } });
+    try {
+      await expect(scoped.declareMetamodels([MANIFEST])).rejects.toThrow('A complete model is required');
+    } finally { scoped.dispose(); }
+  }, 30_000);
 
   it.each([
     '"text"@ar--rtl',

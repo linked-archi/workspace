@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import mountDiagramViewport, { type DiagramViewport } from '@linked.archi/diagram-viewport';
 import { assetUrl } from '@linked.archi/kernel/metamodel-manager/bundled-assets.js';
 import { useWorkspace } from '../../app/context';
 import { useSessionStore } from '../../stores/session';
+import type { EditableModel } from '../../model/editor-session';
+import type { DiagramFrame } from '../../model/review-diagram';
 
-const props = defineProps<{ viewIri: string; label: string }>();
+const props = defineProps<{ viewIri: string; label: string; model?: EditableModel; frame?: string }>();
+const emit = defineEmits<{ bounds: [frame: DiagramFrame] }>();
 const { t } = useWorkspace();
 const session = useSessionStore();
 const host = ref<HTMLElement | null>(null);
@@ -13,11 +16,14 @@ const loading = ref(false);
 const error = ref(false);
 const viewport = shallowRef<DiagramViewport>();
 const zoom = ref(100);
+const drawing = shallowRef<SVGSVGElement>();
+const source = computed(() => props.model ?? session.editor);
 
 watch([
   host,
-  () => session.editor,
+  source,
   () => {
+    if (props.model) return props.model.dataRevision;
     session.revision;
     return session.editor?.dataRevision;
   },
@@ -28,16 +34,15 @@ watch([
   let stale = false;
   onCleanup(() => {
     stale = true;
-    viewport.value?.destroy();
-    viewport.value = undefined;
   });
+  drawing.value = undefined;
   container.replaceChildren();
   loading.value = true;
   error.value = false;
   try {
     const { renderDiagramPreview } = await import('@linked.archi/la-gram-canvas');
     if (stale) return;
-    renderDiagramPreview(container, {
+    const svg = renderDiagramPreview(container, {
       store: model.store,
       modelIri: model.iri,
       viewIri,
@@ -46,16 +51,30 @@ watch([
       language: model.locale,
       resolveAsset: path => assetUrl(path, { baseUrl: model.options.assetBase }),
     });
-    const svg = container.firstElementChild?.shadowRoot?.querySelector<SVGSVGElement>('svg[part="canvas"]');
-    if (!svg) throw new Error('The diagram did not render.');
-    loading.value = false;
-    await nextTick();
-    if (!stale) viewport.value = mountDiagramViewport(container, [svg], { onZoom: percent => { zoom.value = percent; } });
+    const { x, y, width, height } = svg.viewBox.baseVal;
+    emit('bounds', { x, y, width, height });
+    drawing.value = svg;
   } catch {
     if (!stale) error.value = true;
   } finally {
     if (!stale) loading.value = false;
   }
+}, { flush: 'post' });
+
+watch([host, drawing, () => props.frame], ([container, svg, frame], _, onCleanup) => {
+  if (!container || !svg) return;
+  const original = svg.getAttribute('viewBox')!;
+  try {
+    if (frame) svg.setAttribute('viewBox', frame);
+    viewport.value = mountDiagramViewport(container, [svg], { onZoom: percent => { zoom.value = percent; } });
+  } catch {
+    error.value = true;
+  }
+  onCleanup(() => {
+    viewport.value?.destroy();
+    viewport.value = undefined;
+    svg.setAttribute('viewBox', original);
+  });
 }, { flush: 'post' });
 </script>
 

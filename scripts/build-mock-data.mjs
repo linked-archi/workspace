@@ -1,4 +1,5 @@
-// Project the pinned RDF fixture for the clickable layout reference.
+// Project the pinned RDF fixture: the read-only host's inventory and, where --mock-data <file> names one, the data
+// file of a clickable layout reference.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -158,8 +159,11 @@ try {
     metamodels: model.metamodelIris(),
     rows: contents.elements.map(({ iri, label, typeIri }) => ({ iri, label, type: typeIri })),
   }, null, 2) + '\n';
+  const option = process.argv.indexOf('--mock-data');
+  const mockData = option < 0 ? undefined : process.argv[option + 1];
+  assert(option < 0 || (mockData && !mockData.startsWith('--')), '--mock-data takes a file.');
   for (const [path, content] of [
-    ['.agents/specs/workspace/ui/mock-data.js', output],
+    ...(mockData ? [[mockData, output]] : []),
     ['src/sources/demo-inventory.json', inventory],
   ]) {
     if (process.argv.includes('--check')) {

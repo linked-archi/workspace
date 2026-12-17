@@ -1424,6 +1424,33 @@ describe('local RDF source', { timeout: 10_000 }, () => {
     }
   });
 
+  it('identifies an element by its dcterms:identifier, and by its skos:notation where it has none (Req 4.2, 6.3)', async () => {
+    const [shopIri, otherIri, thirdIri] = demo.rows.slice(0, 3).map(row => row.iri);
+    const identifier = '<http://purl.org/dc/terms/identifier>';
+    const notation = '<http://www.w3.org/2004/02/skos/core#notation>';
+    // One with both, as a file holds an identifier beside a code of its own; one converted earlier; one newly.
+    const identified = `${text}
+      <${shopIri}> ${identifier} "id-17" ; ${notation} "CODE-17" .
+      <${otherIri}> ${notation} "earlier-18" .
+      <${thirdIri}> ${identifier} "id-19" .`;
+    const session = useSessionStore(createPinia());
+    await session.start(new LocalModelSource({ initial: { text: identified, name: 'identified.trig' } }));
+    try {
+      const row = (iri: string) => session.rows.find(candidate => candidate.iri === iri)!;
+      expect([shopIri, otherIri, thirdIri].map(iri => row(iri).notation)).toEqual(['id-17', 'earlier-18', 'id-19']);
+      expect(session.rows.filter(candidate => candidate.notation !== undefined).map(candidate => candidate.iri).sort())
+        .toEqual([shopIri, otherIri, thirdIri].sort());
+      // Found by either, in the inventory's text filter and in Jump to.
+      for (const [query, iri] of [['id-17', shopIri], ['code-17', shopIri], ['earlier-18', otherIri], ['ID-19', thirdIri]] as const) {
+        session.search = query;
+        expect(session.rows.map(candidate => candidate.iri)).toEqual([iri]);
+        expect(session.jumpResults(query).map(result => result.iri)).toEqual([iri]);
+      }
+    } finally {
+      await session.stop();
+    }
+  });
+
   it('keeps the model and view identities minted while normalizing an older file', async () => {
     const source = new LocalModelSource({
       initial: {

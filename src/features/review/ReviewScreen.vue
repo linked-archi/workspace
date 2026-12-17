@@ -2,28 +2,52 @@
 import { computed, ref, watch } from 'vue';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
-import type { PlatformMergeSide } from '../../sources/model-source';
+import type { PlatformMergeSide, PlatformReviewSummary } from '../../sources/model-source';
+import ReviewChanges from './ReviewChanges.vue';
+import GitPanel from './GitPanel.vue';
+import MoveForms from './MoveForms.vue';
 
 const session = useSessionStore();
 const { config, t } = useWorkspace();
-const review = computed(() => session.review(config.privacy.showContactDetails));
+const local = computed(() => session.reviewComparison('local', config.privacy.showContactDetails));
+const hosted = computed(() => session.reviewComparison('platform', config.privacy.showContactDetails));
 const findings = computed(() => session.validation?.results.map(result => ({
   result, contact: session.privateFinding(result, config.privacy.showContactDetails),
 })) ?? []);
 const reviewId = ref('');
+const proposalTitle = ref('');
+const openReviews = computed(() => session.reviewsOnBranch.filter(review => review.state !== 'published' && review.state !== 'stale'));
+const previousReviews = computed(() => session.reviewsOnBranch.filter(review => review.state === 'published' || review.state === 'stale'));
+const reviewGroups = computed(() => [
+  { label: t('review.openReviews'), reviews: openReviews.value },
+  { label: t('review.previousReviews'), reviews: previousReviews.value },
+]);
+const displayedState = computed(() => session.listedReview?.state ?? session.platformReview?.state);
+
+function reviewLabel(item: PlatformReviewSummary) {
+  const title = item.message || t('review.originChanges', { origin: item.origin });
+  const date = item.createdAt ? new Date(item.createdAt).toLocaleString(config.locale) : item.id.slice(-8);
+  return [title, t(`review.platformState.${item.state}`), date].join(' · ');
+}
+
+async function submit(direct = false) {
+  await session.submitHosted(proposalTitle.value, direct);
+  if (!session.dirty) proposalTitle.value = '';
+}
+const showModelRdf = ref(false);
 const mergeSource = ref('');
 const resolutionChoices = ref<Partial<Record<string, PlatformMergeSide>>>({});
 const resolutionSides = ['target', 'source'] as const;
 const hostedLocked = computed(() => session.busy || session.stagedEditOpen);
 const mergeSources = computed(() => session.branches.filter(branch => branch.id !== session.activeBranchId));
-const canPreviewMerge = computed(() => !hostedLocked.value && !session.dirty
+const canPreviewMerge = computed(() => !hostedLocked.value && !session.dirty && !session.adoption
   && mergeSources.value.some(branch => branch.id === mergeSource.value));
 const candidateBranch = computed(() => {
   const branchId = session.platformReview?.branchId;
   return session.branches.find(branch => branch.id === branchId)?.name ?? branchId ?? '';
 });
 const canPublish = computed(() => session.canPublishHosted && !hostedLocked.value && !session.dirty
-  && session.platformReview?.state === 'ready' && session.platformReview.branchId === session.activeBranchId
+  && displayedState.value === 'ready' && session.platformReview?.branchId === session.activeBranchId
   && !!session.platformReview.candidateSha256
   && !!session.platformReviewDiff);
 const resolutionOptions = computed(() => session.platformResolutionOptions(config.privacy.showContactDetails));
@@ -33,9 +57,39 @@ const resolutionSourceBranch = computed(() => {
 });
 const canStageResolution = computed(() => session.canResolveHostedMerge && !!resolutionOptions.value?.length
   && resolutionOptions.value.every(group => resolutionChoices.value[group.id] !== undefined));
+// A change that puts the model on a metamodel set names it (Req 14.6). The workspace's list gives its address.
+const listedSet = (id?: string) => session.metamodelSets?.sets.find(set => set.id === id);
+const setAddress = (id?: string) => listedSet(id)?.namespace;
+const reviewedSet = computed(() => session.platformReview?.assetBundle?.id);
+// A draft or a review that moves the model to another revision of its set names both revisions (PD-16).
+const draftMove = computed(() => {
+  const to = listedSet(session.adoption?.id);
+  const from = listedSet(session.adoption?.from?.id);
+  return session.moving && to && from ? { from, to } : undefined;
+});
+const reviewedMove = computed(() => {
+  const to = listedSet(reviewedSet.value);
+  const from = session.pinnedSet;
+  return to && from && to.namespace === from.namespace && to.id !== from.id ? { from, to } : undefined;
+});
+// What the move on the screen changes in the forms, once read for it.
+const moveForms = computed(() => {
+  const shown = draftMove.value?.to ?? reviewedMove.value?.to;
+  const forms = session.revisionFormChanges;
+  return shown && forms?.set === shown.id ? forms : undefined;
+});
 
+watch(() => session.openModel, () => {
+  reviewId.value = '';
+  proposalTitle.value = '';
+  if (session.hosted && !session.scoped) void session.refreshPlatformReviews();
+}, { immediate: true });
 watch(() => session.activeBranchId, () => { mergeSource.value = ''; });
+watch(() => [session.openModel, reviewedSet.value ?? session.adoption?.id] as const, ([, set]) => {
+  if (set && session.listsMetamodelSets && session.metamodelSetStatus === 'idle') void session.loadMetamodelSets();
+}, { immediate: true });
 watch(() => session.platformReview, () => { resolutionChoices.value = {}; });
+watch(() => reviewedMove.value?.to, set => { if (set && !session.moving) void session.readMoveForms(set); }, { immediate: true });
 
 function loadReview() {
   if (reviewId.value && !hostedLocked.value) void session.loadPlatformReview(reviewId.value);
@@ -59,15 +113,48 @@ function stageResolution() {
     <h1 tabindex="-1">{{t('review.title')}}</h1>
     <p class="law-lede">{{t('review.lede')}}</p>
     <p v-if="session.scoped" role="status">{{t('review.scoped')}}</p>
-    <div v-else class="law-actions">
-      <button v-if="session.hosted && session.canWrite" type="button" class="law-primary"
-        :disabled="!session.dirty || hostedLocked" @click="session.submitHosted">{{t('review.submitHosted')}}</button>
+    <p v-if="session.moving" class="law-review-adoption">
+      {{ draftMove ? t('review.move.draft', { from: draftMove.from.revision, to: draftMove.to.revision, namespace: draftMove.to.namespace })
+        : t('review.move.draftUnnamed') }}
+    </p>
+    <p v-else-if="session.adoption && session.dirty" class="law-review-adoption">
+      {{ setAddress(session.adoption.id) ? t('review.adoption.draft', { namespace: setAddress(session.adoption.id)! }) : t('review.adoption.draftUnnamed') }}
+    </p>
+    <MoveForms v-if="session.moving && moveForms" :forms="moveForms" heading="h2" />
+    <div v-if="!session.scoped" class="law-actions">
+      <label v-if="session.hosted && session.canWrite && session.submittable" class="law-stack">
+        {{ t('review.proposalTitle') }}
+        <input v-model.trim="proposalTitle" :aria-label="t('review.proposalTitle')" :placeholder="t('review.optionalTitle')" maxlength="200" :disabled="hostedLocked">
+      </label>
+      <button v-if="session.canSaveDirect" type="button" class="law-primary"
+        :disabled="!session.submittable || hostedLocked" @click="submit(true)">{{ t('review.saveDirect') }}</button>
+      <button v-if="session.hosted && session.canWrite" type="button" :class="{ 'law-primary': !session.canSaveDirect }"
+        :disabled="!session.submittable || hostedLocked" @click="submit()">{{t('review.submitHosted')}}</button>
       <button @click="session.downloadChanges" :disabled="!session.dirty">{{t('review.download')}}</button>
-      <button @click="session.discard" :disabled="!session.dirty || session.busy || (session.hosted && session.stagedEditOpen)">{{t('file.discard')}}</button>
+      <button @click="session.discard" :disabled="!session.submittable || session.busy || (session.hosted && session.stagedEditOpen)">{{t('file.discard')}}</button>
     </div>
     <section v-if="session.hosted && !session.scoped" class="law-panel law-stack">
-      <h2>{{t('review.platform')}}</h2>
-      <form class="law-actions" @submit.prevent="loadReview">
+      <h2>{{t('review.branchList')}}</h2>
+      <p v-if="session.reviewSettings" class="law-muted">{{ t(`review.policy.${session.reviewSettings.policy}`) }}</p>
+      <div v-if="session.reviewListStatus !== 'unavailable'" class="law-actions">
+        <label v-if="session.reviewsOnBranch.length" class="law-stack">
+          {{ t('review.select') }}
+          <select :value="session.listedReview?.id ?? ''" :aria-label="t('review.select')"
+            :disabled="hostedLocked || session.reviewListStatus === 'loading'"
+            @change="session.loadPlatformReview(($event.target as HTMLSelectElement).value)">
+            <option value="" disabled>{{ t('review.choose') }}</option>
+            <optgroup v-for="group in reviewGroups.filter(item => item.reviews.length)" :key="group.label" :label="group.label">
+              <option v-for="item in group.reviews" :key="item.id" :value="item.id">{{ reviewLabel(item) }}</option>
+            </optgroup>
+          </select>
+        </label>
+        <span v-else-if="session.reviewListStatus === 'available'">{{ t('review.noReviews') }}</span>
+        <span v-if="session.reviewListStatus === 'loading'" role="status">{{ t('review.loadingList') }}</span>
+        <button type="button" :disabled="hostedLocked || session.reviewListStatus === 'loading'"
+          @click="session.refreshPlatformReviews">{{ t('review.refreshList') }}</button>
+      </div>
+      <p v-if="session.reviewListError" role="alert">{{ session.reviewListError }}</p>
+      <form v-if="session.reviewListStatus === 'unavailable'" class="law-actions" @submit.prevent="loadReview">
         <label class="law-actions">
           {{t('review.id')}}
           <input v-model.trim="reviewId" :aria-label="t('review.id')" autocomplete="off" spellcheck="false"
@@ -78,7 +165,7 @@ function stageResolution() {
       <form v-if="session.canWrite && mergeSources.length" class="law-actions" @submit.prevent="previewMerge">
         <label class="law-actions">
           {{t('review.mergeSource')}}
-          <select v-model="mergeSource" :aria-label="t('review.mergeSource')" required :disabled="hostedLocked || session.dirty">
+          <select v-model="mergeSource" :aria-label="t('review.mergeSource')" required :disabled="hostedLocked || session.dirty || !!session.adoption">
             <option value="" disabled></option>
             <option v-for="branch in mergeSources" :key="branch.id" :value="branch.id">{{branch.name}}</option>
           </select>
@@ -86,8 +173,10 @@ function stageResolution() {
         <button type="submit" :disabled="!canPreviewMerge">{{t('review.previewMerge')}}</button>
       </form>
     </section>
+    <GitPanel v-if="session.hosted && !session.scoped" />
     <section v-if="session.hosted && !session.scoped && session.platformReview" class="law-panel">
-      <h2>{{t(`review.platformState.${session.platformReview.state}`)}}</h2>
+      <h2 v-if="displayedState">{{t(`review.platformState.${displayedState}`)}}</h2>
+      <p v-if="session.platformReview.message"><strong>{{ session.platformReview.message }}</strong></p>
       <p class="law-muted">{{t('review.target', { branch: candidateBranch, version: session.platformReview.targetVersion })}}</p>
       <p v-if="session.platformReview.resolution && session.platformReview.sourceVersion" class="law-muted">
         {{t('review.resolutionSource', { branch: resolutionSourceBranch, version: session.platformReview.sourceVersion })}}
@@ -100,6 +189,15 @@ function stageResolution() {
       <p v-if="session.platformReview.resolvedFrom">
         {{t('review.resolvedFrom', { id: session.platformReview.resolvedFrom })}}
       </p>
+      <p v-if="reviewedMove" class="law-review-adoption">
+        {{ t('review.move.named', { from: reviewedMove.from.revision, to: reviewedMove.to.revision, namespace: reviewedMove.to.namespace }) }}
+        {{ t('review.move.effect') }}
+      </p>
+      <p v-else-if="reviewedSet" class="law-review-adoption">
+        {{ setAddress(reviewedSet) ? t('review.adoption.named', { namespace: setAddress(reviewedSet)! }) : t('review.adoption.unnamed') }}
+        {{ t('review.adoption.effect') }}
+      </p>
+      <MoveForms v-if="reviewedMove && moveForms" :forms="moveForms" heading="h3" />
       <p v-if="session.platformReview.candidateSha256">
         {{t('review.candidate')}} <code class="law-iri">{{session.platformReview.candidateSha256}}</code>
       </p>
@@ -159,56 +257,20 @@ function stageResolution() {
           </li>
         </ul>
       </template>
-      <div v-if="session.platformReviewDiff" class="law-columns">
-        <div>
-          <h3>{{t('review.removed')}} · {{session.platformReviewDiff.removed.length}}</h3>
-          <pre v-if="session.platformReviewDiff.removed.length" class="law-diff-removed">{{session.platformReviewDiff.removed.join('\n')}}</pre>
-        </div>
-        <div>
-          <h3>{{t('review.added')}} · {{session.platformReviewDiff.added.length}}</h3>
-          <pre v-if="session.platformReviewDiff.added.length" class="law-diff-added">{{session.platformReviewDiff.added.join('\n')}}</pre>
-        </div>
-      </div>
+      <ReviewChanges v-if="session.platformReviewDiff && session.editor" :key="session.platformReview.id"
+        :comparison="hosted" :statements="session.platformReviewDiff" :model="session.editor" />
       <p v-else-if="session.platformReview.state === 'ready'" class="law-muted">{{t('review.candidateUnavailable')}}</p>
       <p v-if="session.canPublishHosted && session.platformReview.state === 'ready' && session.platformReview.branchId !== session.activeBranchId"
         class="law-muted">{{t('review.switchTarget', { branch: candidateBranch })}}</p>
-      <button v-if="session.canPublishHosted" type="button" class="law-primary" :disabled="!canPublish"
+      <button v-if="session.canPublishHosted && session.reviewStateKnown && !session.finishedReview" type="button" class="law-primary" :disabled="!canPublish"
         @click="session.publishHosted">{{t('review.publish')}}</button>
     </section>
-    <p v-if="!review && !session.scoped">{{t('review.empty')}}</p>
-    <template v-if="review">
-      <section v-if="review.changes.length" class="law-panel">
-        <h2>{{t('review.byElement')}}</h2>
-        <div v-for="change in review.changes" :key="change.subject" class="law-field">
-          <h3>{{review.about[change.subject]?.name || session.labelOf(change.subject)}}</h3>
-          <p class="law-muted">
-            {{t(`review.change.${change.status}`)}}
-            <template v-if="change.edit?.tool"> · {{change.edit.tool}}</template>
-          </p>
-          <p v-if="change.ends?.source && change.ends.target">
-            {{session.labelOf(change.ends.source)}} → {{session.labelOf(change.ends.target)}}
-          </p>
-          <details>
-            <summary>{{t('review.statements')}}</summary>
-            <pre v-if="change.lines.removed.length" class="law-diff-removed">{{change.lines.removed.join('\n')}}</pre>
-            <pre v-if="change.lines.added.length" class="law-diff-added">{{change.lines.added.join('\n')}}</pre>
-          </details>
-        </div>
-      </section>
-      <details class="law-panel">
-        <summary>{{t('review.statements')}}</summary>
-        <div class="law-columns">
-          <div>
-            <h2>{{t('review.removed')}} · {{review.lines.removed.length}}</h2>
-            <pre class="law-diff-removed">{{review.lines.removed.join('\n')}}</pre>
-          </div>
-          <div>
-            <h2>{{t('review.added')}} · {{review.lines.added.length}}</h2>
-            <pre class="law-diff-added">{{review.lines.added.join('\n')}}</pre>
-          </div>
-        </div>
-      </details>
-    </template>
+    <section v-if="local && session.editor" class="law-panel">
+      <h2>{{ t('review.localDraft') }}</h2>
+      <ReviewChanges :comparison="local" :statements="local.diff.lines" :model="session.editor" />
+    </section>
+    <!-- The draft of a move changes no statement: the notice above says what it changes (PD-16). -->
+    <p v-else-if="!session.scoped && !session.platformReview && !session.moving">{{ t('review.empty') }}</p>
     <section v-if="session.validation" class="law-panel">
       <h2>{{t('validation.title')}}</h2>
       <p v-if="!session.validation.results.length">{{t('validation.clean')}}</p>
@@ -220,6 +282,9 @@ function stageResolution() {
         </li>
       </ul>
     </section>
-    <details v-if="!session.scoped" class="law-panel"><summary>{{t('element.rdf')}}</summary><pre>{{session.rdf(config.privacy.showContactDetails)}}</pre></details>
+    <details v-if="!session.scoped" class="law-panel" @toggle="showModelRdf = ($event.currentTarget as HTMLDetailsElement).open">
+      <summary>{{ t('review.modelRdf') }}</summary>
+      <pre v-if="showModelRdf">{{ session.rdf(config.privacy.showContactDetails) }}</pre>
+    </details>
   </section>
 </template>

@@ -5,22 +5,35 @@ import { quadKey } from '@linked.archi/kernel/rdf-engine/observable-store.js';
 import { EditableModel } from '../model/editor-session';
 import type { PlatformSourceConfig } from '../config';
 import { digest, openLocal } from './local-source';
-import { makePlatformAssetSource } from './platform-assets';
+import { INVITATION_ID, readMemberDirectory, graphRoles, type MemberDirectory, type WorkspaceMembers } from './workspace-members';
+import {
+  SET_FILE_NAME, readPublishedSet, readPublishedSetList, readSetCheck, type MetamodelSetAccess, type MetamodelSets, type PublishedSet,
+} from './metamodel-sets';
+import { makePlatformAssetSource, readPinnedDocuments, type PinnedBundleReader } from './platform-assets';
+import { readGitStatus } from './platform-git';
+import {
+  readSharedReportList, sameReportDefinition, SHARED_REPORT_ID, type SharedReportAccess, type SharedReportList, type SharedReports,
+} from './shared-reports';
 import {
   MODEL_SOURCE_INTERFACE_VERSION,
-  type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGraphRole,
-  type PlatformReview, type SourceCapabilities, type VersionRef,
+  type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGit, type PlatformGraphRole,
+  type PlatformReview, type PlatformReviewSummary, type ReviewPolicy, type WorkspaceReviewSettings, type SourceCapabilities, type VersionRef,
 } from './model-source';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const SHA = /^[a-f0-9]{64}$/;
-const ROLES: readonly PlatformGraphRole[] = ['model', 'semantic', 'views', 'provenance'];
+const INVITATION_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+const ROLES = graphRoles;
 const TRIG = 'application/trig';
 const CSRF_HEADER = /^x-[a-z0-9-]+$/i;
 const INVALID_CSRF_TOKEN = /[^\x21-\x7e]/;
 const SESSION_CHANGED = 'The platform sign-in changed. Reopen the workspace for the current account.';
 const SCOPED_READ_ONLY = 'This graph scope is read-only in Workspace.';
 const MAX_RESOLUTION_GROUPS = 128;
+// The platform's name for the asset set every installation ships: the pin of a model that has adopted no set.
+const BUNDLED_SET = 'la-gram-bundled';
+const POLICIES: readonly ReviewPolicy[] = ['four-eyes', 'self-publish', 'optional'];
+const REVIEW_STATES: readonly PlatformReviewSummary['state'][] = ['ready', 'blocked', 'conflicted', 'stale', 'published'];
 
 interface VersionManifest {
   readonly id: string;
@@ -48,6 +61,11 @@ export class PlatformScopeError extends Error {}
 export function isPlatformAccessLost(failure: unknown): boolean {
   return failure instanceof PlatformScopeError ||
     (failure instanceof PlatformError && failure.read && [401, 403, 404].includes(failure.status));
+}
+
+/** An invitation link opens the platform's own page beside its API: …/api/v1/ → …/invitations/ (Req 14.4). */
+export function invitationLinkBase(apiBase: URL): string | undefined {
+  return apiBase.pathname.endsWith('/api/v1/') ? new URL('../../invitations/', apiBase).href : undefined;
 }
 
 function opaqueId(id: string): string {
@@ -96,12 +114,16 @@ function appUrl(path: string, directory = false): URL {
   return url;
 }
 
+async function sha256Hex(bytes: BufferSource): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 async function verifiedRdf(response: Response, sha256: string): Promise<string> {
   if (!SHA.test(sha256) || response.headers.get('Content-Type')?.split(';')[0] !== TRIG)
     throw new Error('The platform did not return a checksummed TriG document.');
   const bytes = await response.arrayBuffer();
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  if (Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('') !== sha256)
+  if (await sha256Hex(bytes) !== sha256)
     throw new Error('The RDF differs from its platform digest.');
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
@@ -117,7 +139,9 @@ function indexedQuads(text: string, graphs: ReadonlySet<string>): Map<string, Qu
 }
 
 function difference(before: ReadonlyMap<string, Quad>, after: ReadonlyMap<string, Quad>): Quad[] {
-  return Array.from(before).filter(([key]) => !after.has(key)).map(([, quad]) => quad);
+  const result: Quad[] = [];
+  for (const [key, quad] of before) if (!after.has(key)) result.push(quad);
+  return result;
 }
 
 /** W05 uses the same workspace editor for each qualified backend. Storage identity stays in the source. */
@@ -125,21 +149,35 @@ export class PlatformModelSource implements ModelSource {
   readonly interfaceVersion = MODEL_SOURCE_INTERFACE_VERSION;
   readonly sourceId?: string;
   private readonly modelUrl: string;
+  private readonly tenantUrl: string;
+  private policyAdvertised = false;
+  private memberWorkspace?: string;
+  private gitAccess?: { readonly deliver: boolean; readonly submit: boolean };
+  private reportAccess?: SharedReportAccess;
+  private setAccess?: MetamodelSetAccess;
+  private setWorkspace?: string;
   private readonly assetManifestUrl: string;
   private readonly assetBase: string;
+  private readonly earlierAssets: readonly string[];
   private readonly sessionUrl?: string;
+  private readonly invitationBase?: string;
   private sessionIdentity?: string;
   private sessionChanged = false;
 
   constructor(private readonly config: PlatformSourceConfig,
     private readonly token: () => Promise<string | null>, private readonly locale?: string) {
     const apiBase = appUrl(config.url, true);
-    this.modelUrl = new URL(`tenants/${opaqueId(config.tenantId)}/models/${opaqueId(config.modelId)}`,
-      apiBase).href;
+    this.tenantUrl = new URL(`tenants/${opaqueId(config.tenantId)}`, apiBase).href;
+    this.modelUrl = `${this.tenantUrl}/models/${opaqueId(config.modelId)}`;
     this.assetManifestUrl = appUrl(config.assetManifestUrl).href;
     this.assetBase = appUrl(config.assetBase, true).href;
+    const earlier: unknown = config.earlierAssetDigests ?? [];
+    if (!Array.isArray(earlier) || earlier.length > 64 || !earlier.every(digest => typeof digest === 'string' && SHA.test(digest)))
+      throw new Error('The earlier asset digests must be SHA-256 digests.');
+    this.earlierAssets = [...earlier];
     if (config.authentication === 'session') {
       this.sessionUrl = new URL('session', apiBase).href;
+      this.invitationBase = invitationLinkBase(apiBase);
     } else if (config.authentication === 'bearer' || config.authentication === undefined) {
       this.sourceId = config.sourceId && JSON.stringify([this.modelUrl, config.sourceId]);
     } else {
@@ -150,16 +188,51 @@ export class PlatformModelSource implements ModelSource {
   async capabilities(): Promise<SourceCapabilities> {
     let propose = this.allows('propose');
     let publish = this.allows('publish');
+    let administer = false;
+    let reviewSettings: WorkspaceReviewSettings | undefined;
     if (this.sessionUrl) {
-      const access = await this.json<{ propose: boolean; publish: boolean }>('/editing-access');
-      if (typeof access?.propose !== 'boolean' || typeof access.publish !== 'boolean')
+      const access = await this.json<{ propose: boolean; publish: boolean; reviewPolicy?: ReviewPolicy;
+        workspaceId?: string; manageReviewPolicy?: boolean; manageMembers?: boolean; directSave?: boolean;
+        git?: { deliver: boolean; submit: boolean }; reportDefinitions?: { add: boolean; manage: boolean };
+        assetBundles?: { publish: boolean; adopt?: boolean } }>('/editing-access');
+      const shared = access?.reportDefinitions;
+      const sets = access?.assetBundles;
+      if (typeof access?.propose !== 'boolean' || typeof access.publish !== 'boolean' || (access.git !== undefined &&
+          (typeof access.git?.deliver !== 'boolean' || typeof access.git.submit !== 'boolean')) ||
+          (shared !== undefined && (typeof shared?.add !== 'boolean' || typeof shared.manage !== 'boolean')) ||
+          (sets !== undefined && (typeof sets?.publish !== 'boolean' || typeof access.workspaceId !== 'string' ||
+            (sets.adopt !== undefined && typeof sets.adopt !== 'boolean'))))
         throw new Error('The platform returned invalid editing access.');
+      // The sets are the workspace's: the platform names them where it keeps them. A host that limits this
+      // element to proposing or publishing offers none, as it offers no members.
+      this.setAccess = sets && this.config.access === undefined
+        ? { publish: sets.publish, adopt: sets.adopt === true } : undefined;
+      this.setWorkspace = this.setAccess ? opaqueId(access.workspaceId ?? '') : undefined;
+      // The platform names the list for an account that reads the whole model. A host that limits this
+      // element to proposing or publishing offers no shared reports, as it offers no members and no Git.
+      this.reportAccess = shared && this.config.access === undefined ? { add: shared.add, manage: shared.manage } : undefined;
+      // A host that limits this element to proposing or publishing offers no Git controls.
+      this.gitAccess = access.git && this.config.access === undefined && (access.git.deliver || access.git.submit)
+        ? { deliver: access.git.deliver, submit: access.git.submit } : undefined;
       propose = propose && access.propose;
       publish = publish && access.publish;
+      this.memberWorkspace = access.manageMembers === true && this.config.access === undefined
+        ? opaqueId(access.workspaceId ?? '') : undefined;
+      if (access.reviewPolicy !== undefined) {
+        if (!POLICIES.includes(access.reviewPolicy) || typeof access.workspaceId !== 'string' ||
+            typeof access.directSave !== 'boolean' || typeof access.manageReviewPolicy !== 'boolean')
+          throw new Error('The platform returned invalid workspace review settings.');
+        this.policyAdvertised = true;
+        administer = this.config.access === undefined && access.manageReviewPolicy;
+        reviewSettings = { workspaceId: opaqueId(access.workspaceId), policy: access.reviewPolicy, manage: administer,
+          directSave: propose && access.directSave && access.reviewPolicy === 'optional' };
+      }
     }
     return {
       write: propose ? 'propose' : 'none', publish,
-      administer: false, history: false, comments: false, todos: false, resources: false, serverQuery: false, live: false,
+      administer: administer || !!this.memberWorkspace, ...(this.memberWorkspace ? { manageMembers: true } : {}), ...(reviewSettings ? { reviewSettings } : {}),
+      ...(this.reportAccess ? { sharedReports: this.reportAccess } : {}),
+      ...(this.setAccess ? { metamodelSets: this.setAccess } : {}), history: false, comments: false, todos: false, resources: false, serverQuery: false, live: false,
     };
   }
 
@@ -185,21 +258,28 @@ export class PlatformModelSource implements ModelSource {
     return session;
   }
 
-  private async request(path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  private request(path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+    return this.authenticatedRequest(this.modelUrl + path, body === undefined ? 'GET' : 'POST', body, signal);
+  }
+
+  private async authenticatedRequest(url: string, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', body?: unknown,
+    signal?: AbortSignal, revision?: string): Promise<Response> {
     const session = this.sessionUrl && await this.session(this.sessionUrl, signal);
     const token = session ? null : await this.token();
-    const response = await this.fetchPlatform(this.modelUrl + path, {
-      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+    const response = await this.fetchPlatform(url, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...(session && body !== undefined ? { [session.csrfHeader]: session.csrfToken } : {}),
+        ...(revision ? { 'If-Match': `"${revision}"` } : {}),
+        ...(session && method !== 'GET' ? { [session.csrfHeader]: session.csrfToken } : {}),
       },
       ...(session ? { mode: 'same-origin', credentials: 'same-origin' } : { credentials: 'omit' }),
       signal,
     });
     // Account changes in another tab must not mix an in-flight read with the open account's draft.
-    if (this.sessionUrl && body === undefined) await this.session(this.sessionUrl, signal);
+    if (this.sessionUrl && method === 'GET') await this.session(this.sessionUrl, signal);
     if (this.sessionChanged) throw new PlatformScopeError(SESSION_CHANGED);
     return response;
   }
@@ -214,9 +294,171 @@ export class PlatformModelSource implements ModelSource {
     return response;
   }
 
+  /**
+   * The workspace comes from the latest editing access, not from the one read when the model opened: an
+   * account given administration while its model is open manages members after its access is next read,
+   * and one that lost it is refused before any request (Req 14.4, WD-69).
+   */
+  private members(signal: AbortSignal): WorkspaceMembers {
+    const url = (...path: string[]) => {
+      if (!this.memberWorkspace) throw new Error('This account does not manage the members of this workspace.');
+      return [`${this.tenantUrl}/workspaces/${opaqueId(this.memberWorkspace)}/members`, ...path].join('/');
+    };
+    const send = async (method: 'POST' | 'PUT' | 'DELETE', revision: string, target: string, body?: unknown) => {
+      if (!SHA.test(revision)) throw new Error('Invalid member list revision.');
+      return (await this.authenticatedRequest(target, method, body, signal, revision)).json();
+    };
+    const mutate = async (method: 'POST' | 'PUT' | 'DELETE', revision: string, target: string, body?: unknown) =>
+      readMemberDirectory(await send(method, revision, target, body));
+    return {
+      list: async () => readMemberDirectory(await (await this.authenticatedRequest(url(), 'GET', undefined, signal)).json()),
+      // Async throughout, so that a refused argument rejects like a refused request.
+      add: async (revision, subject, settings) => mutate('POST', revision, url(), { subject, ...settings }),
+      update: async (revision, id, settings) => mutate('PUT', revision, url(opaqueId(id)), settings),
+      remove: async (revision, id) => mutate('DELETE', revision, url(opaqueId(id))),
+      invite: async (revision, email, settings) => {
+        if (!this.invitationBase) throw new Error('Invitation links need the platform API at a URL ending in /api/v1/.');
+        const { created, ...listed } = await send('POST', revision, url('invitations'), { email, ...settings }) as
+          MemberDirectory & { created?: { id?: unknown; token?: unknown; expiresAt?: unknown } };
+        const directory = readMemberDirectory(listed);
+        const invited = directory.invitations?.find(item => item.id === created?.id);
+        // The link is shown once: it must be the one the platform keeps a digest of, for the invitation it lists.
+        if (typeof created?.token !== 'string' || !INVITATION_TOKEN.test(created.token) || !invited ||
+            created.expiresAt !== invited.expiresAt || invited.email.toLowerCase() !== email.toLowerCase())
+          throw new Error('The platform returned an invalid invitation.');
+        return { directory, invitation: { id: invited.id, email: invited.email, expiresAt: invited.expiresAt,
+          link: new URL(created.token, this.invitationBase).href } };
+      },
+      revokeInvitation: async (revision, id) => {
+        if (!INVITATION_ID.test(id)) throw new Error('The platform identifier is invalid.');
+        return mutate('DELETE', revision, url('invitations', id));
+      },
+    };
+  }
+
+  /**
+   * The model's shared report definitions (Req 12.15, WD-72). The platform decides each request by the role
+   * the account has then; the editing access only says what to offer.
+   */
+  private sharedReports(signal: AbortSignal): SharedReports {
+    const url = `${this.modelUrl}/report-definitions`;
+    const send = async (method: 'POST' | 'DELETE', revision: string, target: string, body?: unknown) => {
+      if (!SHA.test(revision)) throw new Error('Invalid shared report list revision.');
+      return (await this.authenticatedRequest(target, method, body, signal, revision)).json();
+    };
+    return {
+      list: async () => readSharedReportList(await (await this.authenticatedRequest(url, 'GET', undefined, signal)).json()),
+      add: async (revision, report) => {
+        const { created, ...listed } = await send('POST', revision, url, report) as SharedReportList & { created?: unknown };
+        const list = readSharedReportList(listed);
+        const shared = list.reports.find(item => item.id === created);
+        // What members open is what was shared: the same name, asset set and settings, by this account.
+        if (!shared?.own || shared.name !== report.name || shared.assets !== report.assets ||
+            !sameReportDefinition(shared.definition, report.definition))
+          throw new Error('The platform returned a different shared report definition.');
+        return { list, created: shared };
+      },
+      remove: async (revision, id) => {
+        if (!SHARED_REPORT_ID.test(id)) throw new Error('The platform identifier is invalid.');
+        return readSharedReportList(await send('DELETE', revision, `${url}/${id}`));
+      },
+    };
+  }
+
+  /**
+   * The metamodel sets of the model's workspace (Req 14.5, WD-75). The platform decides each request by the role
+   * the account has then; the editing access only says what to offer.
+   */
+  private metamodelSets(signal: AbortSignal): MetamodelSets {
+    const url = () => {
+      if (!this.setWorkspace) throw new Error('This workspace lists no metamodel sets.');
+      return `${this.tenantUrl}/workspaces/${opaqueId(this.setWorkspace)}/asset-bundles`;
+    };
+    return {
+      list: async () => readPublishedSetList(await (await this.authenticatedRequest(url(), 'GET', undefined, signal)).json()),
+      publish: async documents => {
+        // The request says what the member confirmed on the screen: the documents are read by anyone at their addresses.
+        const response = await this.authenticatedRequest(url(), 'POST', {
+          public: true, documents: documents.map(({ iri, name, content }) => ({ iri, name, content })),
+        }, signal);
+        const set = readPublishedSet(await response.json());
+        // The stored set is the one sent: the same documents, each with the bytes that were sent.
+        const sent = new Map(await Promise.all(documents.map(async document =>
+          [document.iri, await sha256Hex(new TextEncoder().encode(document.content))] as const)));
+        if (set.documents.length !== sent.size || set.documents.some(document => sent.get(document.iri) !== document.sha256))
+          throw new Error('The platform returned a different metamodel set.');
+        return { set, created: response.status === 201 };
+      },
+      // The platform loads the set with its kernel: the request names the set and sends nothing else (Req 14.7).
+      check: async id => {
+        if (!SHA.test(id)) throw new Error('The metamodel set identifier is invalid.');
+        return readSetCheck(await (await this.authenticatedRequest(`${url()}/${id}/check`, 'POST', undefined, signal)).json(), id);
+      },
+      // The set as the platform keeps it, read and checked as the set a model adopts is (WD-76): against its pin,
+      // and against the documents the list gave for it. The index names each document `<set>/<file name>`.
+      documents: async set => {
+        if (!SHA.test(set.id) || !SHA.test(set.sha256)) throw new Error('The metamodel set identifier is invalid.');
+        const stored = await readPinnedDocuments({ id: set.id, sha256: set.sha256 }, this.publishedBundle(set.id, signal));
+        const listed = new Map(set.documents.map(document => [document.iri, document.sha256]));
+        const documents = stored.map(({ iri, path, text }) => ({ iri, name: path.slice(path.lastIndexOf('/') + 1), content: text }));
+        if (stored.length !== listed.size || stored.some(document => listed.get(document.iri) !== document.sha256)
+            || documents.some(document => !SET_FILE_NAME.test(document.name)))
+          throw new Error('The platform returned a different metamodel set.');
+        return documents;
+      },
+    };
+  }
+
+  private git(access: { readonly deliver: boolean; readonly submit: boolean }, branch: PlatformBranch, base: VersionRef,
+    manifest: VersionManifest, signal: AbortSignal): PlatformGit {
+    const path = `/branches/${branch.id}/git`;
+    const status = async () => readGitStatus(await this.json(path, undefined, signal), branch.id);
+    const atHead = () => {
+      if (base.id !== branch.headVersion) throw new Error('Open the current version of this branch first.');
+    };
+    return {
+      canDeliver: access.deliver, canSubmit: access.submit, status,
+      deliver: async () => {
+        atHead();
+        if (!access.deliver) throw new Error('This account cannot publish this branch to Git.');
+        const receipt = await this.json<{ versionId?: string; gitCommit?: string }>(`${path}-publication`,
+          { expectedHeadVersion: base.id }, signal);
+        const delivered = await status();
+        if (receipt?.versionId !== base.id || !delivered.delivered || delivered.publishedCommit !== receipt.gitCommit)
+          throw new Error('The platform did not confirm this version on the Git publication branch.');
+        return delivered;
+      },
+      submit: async shown => {
+        atHead();
+        if (!access.submit) throw new Error('This account cannot submit Git changes for this branch.');
+        if (shown.branchId !== branch.id || shown.headVersion !== base.id || shown.workingState !== 'ahead' || !shown.workingCommit)
+          throw new Error('Read the Git status of this branch again before submitting.');
+        const review = await this.json<PlatformReview>(path, { expectedHeadVersion: base.id, gitCommit: shown.workingCommit }, signal);
+        return this.loadReview(opaqueId(review?.id), manifest, signal);
+      },
+    };
+  }
+
   private async json<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await this.request(path, body, signal);
     return response.json() as Promise<T>;
+  }
+
+  private async reviews(branchId: string, signal: AbortSignal): Promise<readonly PlatformReviewSummary[] | undefined> {
+    let list: { reviews: PlatformReviewSummary[] };
+    try {
+      list = await this.json(`/branches/${opaqueId(branchId)}/reviews`, undefined, signal);
+    } catch (error) {
+      if (!this.policyAdvertised && error instanceof PlatformError && error.status === 404) return undefined;
+      throw error;
+    }
+    if (!Array.isArray(list?.reviews) || list.reviews.some(review => !review || typeof review.id !== 'string' ||
+        !ID.test(review.id) || review.branchId !== branchId || typeof review.targetVersion !== 'string' ||
+        !ID.test(review.targetVersion) || !REVIEW_STATES.includes(review.state) || typeof review.origin !== 'string' ||
+        typeof review.authorId !== 'string' || (review.message !== undefined && typeof review.message !== 'string') ||
+        (review.createdAt !== undefined && (typeof review.createdAt !== 'string' || !Number.isFinite(Date.parse(review.createdAt))))))
+      throw new Error('The platform returned an invalid list of reviews for this branch.');
+    return list.reviews;
   }
 
   private async branches(signal?: AbortSignal): Promise<readonly PlatformBranch[]> {
@@ -254,6 +496,41 @@ export class PlatformModelSource implements ModelSource {
     return manifest;
   }
 
+  /**
+   * The metamodel bundle a version pins beside the bundled assets, as the platform stores it. Whoever reads
+   * the version reads it; the asset source checks every byte against the version's pin (Req 2.3).
+   */
+  private pinnedBundle(versionId: string, signal: AbortSignal): PinnedBundleReader {
+    const url = `${this.modelUrl}/versions/${opaqueId(versionId)}/asset-bundle`;
+    const read = async (target: string) => (await this.authenticatedRequest(target, 'GET', undefined, signal)).arrayBuffer();
+    return {
+      index: () => read(url),
+      document: async sha256 => {
+        if (!SHA.test(sha256)) throw new Error('Invalid metamodel document digest.');
+        return read(`${url}/documents/${sha256}`);
+      },
+    };
+  }
+
+  /**
+   * A set the workspace published, as the platform keeps it, for a member who opens a model on it before any
+   * version pins it (Req 14.6). The asset source checks every byte against the set's pin.
+   */
+  private publishedBundle(setId: string, signal: AbortSignal): PinnedBundleReader {
+    const url = () => {
+      if (!this.setWorkspace) throw new Error('This workspace lists no metamodel sets.');
+      return `${this.tenantUrl}/workspaces/${opaqueId(this.setWorkspace)}/asset-bundles/${setId}`;
+    };
+    const read = async (target: string) => (await this.authenticatedRequest(target, 'GET', undefined, signal)).arrayBuffer();
+    return {
+      index: async () => read(url()),
+      document: async sha256 => {
+        if (!SHA.test(sha256)) throw new Error('Invalid metamodel document digest.');
+        return read(`${url()}/documents/${sha256}`);
+      },
+    };
+  }
+
   private async versionRdf(manifest: VersionManifest, signal?: AbortSignal): Promise<string> {
     const response = await this.request(`/versions/${manifest.id}/rdf`, undefined, signal);
     return verifiedRdf(response, manifest.sha256);
@@ -266,10 +543,22 @@ export class PlatformModelSource implements ModelSource {
   }
 
   async open(model: ModelRef, version?: VersionRef): Promise<OpenModel> {
+    return this.openVersion(model, version);
+  }
+
+  /**
+   * With `adopted`, which is given for the head of a branch only, that version opens on the set of the
+   * workspace in place of its own pin, and the draft starts with the set's metamodels declared. Its submission
+   * names the set, and the platform decides (Req 14.6, WD-76). A version on a set opens on another revision of
+   * it the same way, and declares nothing: a revision has the same metamodels, and the draft changes the pin
+   * alone (PD-16).
+   */
+  private async openVersion(model: ModelRef, version?: VersionRef, adopted?: PublishedSet): Promise<OpenModel> {
     const lifetime = new AbortController();
     const signal = lifetime.signal;
     let editor: EditableModel | undefined;
     let scoped = false;
+    let moving = false;
     try {
       const branch = await this.branch(model.branchId, signal);
       const base = Object.freeze({ id: version?.id ?? branch.headVersion });
@@ -280,9 +569,24 @@ export class PlatformModelSource implements ModelSource {
       if (scoped && !modelGraph)
         throw new PlatformScopeError('This graph scope does not include the model graph needed to open in Workspace.');
       const graphs = new Set(manifest.graphs.map(graph => graph.iri));
+      if (adopted) {
+        if (!this.sessionUrl || !this.setAccess?.adopt) throw new Error('This account cannot adopt a metamodel set for this model.');
+        // Whether the set is a revision of the one the version is on is the platform's to decide.
+        moving = manifest.assetBundle.id !== BUNDLED_SET;
+        if (moving && (!SHA.test(manifest.assetBundle.id) || manifest.assetBundle.id === adopted.id))
+          throw new Error('This model is on a metamodel set already.');
+        if (scoped || !SHA.test(adopted.id) || !SHA.test(adopted.sha256) || !adopted.metamodels.length)
+          throw new Error('A metamodel set is adopted on the complete current version of a branch.');
+      }
       const [trig, assetSource] = await Promise.all([
         this.versionRdf(manifest, signal),
-        makePlatformAssetSource(manifest.assetBundle, { assetManifestUrl: this.assetManifestUrl, assetBase: this.assetBase, signal }),
+        makePlatformAssetSource(adopted ? { id: adopted.id, sha256: adopted.sha256 } : manifest.assetBundle, {
+          assetManifestUrl: this.assetManifestUrl, assetBase: this.assetBase, signal, earlier: this.earlierAssets,
+          // The hosted platform stores the bundles its versions pin, and the sets its workspaces published.
+          // A bearer host serves the bundled set only.
+          ...(adopted ? { extension: this.publishedBundle(adopted.id, signal) }
+            : this.sessionUrl ? { extension: this.pinnedBundle(manifest.id, signal) } : {}),
+        }),
       ]);
       const exact = indexedQuads(trig, graphs);
       if (scoped) {
@@ -301,6 +605,11 @@ export class PlatformModelSource implements ModelSource {
           'The pinned assets could not open this model for interoperable editing.');
       const current = editor;
       const normalized = scoped ? undefined : indexedQuads(current.serialize('trig'), graphs);
+      // The declaration is the draft's first change: what is sent is what differs from the version as it opened.
+      if (adopted && !moving) await current.declareMetamodels(adopted.metamodels.map(metamodel => metamodel.iri));
+      const adoption = adopted && Object.freeze({
+        id: adopted.id, sha256: adopted.sha256, ...(moving ? { from: Object.freeze({ ...manifest.assetBundle }) } : {}),
+      });
       const local = await openLocal(current);
       const ref = { iri: manifest.modelIri, branchId: branch.id };
       return {
@@ -308,20 +617,54 @@ export class PlatformModelSource implements ModelSource {
         readOnly: scoped || base.id !== branch.headVersion,
         platform: {
           branch, assetBundle: manifest.assetBundle,
+          ...(adoption ? { adoption } : {}),
+          // A model takes a set once, from the bundled assets, and moves between the revisions of that set, at the
+          // head of a branch. The platform decides each time (PD-16).
+          ...(this.sessionUrl && this.config.access === undefined && !scoped && !adoption && base.id === branch.headVersion
+            ? manifest.assetBundle.id === BUNDLED_SET ? { adoptMetamodelSet: (set: PublishedSet) => this.openVersion(ref, undefined, set) }
+              : SHA.test(manifest.assetBundle.id) ? { moveToRevision: (set: PublishedSet) => this.openVersion(ref, undefined, set) } : {}
+            : {}),
+          ...(this.sessionUrl && this.config.access === undefined ? { members: this.members(signal) } : {}),
+          ...(this.sessionUrl && this.config.access === undefined && !scoped ? { sharedReports: this.sharedReports(signal) } : {}),
+          ...(this.sessionUrl && this.config.access === undefined ? { metamodelSets: this.metamodelSets(signal) } : {}),
           ...(scoped ? { visibleGraphRoles: Object.freeze(manifest.graphs.map(graph => graph.role)) } : {}),
           branches: () => this.branches(signal),
+          ...(!scoped && this.allows('propose') ? {
+            createBranch: async (name: string) => {
+              const created = await this.json<PlatformBranch>('/branches', { name, fromVersion: base.id }, signal);
+              if (!created || !ID.test(created.id) || created.name !== name || created.headVersion !== base.id ||
+                  created.modelId !== this.config.modelId)
+                throw new Error('The platform returned a different branch.');
+              return created;
+            },
+          } : {}),
+          ...(this.gitAccess && !scoped ? { git: this.git(this.gitAccess, branch, base, manifest, signal) } : {}),
+          reviews: async () => {
+            if (scoped) throw new PlatformScopeError(SCOPED_READ_ONLY);
+            return this.reviews(branch.id, signal);
+          },
+          ...(this.sessionUrl && this.config.access === undefined && !scoped ? {
+            setReviewPolicy: async (current: WorkspaceReviewSettings, policy: ReviewPolicy) => {
+              const response = await this.authenticatedRequest(`${this.tenantUrl}/workspaces/${opaqueId(current.workspaceId)}`, 'PATCH', {
+                reviewPolicy: policy, expectedReviewPolicy: current.policy,
+              }, signal);
+              const workspace = await response.json();
+              if (workspace?.id !== current.workspaceId || workspace.reviewPolicy !== policy)
+                throw new Error('The platform returned different workspace review settings.');
+            },
+          } : {}),
           review: async id => {
             if (scoped) throw new Error(SCOPED_READ_ONLY);
             return this.loadReview(id, manifest, signal);
           },
-          publish: async review => {
+          publish: async (review, mode) => {
             if (scoped) throw new Error(SCOPED_READ_ONLY);
-            if (this.sessionUrl && !this.allows('publish'))
+            if (mode === 'direct' ? (!this.sessionUrl || !this.allows('propose')) : (this.sessionUrl && !this.allows('publish')))
               throw new Error('This host does not offer platform publication.');
             if (review.branchId !== branch.id || review.state !== 'ready' || !review.candidateSha256)
               throw new Error('Open the branch for this ready review before publishing it.');
             const published = await this.json<VersionManifest>(`/reviews/${opaqueId(review.id)}/publish`, {
-              expectedHeadVersion: review.targetVersion, candidateSha256: review.candidateSha256,
+              expectedHeadVersion: review.targetVersion, candidateSha256: review.candidateSha256, ...(mode ? { mode } : {}),
             }, signal);
             if (published.modelId !== manifest.modelId || published.sha256 !== review.candidateSha256)
               throw new Error('The publication response does not match the reviewed model and digest.');
@@ -380,7 +723,9 @@ export class PlatformModelSource implements ModelSource {
           if (removed.some(quad => !exact.has(quadKey(quad))))
             return { status: 'refused', reason: 'This edit depends on a local normalization absent from the source version.' };
           const added = difference(working, normalized).filter(quad => !exact.has(quadKey(quad)));
-          if (!removed.length && !added.length) return { status: 'refused', reason: 'The draft has no RDF changes to submit.' };
+          // A move to another revision changes the pin, which the submission names: it may change nothing else.
+          if (!removed.length && !added.length && !adoption?.from)
+            return { status: 'refused', reason: 'The draft has no RDF changes to submit.' };
           const part = async (quads: Quad[]) => {
             const text = quads.length ? current.io.serializeQuads(quads, ref.iri, 'trig') : '';
             return { trig: text, sha256: await digest(text) };
@@ -390,6 +735,9 @@ export class PlatformModelSource implements ModelSource {
             const review = await this.json<PlatformReview>(`/branches/${branch.id}/change-sets`, {
               baseVersion: base.id, removed: removedPart, added: addedPart, origin: 'workspace',
               ...(change.message ? { message: change.message } : {}),
+              // The set this draft was opened on: the platform checks the candidate against it (Req 14.6). The
+              // platform names a set by its identifier and pin alone; where the model moves from is its own record.
+              ...(adoption ? { assetBundle: { id: adoption.id, sha256: adoption.sha256 } } : {}),
             }, signal);
             return { status: 'proposed', reviewId: opaqueId(review.id) };
           } catch (error) {
@@ -419,9 +767,14 @@ export class PlatformModelSource implements ModelSource {
     if (review.id !== id || review.modelId !== opened.modelId ||
         !['ready', 'blocked', 'conflicted'].includes(review.state))
       throw new Error('The review does not belong to this model.');
+    if (review.assetBundle !== undefined && (!review.assetBundle || !SHA.test(review.assetBundle.id) ||
+        !SHA.test(review.assetBundle.sha256)))
+      throw new Error('The platform returned an invalid metamodel set for this review.');
     reviewResolution(review);
     if (review.state !== 'ready') return { review };
     const target = await this.version(review.targetVersion, signal);
+    if (!target.complete) throw new PlatformScopeError(SCOPED_READ_ONLY);
+    if (target.modelIri !== opened.modelIri) throw new Error('The review target belongs to a different RDF model.');
     if (target.assetBundle.id !== opened.assetBundle.id || target.assetBundle.sha256 !== opened.assetBundle.sha256)
       throw new Error('Open the pinned metamodel bundle for the review before inspecting it.');
     const [before, after] = await Promise.all([
@@ -431,6 +784,9 @@ export class PlatformModelSource implements ModelSource {
     const graphs = new Set(target.graphs.map(graph => graph.iri));
     const left = indexedQuads(before, graphs);
     const right = indexedQuads(after, graphs);
-    return { review, added: difference(right, left), removed: difference(left, right) };
+    return {
+      review, added: difference(right, left), removed: difference(left, right),
+      snapshots: { before: [...left.values()], after: [...right.values()] },
+    };
   }
 }

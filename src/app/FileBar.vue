@@ -5,6 +5,13 @@ import { useWorkspace } from './context';
 import { MODEL_FORMATS, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
 const session=useSessionStore(),{t}=useWorkspace(),format=ref<ModelFormat>('trig');
 const branchLocked = computed(() => session.dirty || session.busy || session.stagedEditOpen);
+// A branch starts at the open head: the name is all a member chooses (Req 9.10).
+const newBranch = ref<string>();
+const BRANCH_NAME = '[A-Za-z0-9][A-Za-z0-9_.\\-]{0,127}';
+async function createBranch() {
+  if (newBranch.value && await session.createBranch(newBranch.value)) newBranch.value = undefined;
+}
+watch(() => session.openModel, () => { newBranch.value = undefined; });
 const visibleGraphs = computed(() => session.visibleGraphRoles?.map(role => t(`model.graphRole.${role}`)).join(', '));
 watch(() => session.editor, editor => { if (editor) format.value = editor.format; }, { immediate: true });
 function open(event:Event){const input=event.target as HTMLInputElement;const file=input.files?.[0];if(file)void session.importFile(file);input.value='';}
@@ -25,6 +32,16 @@ async function switchBranch(event: Event) {
         </select>
       </label>
       <button type="button" :disabled="branchLocked" @click="session.refreshVersion">{{t('file.refreshVersion')}}</button>
+      <template v-if="session.canCreateBranch">
+        <button v-if="newBranch === undefined" type="button" :disabled="!session.atCleanHead" @click="newBranch = ''">{{t('file.newBranch')}}</button>
+        <form v-else class="law-actions" @submit.prevent="createBranch">
+          <input v-model.trim="newBranch" :aria-label="t('file.newBranchName')" :placeholder="t('file.newBranchName')"
+            :title="t('file.newBranchHelp')" :pattern="BRANCH_NAME" maxlength="128" required autocomplete="off" spellcheck="false"
+            :disabled="session.busy">
+          <button type="submit" class="law-primary" :disabled="!newBranch || !session.atCleanHead">{{t('file.createBranch')}}</button>
+          <button type="button" :disabled="session.busy" @click="newBranch = undefined">{{t('action.cancel')}}</button>
+        </form>
+      </template>
     </template>
     <label v-else class="law-button">{{t('file.open')}}<input class="law-file-input" type="file" accept=".ttl,.trig,.nt,.nq,.jsonld,.json,.rdf,.xml,.owl" :disabled="session.busy||session.dirty" @change="open"></label>
     <button type="button" :disabled="!session.canUndo||session.busy" @click="session.undo">{{t('action.undo')}}</button>
@@ -33,6 +50,9 @@ async function switchBranch(event: Event) {
     <button v-if="!session.scoped" type="button" :disabled="session.busy || session.validating || !session.editor.writable" @click="session.validate()">
       {{t(session.validating ? 'action.validating' : 'action.validate')}}
     </button>
+    <button v-if="session.canSaveDirect && $route.name !== 'review'" type="button" class="law-primary"
+      :disabled="!session.dirty || session.busy || session.stagedEditOpen"
+      @click="session.submitHosted(undefined, true)">{{ t('review.saveDirect') }}</button>
     <template v-if="!session.hosted">
       <span class="law-toolbar-spacer"></span>
       <select v-model="format" :aria-label="t('file.format')">

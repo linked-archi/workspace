@@ -19,9 +19,28 @@ export const CSP = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-// Only the la-gram workbench page is framed. It uses its own existing styles.
+// Two pages are framed, each by the workspace's own page. The la-gram workbench page uses its own existing styles.
 const EDITOR_CSP = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
   .replace("style-src 'self'", "style-src 'self' 'unsafe-inline'");
+
+// The Metamodel Studio's page needs no inline style and no WebAssembly, and loads nothing but its own files (PD-21).
+export const STUDIO_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'self'",
+].join('; ');
+
+/** The policy a page is served with: the workspace's, or the one of a page the workspace frames. */
+export function policyFor(pathname) {
+  if (pathname.endsWith('/la-gram-session/index.html')) return EDITOR_CSP;
+  if (pathname.endsWith('/metamodel-studio/index.html')) return STUDIO_CSP;
+  return CSP;
+}
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -67,7 +86,7 @@ export function start(port = Number(process.env.PORT ?? 5186), host = '127.0.0.1
       const body = await readFile(path);
       res.writeHead(200, {
         'Content-Type': TYPES[extname(path)] ?? 'application/octet-stream',
-        'Content-Security-Policy': url.pathname.endsWith('/la-gram-session/index.html') ? EDITOR_CSP : CSP,
+        'Content-Security-Policy': policyFor(url.pathname),
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       });

@@ -21,6 +21,11 @@ export interface PlatformSourceConfig {
   readonly branch?: string;
   readonly assetBase: string;
   readonly assetManifestUrl: string;
+  /**
+   * SHA-256 digests of the bundled sets of earlier kernel releases that the host reads with the set at
+   * `assetBase`. A version pinned to one of them opens on that set (Req 2.3, WD-77).
+   */
+  readonly earlierAssetDigests?: readonly string[];
   /** Bearer uses the host's token callback. Session uses the platform's same-origin sign-in. */
   readonly authentication?: 'bearer' | 'session';
   /** The host's offered action in bearer mode, or an optional restriction on the session's server grants. */

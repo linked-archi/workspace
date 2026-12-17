@@ -3,6 +3,7 @@ import { nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import TopBar from './TopBar.vue';
 import FileBar from './FileBar.vue';
+import MetamodelStudioDialog from '../features/admin/MetamodelStudioDialog.vue';
 import { useWorkspace } from './context';
 import { useSessionStore } from '../stores/session';
 
@@ -52,5 +53,7 @@ function skipToContent(): void {
       </section>
       <RouterView v-else />
     </main>
+    <!-- Here, not in Administration: what is made in the Metamodel Studio is kept while another screen is open (Req 14.2, PD-21). -->
+    <MetamodelStudioDialog v-if="session.studioEdit" :key="session.studioEdit.id" :edit="session.studioEdit" />
   </div>
 </template>

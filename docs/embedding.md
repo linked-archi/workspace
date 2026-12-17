@@ -1,8 +1,7 @@
 # Embedding the workspace
 
 How a host page or application puts the workspace in: the element, its configuration, attributes and events, routing,
-theming and the Content Security Policy it needs. The requirements behind each are Req 1–2 and 16 in
-`.agents/specs/workspace/requirements.md`.
+theming and the Content Security Policy it needs.
 
 The host can choose the local RDF source, a configured platform model, or a custom `ModelSource`.
 
@@ -52,7 +51,7 @@ The element's `config` property (`WorkspaceConfig`):
 | `getToken` | `() => Promise<string \| null>` | returns `null` |
 | `routing` | `{ mode: 'history', base: '/ea/' }`, `{ mode: 'hash' }`, `{ mode: 'memory', initial: '/inventory' }` | **memory** |
 | `metamodels` | bundled identifiers or IRIs | the source's |
-| `assetBase` | URL of the folder holding the WebAssembly file, bundled metamodels and `la-gram-session/` (W02, W06) | the folder `la-workspace.js` is served from |
+| `assetBase` | URL of the folder holding the WebAssembly file, bundled metamodels, `la-gram-session/` and `metamodel-studio/` (W02, W06, W08) | the folder `la-workspace.js` is served from |
 | `locale` | a language tag | the page's `lang`, else `en` |
 | `features` | `{ reports, diagrams, admin, import, export }`, each `true` or `false` | all `true` |
 | `privacy` | `{ showContactDetails: boolean }` | `false` |
@@ -71,8 +70,26 @@ origin. The frame exchanges draft RDF and metamodels over a private message port
 the frame document with `frame-ancestors 'self'` and lets la-gram render its inline styles. Its parent
 document uses the workspace's strict CSP.
 
-Setting `config` again mounts the workspace with the new configuration after the staged editor is closed and
-the workspace draft is clean. A `config`
+To support **New extension** and **Edit next revision** under Administration → Metamodel sets, serve
+`metamodel-studio/` under the workspace asset base on the host page's origin. The folder is the Metamodel
+Studio's own page, which each build copies from the `@linked.archi/metamodel-studio` package. The workspace
+frames `metamodel-studio/index.html?host` in a dialog and tells it over a private message port what to open:
+the address the workspace's sets are under, the language to extend and, for a revision, the set's documents.
+The page sends nothing and keeps nothing in the browser: the documents it hands over are published by the
+workspace, as chosen files are. It needs no inline script or style and no WebAssembly, and loads only its own
+files, so the supplied host serves the frame document with this policy:
+
+```
+default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self';
+object-src 'none'; base-uri 'none'; frame-ancestors 'self'
+```
+
+A page on another origin than the host page's is not framed: the dialog says that the Metamodel Studio has to
+be served from the workspace's host. The frame is kept while another screen is open, so that what was made in
+it is there to continue until its documents are published or it is discarded.
+
+Setting `config` again mounts the workspace with the new configuration after the staged editor is closed, no
+extension is open in the Metamodel Studio and the workspace draft is clean. A `config`
 set before the script has loaded is picked up when the element is defined. If your host offers independent local
 sources, give each a stable ID, for example `{ kind: 'local', sourceId: 'architecture-sandbox' }`. An unnamed
 local source still offers recovery from its existing checkpoints.
@@ -105,6 +122,18 @@ workspace.config = {
 };
 ```
 
+A version opens on the metamodel assets it is pinned to: the workspace computes the digest of the set
+at `assetBase` and compares it with the version's pin. A host that reads versions pinned to the bundled
+set of an earlier kernel release with the set it serves names those earlier sets, each by its SHA-256,
+and such a version then opens on the host's set. The Linked.Archi Platform's own page gives this list.
+
+```js
+source: {
+  // …
+  earlierAssetDigests: ['<SHA-256 of an earlier bundled set>'],
+},
+```
+
 The platform session cookie authenticates API calls. The source obtains the current CSRF header and
 token for each POST and shows the actions the server offers for this model. An optional `access`
 setting can narrow the available actions. The server checks its current grants and review policy at
@@ -131,7 +160,82 @@ workspace.config = {
 };
 ```
 
-Default access is `read`. Use `propose` for an editor or `publish` for the curator opening a review by ID.
+On a hosted Platform source, **Review** lists the proposals and publication history visible to the
+signed-in account on its selected branch. A submission can have a title. The curator selects the
+proposal to inspect its target and candidate. **Refresh reviews** reloads the branch list.
+A workspace administrator manages **Administration → Review policy**. Optional review enables
+eligible editors to inspect their draft and choose **Submit to branch** to publish it themselves.
+**Submit for review** leaves the candidate pending for a curator. The server validates the candidate,
+rechecks permission and policy, and compares the branch head before publication.
+
+A workspace administrator also manages **Administration → Members and access**: the accounts in the
+workspace, their roles, and each one's access to each model: none, read, or read and change. Each member is shown
+by the e-mail address its identity provider verified at its last sign-in, with that time, once the platform has
+recorded them. An account is invited by e-mail address, or added by the subject its identity provider issues.
+An invitation's link is shown once, to copy and send: the platform keeps a digest of it, and the invitee
+accepts it on the platform after signing in with that address. The link is formed from the source's `url`,
+which ends in `/api/v1/`: the page is `invitations/<token>` beside `api/`. Pending invitations are listed
+until accepted, revoked or expired. The section appears when the platform's editing access reports
+`manageMembers` and the host sets no `access` limit. Each change carries the revision of the list on
+screen, so a list changed by someone else is reloaded and not overwritten. The workspace reads the
+account's access again when Review opens and when reviews or the version are refreshed, so an account
+given administration while its page is open gets the section then, without a reload.
+
+A workspace administrator also sees **Administration → Metamodel sets**: the metamodel sets the workspace
+published on the platform, each with its metamodels, its address, its revision at that address and the
+time it was published, and a mark on the set the open version uses. Where the platform lets the account publish, the administrator
+chooses the Turtle files of one metamodel in one version, as an authoring tool exported them. Before
+anything is sent, the workspace shows the metamodels the files declare and the address each document is
+answered at, and says what stands in the way. The documents of a published set are public: anyone who has
+an address can read the document there without signing in, and the set cannot be changed or removed in
+the workspace. The administrator confirms this before **Publish** is offered. The files are sent as they
+are. The platform decides whether they are a metamodel, and its reason for a refusal is shown. Files for
+an address that holds a set are its next revision: the workspace says so before they are sent, and the
+platform takes them where they keep the set's metamodels with their language versions and every type, field,
+viewpoint and concept the latest revision defines, and give each changed document a new version. Publishing
+a set changes no model. The section appears when the platform's editing access reports `assetBundles` and
+the host sets no `access` limit.
+
+A model is put on a published set by a change of its own. Where the editing access reports
+`assetBundles.adopt`, the section offers **Adopt** beside the latest revision of each set, for a complete
+model on the bundled metamodel, at the current version of its branch with no draft open. **Adopt** opens a draft of that version
+on the set: the workspace reads the set's documents through the session, checks them against the set's pin
+and declares the set's metamodels in the draft. Nothing is sent until the draft is submitted under Review
+changes, where the workspace says that the draft adopts the set. The platform checks the model against the
+set, and the review says that the change puts the model on it. Once the change is published, the new
+version is pinned to the set and the section marks it. Discarding the draft ends the adoption. A model
+takes one set.
+
+A model on a set moves to another revision of it, later or earlier, by a change of its own as well. The
+section offers **Use this revision** beside the other revisions of the set the open version is on, under the
+same conditions as **Adopt**. It opens a draft of that version on the revision, which changes nothing in the
+model: Review changes says that the draft moves the model and what the revision changes in the forms of the
+model's types, and submitting it names the revision. The review says the same to its reviewers. Once the
+change is published, the new version is pinned to that revision. Discarding the draft keeps the revision
+the model is on.
+
+Where the platform lets the account check the sets, the section offers **Check with this platform's
+kernel**. The platform loads each listed set, one at a time, as it does to read a version pinned to the set,
+with the kernel it runs now; a newer kernel may not load a set an earlier one loaded. Beside each set the
+section shows whether it loads, with the platform's reason where it does not, and says how many of the sets
+checked do not load. The check changes nothing, and its answers are shown until the list is read again.
+
+A member who may propose starts a branch at the open version with **New branch**. When the platform's
+editing access reports `git` for a model bound to a Git repository, and the host sets no `access` limit,
+Review shows the open branch's published and working branches in Git, the repository and the model file to
+open in a modeller. **Publish to Git** delivers the branch's current version, and **Submit Git changes for
+review** sends the commit saved on the working branch into review. Both need the current version of the
+branch with no draft.
+
+When the platform's editing access reports `reportDefinitions`, and the host sets no `access` limit,
+**Reports** shows the model's **Shared reports**: the report definitions its members share, which every member
+who reads the whole model can open. With `reportDefinitions.add` the account shares one of its saved
+definitions with **Share report** and removes what it shared; with `manage` it removes any. A shared definition
+opens like a saved one: with the metamodel assets it was made with, on the version that is open. The list is
+the platform's; the workspace keeps nothing of it and reads the account's access with it each time. A
+definition whose kind this version of the workspace does not read is listed and cannot be opened.
+
+Default access is `read`. Use `propose` for an editor or `publish` for a curator inspecting proposals in the branch review list.
 The server checks bearer permissions on each operation. Set an optional, non-secret and account-specific
 `sourceId` to enable draft recovery across page reloads. The version attribute opens a historical revision read-only.
 
@@ -143,6 +247,21 @@ order. Each record is the path, a tab, the lowercase hexadecimal SHA-256 of that
 Include the entire pinned tree. The workspace checks the manifest against the version's bundle digest and
 verifies each RDF document before loading it. The top-level `assetBase` continues to locate the workspace
 runtime and the embedded modeller. Inventory reads the RDF the platform authorizes for the opened version.
+
+A version can pin a bundle of its own instead: the pinned tree together with the documents of an extension of
+the metamodel, which the platform stores. With `authentication: 'session'` the workspace reads that bundle
+from the platform for the version it opens, and the host serves nothing more:
+
+- `<model>/versions/<version>/asset-bundle` answers the bundle's index,
+  `{ "documents": [{ "iri": "…", "path": "….ttl", "sha256": "…" }] }`, with at most 256 documents;
+- `<model>/versions/<version>/asset-bundle/documents/<sha256>` answers the document the index lists with
+  that SHA-256.
+
+The workspace computes the pin from the bundle's identifier, the digest of `files.json`, the index as received
+and its entries, and opens the version only when the result is the version's `assetBundle.sha256`. Each
+document is checked against its SHA-256 before the kernel loads it under its IRI; every other metamodel
+document comes from the pinned tree. A source that uses a token callback reads no bundle, and a version
+pinned to one does not open there.
 
 A graph-scoped version opens read-only with the pinned metamodel when the grant includes the model graph.
 Workspace verifies the digest and graph identities and identifies the visible scope in the toolbar. Diagram
@@ -240,6 +359,9 @@ connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
 - **Workers** load from the workspace bundle's origin. Serve the emitted worker and WASM files with the rest
   of `dist/`. A policy with an explicit `worker-src` allows these with `worker-src 'self'`.
 - **`connect-src`** must also name the platform or SPARQL endpoint a source talks to.
+- **Frames.** The workspace frames two documents of its own asset base, `la-gram-session/index.html` and
+  `metamodel-studio/index.html`, each served with the policy [Configuration](#configuration) gives for it. A
+  policy with an explicit `frame-src` allows them with `frame-src 'self'`.
 - **Styles** are one constructed stylesheet in the shadow root, so `style-src` needs nothing for them.
 - **Report PNGs** render the standalone SVG through an in-memory data image. Keep `data:` in `img-src`
   when enabling these downloads.
@@ -251,7 +373,33 @@ A host with its own backend gives an object implementing `ModelSource` (`src/sou
 workspace offers:
 
 - with `write: 'none'` it is read only;
-- with `administer: false` there is no Administration.
+- with `administer: false` there is no Administration;
+- with `manageMembers: true` and a `members` API on the open model's `platform`, Administration manages the
+  hosted workspace's members. The capability decides: the API may be present without it, and is used only
+  while `capabilities()` reports it. Invitations are offered when the member list has an `invitations`
+  array;
+- with `createBranch` on the open model's `platform`, the bar offers **New branch**, and with `git` there,
+  Review offers the Git controls its `canDeliver` and `canSubmit` allow;
+- with `metamodelSets` among the capabilities and a `metamodelSets` API on the open model's `platform`,
+  Administration lists the metamodel sets the model's workspace published, and offers publishing where the
+  list's `publish` is true. Publishing answers the stored set and whether it is new
+  (`src/sources/metamodel-sets.ts`). Where the list also names the `namespace` its sets are under, and the
+  open model declares a metamodel that came from the bundled assets, the section offers **New extension**, in
+  the Metamodel Studio; where the API has `documents` too, which answers a stored set's documents with the
+  file names they were sent under, it offers **Edit next revision** beside the latest revision of each set.
+  Where the capability's `adopt` is true and the open model's `platform`
+  has `adoptMetamodelSet`, the section offers **Adopt**: the function answers another open model, of the
+  same version, that loads the set, declares its metamodels as its first change and names the set as its
+  `platform.adoption`. Each listed set has its `revision` at its address. Where the open model is on a set
+  and its `platform` has `moveToRevision`, the section offers **Use this revision** beside the other
+  revisions of that set: the function answers another open model, of the same version, that loads the
+  revision and changes nothing, with `platform.adoption` naming the revision and, as `from`, the set the
+  version is on. A review that puts a model on a set, or on another revision of its set, names it as its
+  `assetBundle`;
+- with `sharedReports` among the capabilities and a `sharedReports` API on the open model's `platform`, Reports
+  lists the model's shared report definitions. The capability's `add` and `manage` say whether the user shares
+  definitions and removes other users'. Each change carries the revision of the list it was prepared against
+  and answers with the list as it is afterwards (`src/sources/shared-reports.ts`).
 
 Return catalogue metadata from `listModels()` and a fresh session from each successful `open()` or optional
 `importFile()`. The workspace calls `close()` when it replaces or disconnects the session, including sessions

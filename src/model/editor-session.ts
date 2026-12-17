@@ -7,6 +7,7 @@ import { ObservableRdfStore, quadKey, type RdfDiff } from '@linked.archi/kernel/
 import { N3TtlParser } from '@linked.archi/kernel/rdf-engine/ttl-parser.js';
 import { NAMESPACES } from '@linked.archi/kernel/rdf-engine/namespaces.js';
 import { selectLocalizedLiteral } from '@linked.archi/kernel/rdf-engine/localized-text.js';
+import { SingleValued } from '@linked.archi/kernel/rdf-engine/single-valued.js';
 import { encodeQuads } from '@linked.archi/kernel/rdf-engine/term-codec.js';
 import type { ValidationReport } from '@linked.archi/kernel/rdf-engine/interfaces.js';
 import { createValidationService, type ValidationService } from '@linked.archi/kernel/rdf-engine/validation-service.js';
@@ -104,6 +105,7 @@ export class EditableModel {
   private contentsCache?: ReturnType<typeof readModelContents>;
   private elementTypes?: Map<string, string>;
   private authoredShapes = new Map<string, readonly PropertyShape[]>();
+  private reviewCardinality?: SingleValued;
   private snapshotCache?: string[];
   private listeners = new Set<() => void>();
   private unsubscribe?: () => void;
@@ -184,11 +186,7 @@ export class EditableModel {
     if ([...inputGraphs].some(graph => !graphs.has(graph))) {
       throw new Error('This dataset contains named graphs outside the Linked.Archi model partitions. Importing it would lose their identities.');
     }
-    model.palette = new SparqlPaletteGenerator(model.store).generatePalette(undefined, {
-      metamodelIris: model.metamodelIris(),
-      defaultNotationSetIris: model.loaded.flatMap(metamodel => metamodel.notationSetIri ? [metamodel.notationSetIri] : []),
-      preferredLanguage: model.locale,
-    });
+    model.palette = model.generatePalette();
     // Finish the kernel's pending local writes before the inventory becomes interactive (Req 6.8).
     model.store.giveAll();
     model.base = model.snapshot();
@@ -233,11 +231,20 @@ export class EditableModel {
   }
   snapshot(): string[] { return (this.snapshotCache ??= snapshotOf(modelQuads(this.store))).slice(); }
   changes() { return diffSnapshots(this.base, this.snapshot()); }
+  compareVersions(before: readonly string[], after: readonly string[]) {
+    this.reviewCardinality ??= SingleValued.from({
+      getQuads: (s, p, o) => this.store.getQuads(s, p, o).filter(q => q.graph.termType !== 'DefaultGraph'),
+    });
+    const diff = diffByElement(before, after, { language: this.locale, singleValued: this.reviewCardinality });
+    return { before, after, diff };
+  }
+  draftComparison(showContactDetails: boolean) {
+    if (showContactDetails) return this.compareVersions(this.base, this.snapshot());
+    return this.compareVersions(snapshotOf(withoutContactDetails(this, quadsOf(this.base))),
+      snapshotOf(withoutContactDetails(this, modelQuads(this.store))));
+  }
   review(showContactDetails = true) {
-    if (showContactDetails) return diffByElement(this.base, this.snapshot(), { language: this.locale });
-    const before = snapshotOf(withoutContactDetails(this, quadsOf(this.base)));
-    const after = snapshotOf(withoutContactDetails(this, modelQuads(this.store)));
-    return diffByElement(before, after, { language: this.locale });
+    return this.draftComparison(showContactDetails).diff;
   }
   labelOf(iri: string, language = this.locale): string { return labelOf(this.store, iri, language); }
   types() { return this.palette.elementGroups.flatMap(g => g.elements).filter(e => !e.isAbstract); }
@@ -247,6 +254,34 @@ export class EditableModel {
   typeOf(iri: string): string {
     return this.elementTypeIndex().get(iri) ?? this.contents().relationships.find(row => row.iri === iri)?.typeIri
       ?? this.contents().unclassified.find(row => row.iri === iri)?.typeIri ?? '';
+  }
+  private generatePalette(): PaletteDefinition {
+    return new SparqlPaletteGenerator(this.store).generatePalette(undefined, {
+      metamodelIris: this.metamodelIris(),
+      defaultNotationSetIris: this.loaded.flatMap(metamodel => metamodel.notationSetIri ? [metamodel.notationSetIri] : []),
+      preferredLanguage: this.locale,
+    });
+  }
+  /**
+   * Declare further metamodels, which this session's asset source serves, beside those the model declares
+   * (Req 14.6). Each is loaded as at opening. The statement is the kernel's, as la-gram writes it, and it is no
+   * step of the history: undo keeps it, and discarding the draft takes it back with every other change.
+   * A metamodel that does not load is the error, and leaves this session for its caller to dispose.
+   */
+  async declareMetamodels(iris: readonly string[]): Promise<void> {
+    this.assertCompleteModel();
+    if (!this.writable) throw new Error('Load all declared metamodels before editing.');
+    const identity = (iri: string) => getBundledMetamodel(iri)?.metamodelIri ?? iri;
+    const declared = new Set(this.metamodelPins.map(identity));
+    const further = [...new Set(iris)].filter(iri => !declared.has(identity(iri)));
+    if (!further.length) throw new Error('The model declares these metamodels already.');
+    for (const iri of further) await this.loadMetamodel(iri);
+    if (this.errors.length) throw new Error(`The metamodel could not be loaded. ${this.errors[0]}`);
+    this.metamodelPins = [...this.metamodelPins, ...further];
+    this.palette = this.generatePalette();
+    this.store.batch(() => this.session.setMetamodels(this.metamodelPins));
+    // As at opening: the kernel's pending writes are finished before the inventory reads the model again.
+    this.store.giveAll();
   }
   async loadMetamodel(iri: string): Promise<void> {
     this.resetValidation();
@@ -265,6 +300,7 @@ export class EditableModel {
       this.errors.push(`${iri}: ${message}`);
     }
     finally {
+      this.reviewCardinality = undefined;
       this.contentRevision++;
       this.contentsCache = undefined;
       this.elementTypes = undefined;
@@ -539,7 +575,9 @@ export class EditableModel {
   recover(checkpoint: EditableSnapshot): void {
     this.assertCompleteModel();
     if(checkpoint.model!==this.iri || JSON.stringify(checkpoint.base)!==JSON.stringify(this.base) || JSON.stringify(checkpoint.metamodels)!==JSON.stringify(this.metamodelIris()) || JSON.stringify(Object.entries(checkpoint.assets ?? {}).sort())!==JSON.stringify(Object.entries(this.assetDigests).sort())) throw new Error('The saved draft belongs to a different base version or metamodel assets.');
-    const diff=diffSnapshots(this.base,checkpoint.current);
+    // The draft as it was saved, in place of what this session holds: its own edits, and the stamps of a
+    // declaration made at opening (Req 14.6), would stand beside the saved ones otherwise. One step, which undo takes back.
+    const diff=diffSnapshots(this.snapshot(),checkpoint.current);
     this.edit('Recover draft',()=>this.store.withoutStamps(()=>this.store.applyDiff({removed:quadsOf(diff.removed),added:quadsOf(diff.added)})));
   }
   changeSet(id: string): string {
