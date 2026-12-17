@@ -26,12 +26,12 @@ export function reviewPresenter(model: EditableModel, diff: ModelDiff) {
   }
   const ancestors = typeClosure(assets);
   return (change: ConceptChange) => {
-    // A concept of several types (a type an extension adds beside the one it specializes) is named by its most
-    // specific type, as the inventory lists it (Req 9.4); among equals the kernel's choice stands. A field is
-    // named by that type's form first, then by the form of another type the concept has.
+    // A concept of several types (a type an extension adds beside the one it specializes) is named by the type the
+    // kernel lists it with, the most specific of its kind's types, so a review names it as the inventory and the
+    // fact sheet do (Req 9.4, WD-74). A field is named by that type's form first, then by the form of another type
+    // the concept has. The same hierarchy names the concepts a change mentions, through the words.
     const types = diff.about[change.subject]?.types ?? [];
-    const type = types.reduce<string | undefined>((listed, each) =>
-      listed === undefined || ancestors(each).length > ancestors(listed).length ? each : listed, shownType(diff, change.subject));
+    const type = shownType(diff, change.subject, ancestors);
     const forms = [...new Set(type ? [type, ...types] : types)];
     function propertyName(path: string) {
       for (const each of forms) {
@@ -40,7 +40,7 @@ export function reviewPresenter(model: EditableModel, diff: ModelDiff) {
       }
       return typeName(path);
     }
-    const words = { typeName, propertyName };
+    const words = { typeName, propertyName, classesAbove: ancestors };
     function value(term: string, language = true) {
       if (term.startsWith('<') && !term.startsWith('<<')) {
         const iri = term.slice(1, -1);

@@ -50,10 +50,11 @@ export function reportConceptIris(result: SparqlResult): string[] {
 export function describeViewDraft(model: EditableModel, members: ViewPlan, suggestedViewpoint?: string): ViewDraft {
   const viewType = nn(NAMESPACES.arch + 'viewType');
   const ancestors = typeClosure(model.store);
-  const viewpoints = new SparqlViewpointManager(model.store).getViewpoints().map(({ iri }) => {
+  // The kernel lists the model's own viewpoints with the metamodels', each named in the model's language.
+  const viewpoints = new SparqlViewpointManager(model.store).getViewpoints(model.locale).map(({ iri, label }) => {
     const types = new Set(model.store.getQuads(nn(iri), viewType).map(quad => quad.object.value));
     const kinds = viewKinds.filter(kind => !types.size || ancestors(IRI[kind]).some(type => types.has(type)));
-    return { iri, label: model.labelOf(iri), kinds };
+    return { iri, label, kinds };
   }).sort((left, right) => left.label.localeCompare(right.label) || left.iri.localeCompare(right.iri));
   return Object.freeze({
     members,

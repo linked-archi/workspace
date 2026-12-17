@@ -46,7 +46,9 @@ staged. Set `bootstrap_stage_id` to the ID for `0.1.0-alpha.0` and run
 ## Publish a version
 
 1. Set the version in `package.json` and `package-lock.json`. Merge the release source into
-   `main` and wait for CI on that commit.
+   `main` and wait for CI on that commit. A version is released only while `package.json` has no
+   `overrides`: a project installing the archive would not get them, so the release script refuses
+   to pack one (PD-22).
 2. Pull `main` and push an annotated `v<version>` tag on the selected release commit. The npm
    distribution tag is `latest` for stable releases and `next` for prereleases.
 3. In GitHub Actions, download the run's `workspace-npm` artifact. It contains the npm tarball,

@@ -220,6 +220,7 @@ The decisions behind the repository are in `docs/decisions.md` in the `linked-ar
 | PD-17 | Chosen metamodel, fixed screens, ArchiMate 4.0 bundled default; two-tool gates |
 | PD-19 | la-gram's preview and editing packages come from la-gram's releases, under its version |
 | PD-21 | Administration edits extensions in the Metamodel Studio's own page |
+| PD-22 | the workspace may take a later kernel than la-gram's packages name, through an npm override, and makes no npm release until la-gram releases them on it |
 
 | To read | Where |
 |---|---|
