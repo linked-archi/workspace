@@ -1903,10 +1903,19 @@ export const useSessionStore=defineStore('session',()=>{
     revision.value;
     return dirty.value ? editor.value?.draftComparison(showContactDetails) : undefined;
   }
+  /**
+   * The name of what a local finding is about, where that is one of the model's resources, as a hosted finding is
+   * named (Req 10.3); none for a string given where a resource belongs, which the core shapes find as the object of
+   * a property: a SKOS-XL label or a picture written as a literal. It has no name, and the store cannot be asked.
+   */
+  function findingName(result: ValidationResult): string | undefined {
+    revision.value;
+    const focus = result.focusNode.value;
+    return editor.value?.holdsResource(focus) ? labelOf(focus) : undefined;
+  }
   function privateFinding(result: ValidationResult, showContactDetails: boolean) {
-    const iri = result.focusNode.value;
     return !showContactDetails && !!editor.value
-      && isContactFinding(editor.value, iri, labelOf(iri), result.resultPath.value);
+      && isContactFinding(editor.value, result.focusNode.value, findingName(result) ?? '', result.resultPath.value);
   }
   /**
    * The platform's findings on the review on screen, by what they say (Req 9.4, 10.3): each with its message, and
@@ -1990,8 +1999,8 @@ export const useSessionStore=defineStore('session',()=>{
     pinnedSet, revisionsToMoveTo, moving, submittable, moveToRevision, readMoveForms, revisionFormChanges,
     elementViews, elementSources, elementHeader, elementLifecycle, lifecycleRoadmapAvailable, lifecycleRoadmap,
     portfolioAxes, verticalPortfolioAxes, portfolio,
-    elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, privateFinding, platformFindings,
-    prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
+    elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, findingName, privateFinding,
+    platformFindings, prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
     elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
     hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canManageReviewPolicy,canSaveDirect,setReviewPolicy,submittedChange,
     canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,

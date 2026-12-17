@@ -11,8 +11,10 @@ const session = useSessionStore();
 const { config, t } = useWorkspace();
 const local = computed(() => session.reviewComparison('local', config.privacy.showContactDetails));
 const hosted = computed(() => session.reviewComparison('platform', config.privacy.showContactDetails));
+// The local findings, each named by what it is about where that is a resource of the model (Req 10.3).
 const findings = computed(() => session.validation?.results.map(result => ({
-  result, contact: session.privateFinding(result, config.privacy.showContactDetails),
+  result, name: session.findingName(result),
+  contact: session.privateFinding(result, config.privacy.showContactDetails),
 })) ?? []);
 // The platform's findings by what they say; only one that would reveal a contact detail is held back (WD-42, WD-54).
 const hostedFindings = computed(() => session.platformFindings(config.privacy.showContactDetails));
@@ -281,9 +283,9 @@ function stageResolution() {
       <h2>{{t('validation.title')}}</h2>
       <p v-if="!session.validation.results.length">{{t('validation.clean')}}</p>
       <ul v-else>
-        <li v-for="({ result: finding, contact }, index) in findings" :key="index">
+        <li v-for="({ result: finding, name, contact }, index) in findings" :key="index">
           <strong>{{finding.severity}}</strong> ·
-          {{ contact ? t('validation.contactPrivate') : session.labelOf(finding.focusNode.value) + ' · ' + finding.message }}
+          {{ contact ? t('validation.contactPrivate') : (name ? name + ' · ' : '') + finding.message }}
           <code class="law-iri">{{(finding.withinShape ?? finding.sourceShape).value}}</code>
         </li>
       </ul>
