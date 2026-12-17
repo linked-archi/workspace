@@ -34,6 +34,27 @@ export function isContactField(editor: EditableModel, iri: string, path: string)
   return paths.has(path) || editor.propertyTerms(iri, path).some(term => isPrivateTerm(term, paths));
 }
 
+/**
+ * Whether a validation finding would reveal a contact detail (WD-42, WD-54): the resource it is about, or the name
+ * it is shown by, is a contact address, or its path is a contact field of that resource. A local finding gives the
+ * IRIs of its terms, a hosted one the strings the platform sends, empty where it sends none.
+ */
+export function isContactFinding(editor: EditableModel, focus: string, name: string, path: string): boolean {
+  return isContactAddress(focus) || isContactAddress(name)
+    || (!!focus && !!path && isContactField(editor, focus, path));
+}
+
+const characters = String.raw`[^\s@<>/:"'()[\]{},;]+`;
+const containedAddress = new RegExp(String.raw`\b(?:mailto|tel):|${characters}@${characters}\.${characters}`, 'i');
+
+/**
+ * Whether a text has in it a contact address of the kinds `isContactAddress` recognizes: a validation message can
+ * quote a name or a value of the resource it is about, or of another one.
+ */
+export function mentionsContactAddress(text: string): boolean {
+  return containedAddress.test(text);
+}
+
 export function withoutContactDetails(editor: EditableModel, statements: readonly Quad[]): Quad[] {
   const paths = contactPaths(editor);
   return statements.filter(quad => !isPrivateTerm(quad, paths));

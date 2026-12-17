@@ -498,6 +498,7 @@
 .law-review-comparison,.law-review-rdf {margin-block-start:12px;}
 .law-review-resolution {min-inline-size:0;margin:0;padding:12px;border:1px solid var(--law-border);border-radius:6px;}
 .law-review-adoption {padding:10px 14px;border:1px solid var(--law-accent);border-radius:var(--law-radius);background:var(--law-surface-soft);overflow-wrap:anywhere;}
+.law-review-findings {overflow-wrap:anywhere;}
 .law-review-resolution legend {padding-inline:6px;font-weight:600;}
 .law-review-resolution-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:12px;}
 .law-host .law-review-resolution-option {flex-direction:row;align-items:center;gap:8px;font-weight:600;}
