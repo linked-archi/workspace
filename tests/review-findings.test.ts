@@ -2,12 +2,14 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { createPinia } from 'pinia';
-import { createApp, nextTick, type App } from 'vue';
+import { createApp, nextTick, type App, type Component } from 'vue';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Quad } from '@rdfjs/types';
 import { modelQuads } from '@linked.archi/kernel/model-manager/model-queries.js';
 import { WorkspaceKey } from '../src/app/context';
 import { resolveConfig } from '../src/config';
+import DataQualityReport from '../src/features/reports/DataQualityReport.vue';
 import ReviewScreen from '../src/features/review/ReviewScreen.vue';
 import { createTranslator } from '../src/i18n';
 import { EditableModel } from '../src/model/editor-session';
@@ -196,5 +198,67 @@ describe('a hosted review\'s validation findings', { timeout: 10_000 }, () => {
     expect(session.editor).toBeUndefined();
     expect(session.platformFindings(false)).toEqual([{ severity: 'Info', contact: true }]);
     expect(session.platformFindings(true)).toEqual([{ severity: 'Info', message: payments!.message, concept: undefined, contact: false }]);
+  });
+});
+
+// A local validation's findings are named by the hosted findings' rule (Req 10.3): a finding names what it is about
+// where that is a resource of the model, and says what it says otherwise.
+describe('a local validation\'s findings', { timeout: 30_000 }, () => {
+  const SKOSXL = 'http://www.w3.org/2008/05/skos-xl#';
+  const SHAPE = 'https://meta.linked.archi/core-shapes#PresentationNameShape';
+  const MESSAGE = 'A SKOS-XL label has exactly one skosxl:literalForm, language tagged: "pgw-svc"@en.';
+  // Names for a presentation context given as strings, where SKOS-XL labels belong: the core shapes target the
+  // objects of skosxl:altLabel, so each string is the focus of a finding, which the kernel's report gives as a
+  // named node, and no resource of the model.
+  const names = `@prefix skosxl: <${SKOSXL}>.\nmg:semantic {
+    m:payments skosxl:altLabel "Payments desk"@en. m:hosting skosxl:altLabel "hosting@example.org"@en. }\n`;
+
+  /** `component` over the shop with `names`, opened as a local model and validated, with contact details hidden. */
+  async function localScreen(component: Component, props?: Record<string, unknown>) {
+    const opened = await openLocal(await EditableModel.open(shop + names, 'shop.trig'));
+    const pinia = createPinia();
+    const session = useSessionStore(pinia);
+    stop = () => session.stop();
+    await session.start({ ...createStubSource(), open: async () => opened });
+    mounted = createApp(component, props);
+    mounted.use(pinia);
+    const empty = { render: () => null };
+    mounted.use(createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/', component: empty }, { path: '/element', name: 'element', component: empty },
+    ] }));
+    mounted.provide(WorkspaceKey, {
+      config: resolveConfig({ locale: 'en', privacy: { showContactDetails: false } }, {}), t: createTranslator('en'), emit: () => {},
+    });
+    const root = document.createElement('div');
+    document.body.append(root);
+    mounted.mount(root);
+    await session.validate();
+    await settle();
+    return root;
+  }
+
+  it('says what a finding about a string where a resource belongs says, with no name (Req 10.3)', async () => {
+    const root = await localScreen(ReviewScreen);
+    const list = [...root.querySelectorAll('h2')].find(heading => heading.textContent === 'Validation findings')?.parentElement;
+    const items = [...list?.querySelectorAll('li') ?? []].map(item => item.textContent?.replace(/\s+/g, ' ').trim());
+    expect(items.filter(item => item?.endsWith(SHAPE)).sort()).toEqual([
+      `Violation · ${MESSAGE} ${SHAPE}`,
+      // An e-mail address is held back, as any finding that would reveal a contact detail (WD-42).
+      `Violation · A contact detail has a validation finding. ${SHAPE}`,
+    ]);
+    // A finding about a resource of the model is named by it.
+    expect(items.some(item => item?.startsWith('Info · Payments · Application component Payments is deployed'))).toBe(true);
+  });
+
+  it('shows a finding about a string by the string in the data quality report, with no IRI (Req 10.3)', async () => {
+    const root = await localScreen(DataQualityReport, { severity: '' });
+    const rows = [...root.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent?.trim()));
+    const violations = rows.filter(([severity]) => severity === 'Violation');
+    expect(violations).toHaveLength(2);
+    expect(violations).toEqual(expect.arrayContaining([
+      ['Violation', 'Payments desk', MESSAGE, SHAPE, '—'],
+      ['Violation', '—', 'A contact detail has a validation finding.', '—', '—'],
+    ]));
+    expect(rows.find(row => row[4] === SHOP + 'payments')?.[1]).toBe('Payments');
   });
 });

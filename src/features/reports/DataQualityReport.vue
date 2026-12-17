@@ -32,13 +32,16 @@ const rows = computed(() => {
     .filter(result => !severity.value || result.severity === severity.value)
     .map(result => {
       const redacted = session.privateFinding(result, config.privacy.showContactDetails);
-      const { termType, value: focus } = result.focusNode;
+      // The report gives a string found where a resource belongs as a named node too: only a resource of the model
+      // has a name and an IRI, and a string is shown as it is (Req 10.3).
+      const focus = result.focusNode.value;
+      const name = session.findingName(result);
       return {
         [severityColumn]: result.severity,
-        [resourceColumn]: redacted ? '—' : termType === 'NamedNode' ? session.labelOf(focus) : focus,
+        [resourceColumn]: redacted ? '—' : name ?? focus,
         [findingColumn]: redacted ? t('validation.contactPrivate') : result.message,
         [shapeColumn]: redacted ? '—' : (result.withinShape ?? result.sourceShape).value || '—',
-        [iriColumn]: !redacted && termType === 'NamedNode' ? focus : '—',
+        [iriColumn]: !redacted && name !== undefined ? focus : '—',
       };
     });
 });

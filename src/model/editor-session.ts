@@ -313,6 +313,16 @@ export class EditableModel {
   propertyTerms(iri: string, path: string): Term[] {
     return this.store.getQuads(nn(iri), nn(path), null, MODEL_GRAPH).map(quad => quad.object);
   }
+  /**
+   * Whether the model has `value` as a resource: the subject of a statement, or an IRI one refers to (Req 10.3). The
+   * kernel's validation report gives every finding's focus as a named node, a string given where a resource belongs
+   * too. The model graph is read from the store's copy, which takes any value: the store itself takes IRIs alone.
+   */
+  holdsResource(value: string): boolean {
+    const term = nn(value);
+    return this.store.getQuads(term, null, null, MODEL_GRAPH).length > 0
+      || this.store.getQuads(null, null, term, MODEL_GRAPH).length > 0;
+  }
   propertyStatements(iri: string, path: string, showContactDetails = true): string[] {
     const quads = this.store.getQuads(nn(iri), nn(path), null, MODEL_GRAPH);
     return snapshotOf(showContactDetails ? quads : withoutContactDetails(this, quads));
