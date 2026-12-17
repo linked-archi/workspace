@@ -1,20 +1,25 @@
 import type { ConceptChange, ModelDiff } from '@linked.archi/kernel/model-manager/model-diff.js';
 import { conceptName, endsText, shapeText, shownType, termLabel } from '@linked.archi/kernel/model-manager/model-diff-text.js';
-import { labelOf, typeClosure } from '@linked.archi/kernel/model-manager/model-queries.js';
+import { labelOf, modelNameOf, typeClosure } from '@linked.archi/kernel/model-manager/model-queries.js';
+import { conceptTypeAmong, IRI } from '@linked.archi/kernel/model-manager/vocabulary.js';
 import { propertyShapesForType } from '@linked.archi/kernel/property-shapes';
 import type { RdfStore } from '@linked.archi/kernel/rdf-engine/interfaces.js';
 import type { EditableModel } from './editor-session';
 
-/** Labels for model resources come from the compared versions. Only the pinned asset graphs
- * supply the vocabulary and SHACL field names, even if a different branch is currently open. */
-export function reviewPresenter(model: EditableModel, diff: ModelDiff) {
+/** Only the pinned asset graphs supply the vocabulary and SHACL field names, even if a different branch is open. */
+function reviewVocabulary(model: EditableModel) {
   const named = model.store.namedGraphStore();
   const unsupported = (): never => { throw new Error('Review vocabulary supports only reading asserted quads.'); };
   const assets: RdfStore = {
     getQuads: (s, p, o, g) => named.getQuads(s, p, o, g),
     addQuads: unsupported, removeQuads: unsupported, update: unsupported, query: unsupported,
   };
-  const typeName = (iri: string) => labelOf(assets, iri, model.locale);
+  return { assets, typeName: (iri: string) => labelOf(assets, iri, model.locale), ancestors: typeClosure(assets) };
+}
+
+/** Labels for model resources come from the compared versions. */
+export function reviewPresenter(model: EditableModel, diff: ModelDiff) {
+  const { assets, typeName, ancestors } = reviewVocabulary(model);
   const labelsByType = new Map<string, Map<string, string>>();
   function labelsFor(type: string) {
     let labels = labelsByType.get(type);
@@ -24,7 +29,6 @@ export function reviewPresenter(model: EditableModel, diff: ModelDiff) {
     }
     return labels;
   }
-  const ancestors = typeClosure(assets);
   return (change: ConceptChange) => {
     // A concept of several types (a type an extension adds beside the one it specializes) is named by the type the
     // kernel lists it with, the most specific of its kind's types, so a review names it as the inventory and the
@@ -68,5 +72,21 @@ export function reviewPresenter(model: EditableModel, diff: ModelDiff) {
         removed: change.shows.removed.map(iri => conceptName(diff, iri, words)),
       },
     };
+  };
+}
+
+/**
+ * Names a concept as a review names the concepts of its changes (Req 9.4, WD-74): by the name the compared versions
+ * give it, else by the type it is listed with. A concept the compared versions do not describe, and any concept of
+ * a review that has none, is named so from the open model. One that neither describes is not named: the review
+ * does not know it.
+ */
+export function reviewConceptNames(model: EditableModel, diff?: ModelDiff): (iri: string) => string | undefined {
+  const { typeName, ancestors } = reviewVocabulary(model);
+  const words = { typeName, propertyName: typeName, classesAbove: ancestors };
+  return iri => {
+    if (diff && Object.hasOwn(diff.about, iri)) return conceptName(diff, iri, words);
+    const type = conceptTypeAmong(model.propertyTerms(iri, IRI.rdfType).map(term => term.value), ancestors);
+    return modelNameOf(model.store, iri, model.locale) ?? (type ? typeName(type) : undefined);
   };
 }

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { toWorkspaceError, WorkspaceError } from '../errors';
-import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformGitStatus, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef } from '../sources/model-source';
+import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformFinding, PlatformGitStatus, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef } from '../sources/model-source';
 import { isPlatformAccessLost } from '../sources/platform-source';
 import { isMemberListStale, type MemberDirectory, type WorkspaceMembers } from '../sources/workspace-members';
 import {
@@ -21,7 +21,8 @@ import { readCapabilityReport } from '../model/capability-report';
 import { readDependencyMatrix } from '../model/dependency-matrix';
 import { readInterfaceFlow } from '../model/interface-flow';
 import { REPORT_ROW_LIMIT } from '../model/report-answer';
-import { isContactAddress, isContactField, withoutContactDetails } from '../model/contact-details';
+import { isContactFinding, mentionsContactAddress, withoutContactDetails } from '../model/contact-details';
+import { reviewConceptNames } from '../model/review-presentation';
 import {
   applyInventoryBulkEdit as applyBulkValues, archivedValue, inventoryBulkArchiveFields as commonBulkArchiveFields,
   inventoryBulkFields as commonBulkFields, inventoryBulkTagFields as commonBulkTagFields,
@@ -1904,9 +1905,36 @@ export const useSessionStore=defineStore('session',()=>{
   }
   function privateFinding(result: ValidationResult, showContactDetails: boolean) {
     const iri = result.focusNode.value;
-    const path = result.resultPath.value;
     return !showContactDetails && !!editor.value
-      && (isContactAddress(iri) || isContactAddress(labelOf(iri)) || (!!path && isContactField(editor.value, iri, path)));
+      && isContactFinding(editor.value, iri, labelOf(iri), result.resultPath.value);
+  }
+  /**
+   * The platform's findings on the review on screen, by what they say (Req 9.4, 10.3): each with its message, and
+   * the concept it is about where the review can name it, as it names its changes. A finding that would reveal a
+   * contact detail the host hides gives its severity alone (WD-42, WD-54), by the local findings' rule over the
+   * strings the platform sends, with the name the review shows. The open model may not hold what a finding is about
+   * (a blocked review's candidate is not sent), and a message can quote a name or a value, so its message is read too.
+   */
+  function platformFindings(showContactDetails: boolean) {
+    revision.value;
+    const model = editor.value;
+    const inspected = inspectedPlatformReview.value;
+    const findings: readonly unknown[] = Array.isArray(inspected?.review.findings) ? inspected.review.findings : [];
+    const names = model && findings.length ? reviewConceptNames(model, inspected?.comparison?.diff) : undefined;
+    // The platform's answer is read as text alone: a field of another kind counts as absent.
+    const text = (value: unknown) => typeof value === 'string' && value.trim() ? value : undefined;
+    return findings.map(item => {
+      const finding: PlatformFinding = typeof item === 'object' && item !== null ? item : {};
+      const severity = text(finding.severity);
+      const message = text(finding.message);
+      const focus = text(finding.focusNode) ?? '';
+      const path = text(finding.resultPath) ?? '';
+      const concept = focus ? names?.(focus) : undefined;
+      // Without the open model the rule cannot be applied, and every finding is held back.
+      const contact = !showContactDetails && (!model || isContactFinding(model, focus, concept ?? '', path)
+        || mentionsContactAddress(message ?? ''));
+      return contact ? { severity, contact } : { severity, message, concept, contact };
+    });
   }
   function questions(){revision.value;return editor.value?.questions()??[];}
   function reportBindings(question: ModelQuestion, settings: Readonly<Record<string, string>>) {
@@ -1962,7 +1990,7 @@ export const useSessionStore=defineStore('session',()=>{
     pinnedSet, revisionsToMoveTo, moving, submittable, moveToRevision, readMoveForms, revisionFormChanges,
     elementViews, elementSources, elementHeader, elementLifecycle, lifecycleRoadmapAvailable, lifecycleRoadmap,
     portfolioAxes, verticalPortfolioAxes, portfolio,
-    elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, privateFinding,
+    elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, privateFinding, platformFindings,
     prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
     elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
     hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canManageReviewPolicy,canSaveDirect,setReviewPolicy,submittedChange,

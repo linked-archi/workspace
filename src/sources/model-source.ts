@@ -178,6 +178,24 @@ export interface PlatformResolutionGroup {
   readonly source: readonly string[];
 }
 
+/**
+ * A finding of the platform's validation of a review's candidate, as the platform sends it: a SHACL result, or a
+ * term the pinned set does not define, which has no path or shape. Every field is optional (Req 9.4, 10.3).
+ */
+export interface PlatformFinding {
+  /** `Violation`, `Warning` or `Info`. */
+  readonly severity?: string;
+  readonly message?: string;
+  /** What the finding is about, as the validation gives it: a resource's IRI, a blank node's id or a literal. */
+  readonly focusNode?: string;
+  /** The IRI of the property it is about; a path of several steps comes as the id of the blank node writing it. */
+  readonly resultPath?: string;
+  /** The shape it comes from, as the validation names it: an inline shape by its blank node. */
+  readonly sourceShape?: string;
+  /** `'true'` for a finding that does not block publication, such as a SHACL-SPARQL rule's. */
+  readonly advisory?: string;
+}
+
 export interface PlatformReview {
   readonly id: string;
   readonly modelId: string;
@@ -190,7 +208,7 @@ export interface PlatformReview {
   readonly candidateSha256?: string;
   readonly message?: string;
   readonly conflicts?: readonly { kind: string; subject: string; graph: string; predicate?: string }[];
-  readonly findings?: readonly { severity?: string; message?: string }[];
+  readonly findings?: readonly PlatformFinding[];
   readonly resolution?: {
     readonly sourceBranchId: string;
     readonly sourceHeadVersion: string;

@@ -57,9 +57,10 @@ The element's `config` property (`WorkspaceConfig`):
 | `privacy` | `{ showContactDetails: boolean }` | `false` |
 
 Set `privacy.showContactDetails` to `true` to show recognized contact values on fact sheets. The default keeps
-them out of the subscription display, property forms, and fact-sheet and review RDF previews. Contact values
-are read-only. RDF saves and downloads preserve the source dataset. Apply access rules at the model source
-when the host needs to restrict access to that dataset.
+them out of the subscription display, property forms, and fact-sheet and review RDF previews, and shows a
+validation finding that would reveal one by its severity alone. Contact values are read-only. RDF saves and
+downloads preserve the source dataset. Apply access rules at the model source when the host needs to restrict
+access to that dataset.
 
 `features.export` controls the Inventory buttons for CSV and Excel. Each download contains the current result
 rows and visible columns, in their grid order. The same flag controls Reports downloads for CSV, SVG and PNG.

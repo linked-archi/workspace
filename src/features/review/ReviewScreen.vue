@@ -14,6 +14,8 @@ const hosted = computed(() => session.reviewComparison('platform', config.privac
 const findings = computed(() => session.validation?.results.map(result => ({
   result, contact: session.privateFinding(result, config.privacy.showContactDetails),
 })) ?? []);
+// The platform's findings by what they say; only one that would reveal a contact detail is held back (WD-42, WD-54).
+const hostedFindings = computed(() => session.platformFindings(config.privacy.showContactDetails));
 const reviewId = ref('');
 const proposalTitle = ref('');
 const openReviews = computed(() => session.reviewsOnBranch.filter(review => review.state !== 'published' && review.state !== 'stale'));
@@ -248,12 +250,16 @@ function stageResolution() {
           </li>
         </ul>
       </template>
-      <template v-if="session.platformReview.findings?.length">
+      <template v-if="hostedFindings.length">
         <h3>{{t('validation.title')}}</h3>
-        <ul>
-          <li v-for="(finding, index) in session.platformReview.findings" :key="index">
+        <ul class="law-review-findings">
+          <li v-for="(finding, index) in hostedFindings" :key="index">
             <strong>{{finding.severity || t('review.finding')}}</strong>
-            <template v-if="config.privacy.showContactDetails && finding.message"> · {{finding.message}}</template>
+            <template v-if="finding.contact"> · {{t('validation.contactPrivate')}}</template>
+            <template v-else>
+              <template v-if="finding.concept"> · {{finding.concept}}</template>
+              <template v-if="finding.message"> · {{finding.message}}</template>
+            </template>
           </li>
         </ul>
       </template>
