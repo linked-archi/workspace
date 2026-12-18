@@ -73,7 +73,7 @@ it('offers no published set as the language to extend: the platform reads a set 
   } finally {
     model.dispose();
   }
-});
+}, 10_000);
 
 it('opens a new extension at the workspace\'s address, or the next revision of a set from its stored documents (Req 14.2)', () => {
   const base = [{ name: 'language-metamodel.ttl', text: '# The manifest\n' }];

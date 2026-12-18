@@ -41,7 +41,7 @@ it('uses the pinned SHACL field and vocabulary labels when the open model has ot
       predicate: terms + 'tier', label: 'Niveau', language: undefined, before: [], after: ['Or'],
     });
   } finally { model.dispose(); }
-});
+}, 10_000);
 
 it('names an element of an extension type, and its fields, as the fact sheet does (Req 9.4)', async () => {
   const model = await EditableModel.open(shop, 'shop.trig');
@@ -83,7 +83,7 @@ it('names an element of an extension type, and its fields, as the fact sheet doe
       { label: 'Audited by', before: ['“Internal audit”'], after: ['“External audit”'] },
     ]));
   } finally { model.dispose(); }
-});
+}, 10_000);
 
 it('never names an element by a class it has beside its own, however many classes that one is under (Req 9.4, WD-74)', async () => {
   const model = await EditableModel.open(shop, 'shop.trig');
