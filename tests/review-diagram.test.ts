@@ -46,6 +46,8 @@ it('draws the recorded coordinates and names from each read-only snapshot with i
   }
 }, 10_000);
 
+// It opens three models, as the test above does: 4 to 5 seconds on CI, past Vitest's default limit at
+// times.
 it('reads catalog membership and identifies a view absent from the other version', async () => {
   const live = await EditableModel.open(shop, 'shop.trig');
   const opened: EditableModel[] = [];
@@ -66,7 +68,7 @@ it('reads catalog membership and identifies a view absent from the other version
     opened.forEach(model => model.dispose());
     live.dispose();
   }
-});
+}, 10_000);
 
 it('fits displaced and negatively positioned geometry to a common coordinate frame', () => {
   const before = { x: -180, y: 135, width: 160, height: 95 };
