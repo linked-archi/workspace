@@ -7,6 +7,10 @@ import type { PlatformSourceConfig } from '../config';
 import { digest, openLocal } from './local-source';
 import { INVITATION_ID, readMemberDirectory, graphRoles, type MemberDirectory, type WorkspaceMembers } from './workspace-members';
 import {
+  SERVICE_PRINCIPAL_ID, keyLifetimes, readIssuedKey, readServicePrincipalDirectory,
+  type KeyIssue, type ServicePrincipalDirectory, type WorkspaceServicePrincipals,
+} from './workspace-service-principals';
+import {
   SET_FILE_NAME, readPublishedSet, readPublishedSetList, readSetCheck, type MetamodelSetAccess, type MetamodelSets, type PublishedSet,
 } from './metamodel-sets';
 import { makePlatformAssetSource, readPinnedDocuments, type PinnedBundleReader } from './platform-assets';
@@ -152,6 +156,7 @@ export class PlatformModelSource implements ModelSource {
   private readonly tenantUrl: string;
   private policyAdvertised = false;
   private memberWorkspace?: string;
+  private servicePrincipalWorkspace?: string;
   private gitAccess?: { readonly deliver: boolean; readonly submit: boolean };
   private reportAccess?: SharedReportAccess;
   private setAccess?: MetamodelSetAccess;
@@ -192,7 +197,8 @@ export class PlatformModelSource implements ModelSource {
     let reviewSettings: WorkspaceReviewSettings | undefined;
     if (this.sessionUrl) {
       const access = await this.json<{ propose: boolean; publish: boolean; reviewPolicy?: ReviewPolicy;
-        workspaceId?: string; manageReviewPolicy?: boolean; manageMembers?: boolean; directSave?: boolean;
+        workspaceId?: string; manageReviewPolicy?: boolean; manageMembers?: boolean; manageServicePrincipals?: boolean;
+        directSave?: boolean;
         git?: { deliver: boolean; submit: boolean }; reportDefinitions?: { add: boolean; manage: boolean };
         assetBundles?: { publish: boolean; adopt?: boolean } }>('/editing-access');
       const shared = access?.reportDefinitions;
@@ -218,6 +224,9 @@ export class PlatformModelSource implements ModelSource {
       publish = publish && access.publish;
       this.memberWorkspace = access.manageMembers === true && this.config.access === undefined
         ? opaqueId(access.workspaceId ?? '') : undefined;
+      // As for members: a platform without service principals says nothing, and a host limit offers none (WD-84).
+      this.servicePrincipalWorkspace = access.manageServicePrincipals === true && this.config.access === undefined
+        ? opaqueId(access.workspaceId ?? '') : undefined;
       if (access.reviewPolicy !== undefined) {
         if (!POLICIES.includes(access.reviewPolicy) || typeof access.workspaceId !== 'string' ||
             typeof access.directSave !== 'boolean' || typeof access.manageReviewPolicy !== 'boolean')
@@ -230,7 +239,9 @@ export class PlatformModelSource implements ModelSource {
     }
     return {
       write: propose ? 'propose' : 'none', publish,
-      administer: administer || !!this.memberWorkspace, ...(this.memberWorkspace ? { manageMembers: true } : {}), ...(reviewSettings ? { reviewSettings } : {}),
+      administer: administer || !!this.memberWorkspace || !!this.servicePrincipalWorkspace,
+      ...(this.memberWorkspace ? { manageMembers: true } : {}),
+      ...(this.servicePrincipalWorkspace ? { manageServicePrincipals: true } : {}), ...(reviewSettings ? { reviewSettings } : {}),
       ...(this.reportAccess ? { sharedReports: this.reportAccess } : {}),
       ...(this.setAccess ? { metamodelSets: this.setAccess } : {}), history: false, comments: false, todos: false, resources: false, serverQuery: false, live: false,
     };
@@ -333,6 +344,54 @@ export class PlatformModelSource implements ModelSource {
         if (!INVITATION_ID.test(id)) throw new Error('The platform identifier is invalid.');
         return mutate('DELETE', revision, url('invitations', id));
       },
+    };
+  }
+
+  /**
+   * The workspace's service principals and their keys (Req 14.8, WD-84), named from the latest editing access as the
+   * members are (WD-69). A key is in the answer that issues it and nowhere else: it is checked against the list it
+   * comes with and handed to the caller, never kept here (Req 16.2).
+   */
+  private servicePrincipals(signal: AbortSignal): WorkspaceServicePrincipals {
+    const url = (...path: string[]) => {
+      if (!this.servicePrincipalWorkspace) throw new Error('This account does not manage the service principals of this workspace.');
+      return [`${this.tenantUrl}/workspaces/${opaqueId(this.servicePrincipalWorkspace)}/service-principals`, ...path].join('/');
+    };
+    const id = (value: string) => {
+      if (!SERVICE_PRINCIPAL_ID.test(value)) throw new Error('The platform identifier is invalid.');
+      return value;
+    };
+    const lifetime = (days: number) => {
+      if (!(keyLifetimes as readonly number[]).includes(days)) throw new Error('A key lasts 30, 90 or 365 days.');
+      return days;
+    };
+    const send = async (method: 'POST' | 'PUT' | 'DELETE', revision: string, target: string, body?: unknown) => {
+      if (!SHA.test(revision)) throw new Error('Invalid service principal list revision.');
+      return (await this.authenticatedRequest(target, method, body, signal, revision)).json();
+    };
+    const mutate = async (method: 'PUT' | 'DELETE', revision: string, target: string, body?: unknown) =>
+      readServicePrincipalDirectory(await send(method, revision, target, body));
+    const issue = async (revision: string, target: string, body: unknown, servicePrincipalId?: string): Promise<KeyIssue> => {
+      const { created, ...listed } = await send('POST', revision, target, body) as ServicePrincipalDirectory &
+        { created?: { servicePrincipalId?: unknown; keyId?: unknown; key?: unknown; expiresAt?: unknown } };
+      const directory = readServicePrincipalDirectory(listed);
+      return { directory, key: readIssuedKey(directory, servicePrincipalId, created) };
+    };
+    return {
+      list: async () => readServicePrincipalDirectory(await (await this.authenticatedRequest(url(), 'GET', undefined, signal)).json()),
+      // Async throughout, so that a refused argument rejects like a refused request.
+      create: async (revision, settings, lifetimeDays) => {
+        const issued = await issue(revision, url(), { ...settings, keyLifetimeDays: lifetime(lifetimeDays) });
+        // The key is shown under the name asked for: it must belong to the service principal just made.
+        if (issued.directory.servicePrincipals.find(item => item.id === issued.key.servicePrincipalId)?.name !== settings.name)
+          throw new Error('The platform returned an invalid key.');
+        return issued;
+      },
+      update: async (revision, principal, settings) => mutate('PUT', revision, url(id(principal)), settings),
+      remove: async (revision, principal) => mutate('DELETE', revision, url(id(principal))),
+      issueKey: async (revision, principal, lifetimeDays) =>
+        issue(revision, url(id(principal), 'keys'), { lifetimeDays: lifetime(lifetimeDays) }, principal),
+      revokeKey: async (revision, principal, key) => mutate('DELETE', revision, url(id(principal), 'keys', id(key))),
     };
   }
 
@@ -625,6 +684,7 @@ export class PlatformModelSource implements ModelSource {
               : SHA.test(manifest.assetBundle.id) ? { moveToRevision: (set: PublishedSet) => this.openVersion(ref, undefined, set) } : {}
             : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { members: this.members(signal) } : {}),
+          ...(this.sessionUrl && this.config.access === undefined ? { servicePrincipals: this.servicePrincipals(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined && !scoped ? { sharedReports: this.sharedReports(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { metamodelSets: this.metamodelSets(signal) } : {}),
           ...(scoped ? { visibleGraphRoles: Object.freeze(manifest.graphs.map(graph => graph.role)) } : {}),

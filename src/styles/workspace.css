@@ -213,29 +213,31 @@
 .law-table td code {font-size:11px;overflow-wrap:anywhere;}
 .law-table a,.law-relations a {color:var(--law-link);font-weight:500;}
 .law-table tbody tr:hover {background:var(--law-accent-soft);}
-.law-members .law-table th[scope="row"],.law-sets .law-table th[scope="row"] {background:none;font-size:inherit;color:inherit;font-weight:500;vertical-align:top;}
-.law-members .law-table td,.law-sets .law-table td {vertical-align:top;}
+.law-members .law-table th[scope="row"],.law-service-principals .law-table th[scope="row"],.law-sets .law-table th[scope="row"] {background:none;font-size:inherit;color:inherit;font-weight:500;vertical-align:top;}
+.law-members .law-table td,.law-service-principals .law-table td,.law-sets .law-table td {vertical-align:top;}
 .law-members-self {margin-inline-start:6px;font-weight:400;}
 .law-members td .law-actions {flex-wrap:nowrap;}
 .law-git dl {display:grid;grid-template-columns:max-content 1fr;gap:8px 16px;margin:0;}
 .law-git dt {font-weight:600;}
 .law-git dd {margin:0;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere;}
 .law-members-issuer {display:block;font-size:11px;font-weight:400;overflow-wrap:anywhere;}
-.law-members-email {display:block;overflow-wrap:anywhere;}
-.law-members-link {padding:12px 16px;border:1px solid var(--law-border);border-radius:var(--law-radius);background:var(--law-surface-soft);}
-.law-members-link h3 {font-size:14px;margin:0;}
-.law-members-link input {width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:12px;}
+.law-members-email,.law-service-principals-name {display:block;overflow-wrap:anywhere;}
+.law-service-principals-created {display:block;font-size:11px;font-weight:400;}
+.law-members-link,.law-service-principals-key {padding:12px 16px;border:1px solid var(--law-border);border-radius:var(--law-radius);background:var(--law-surface-soft);}
+.law-members-link h3,.law-service-principals-key h3 {font-size:14px;margin:0;}
+.law-members-link input,.law-service-principals-key input {width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:12px;}
 .law-members > h3 {font-size:14px;margin:0;}
-.law-members-models {margin:0;padding:0;list-style:none;}
-.law-members-models li + li {margin-block-start:6px;}
-.law-members-form {border-top:1px solid var(--law-border);padding-block-start:16px;}
-.law-members-form h3 {font-size:14px;margin:0;}
-.law-members-form > label {max-width:36rem;}
-.law-members-grant {min-width:0;margin:0;padding:12px 16px;border:1px solid var(--law-border);border-radius:var(--law-radius);}
-.law-members-grant legend {padding-inline:6px;font-weight:600;}
-.law-members-model + .law-members-model {margin-block-start:12px;}
-.law-members-model > label {max-width:24rem;}
-.law-members-effect {margin:6px 0 0;}
+.law-members-models,.law-service-principals-models,.law-service-principals-keys {margin:0;padding:0;list-style:none;}
+.law-members-models li + li,.law-service-principals-models li + li,.law-service-principals-keys li + li {margin-block-start:6px;}
+.law-service-principals-keys li {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;}
+.law-members-form,.law-service-principals-form {border-top:1px solid var(--law-border);padding-block-start:16px;}
+.law-members-form h3,.law-service-principals-form h3 {font-size:14px;margin:0;}
+.law-members-form > label,.law-service-principals-form > label {max-width:36rem;}
+.law-members-grant,.law-service-principals-grant {min-width:0;margin:0;padding:12px 16px;border:1px solid var(--law-border);border-radius:var(--law-radius);}
+.law-members-grant legend,.law-service-principals-grant legend {padding-inline:6px;font-weight:600;}
+.law-members-model + .law-members-model,.law-service-principals-model + .law-service-principals-model {margin-block-start:12px;}
+.law-members-model > label,.law-service-principals-model > label {max-width:24rem;}
+.law-members-effect,.law-service-principals-effect {margin:6px 0 0;}
 .law-sets-names {margin:0;padding:0;list-style:none;}
 .law-sets-names li + li {margin-block-start:6px;}
 .law-sets-pinned {display:inline-block;margin-block-start:6px;padding:1px 8px;border:1px solid var(--law-accent);border-radius:var(--law-radius);font-size:11px;font-weight:600;}

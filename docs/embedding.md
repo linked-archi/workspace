@@ -182,6 +182,19 @@ screen, so a list changed by someone else is reloaded and not overwritten. The w
 account's access again when Review opens and when reviews or the version are refreshed, so an account
 given administration while its page is open gets the section then, without a reload.
 
+A workspace administrator also manages **Administration → Service principals**: the programs that call the
+platform's API with a key of the workspace instead of a person's sign-in. Each has a name, a role (viewer,
+analyst or editor) and its access to each model: none, read, or read and change. A service principal reads
+no model it has not been granted, also one that every member reads, and an editor's key proposes changes for
+review and never publishes them. A key is issued with its service principal, or later with **New key**, for
+30, 90 or 365 days. It is shown once, to copy: the platform keeps its SHA-256 and its last four characters,
+and the workspace keeps it in no store and drops it on **Done**, on another form or when the section is left.
+The list shows each key by those characters, with its expiry and its last use. A service principal has at
+most two keys in force, so a program can move to a new key before the old one is revoked, and removing it
+revokes its keys. The section appears when the platform's editing access reports `manageServicePrincipals`
+and the host sets no `access` limit. As for members, each change carries the revision of the list on
+screen, and the account's access is read again at the same times.
+
 A workspace administrator also sees **Administration → Metamodel sets**: the metamodel sets the workspace
 published on the platform, each with its metamodels, its address, its revision at that address and the
 time it was published, and a mark on the set the open version uses. Where the platform lets the account publish, the administrator
@@ -379,6 +392,10 @@ workspace offers:
   hosted workspace's members. The capability decides: the API may be present without it, and is used only
   while `capabilities()` reports it. Invitations are offered when the member list has an `invitations`
   array;
+- with `manageServicePrincipals: true` and a `servicePrincipals` API on the open model's `platform`,
+  Administration manages the hosted workspace's service principals and their keys
+  (`src/sources/workspace-service-principals.ts`). As for members, the capability decides. Creating a
+  service principal and issuing a key answer the list and the key, which is shown once and not kept;
 - with `createBranch` on the open model's `platform`, the bar offers **New branch**, and with `git` there,
   Review offers the Git controls its `canDeliver` and `canSubmit` allow;
 - with `metamodelSets` among the capabilities and a `metamodelSets` API on the open model's `platform`,
