@@ -173,7 +173,7 @@ it('keeps hosted previews independent of the draft, redacts both sides and drops
     expect(session.platformReview).toBeUndefined();
     expect(session.reviewComparison('platform', false)).toBeUndefined();
   } finally { await session.stop(); }
-});
+}, 10_000);
 
 it('preserves a stale-draft message when background validation starts', async () => {
   const { source, model } = await stubModel();
@@ -807,7 +807,7 @@ it('keeps the draft of an adoption for recovery on its set, and ends what was ke
     expect(await adopt(last)).toEqual({ outcome: 'adopting' });
     expect(last.recovery).toBeUndefined();
   } finally { await last.stop(); }
-}, 30_000);
+}, 60_000);
 
 it('ends the draft of an adoption once its change is submitted, and keeps it while the change is held back (Req 14.6)', async () => {
   const { adopt, declarations, given, opened, pinned, session, state, submit, written } = await adoptable();

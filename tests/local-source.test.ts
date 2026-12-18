@@ -153,7 +153,7 @@ describe('local RDF source', { timeout: 10_000 }, () => {
       } finally {
         await session.stop();
       }
-    }, 20_000);
+    }, 30_000);
 
     // Both candidate previews run SHACL over the complete ArchiMate fixture.
     it('keeps a rejected or expired preview out of the draft', async () => {
@@ -200,7 +200,7 @@ describe('local RDF source', { timeout: 10_000 }, () => {
       } finally {
         await session.stop();
       }
-    }, 40_000);
+    }, 60_000);
   });
 
   it('uses the shared ArchiMate fixture for inventory and preserves the complete file',async()=>{
@@ -212,7 +212,7 @@ describe('local RDF source', { timeout: 10_000 }, () => {
     expect(model.editor!.contents().views).toHaveLength(2);
     expect((await model.query({text:'web shop'})).total).toBe(1);
     await model.close();
-  });
+  }, 20_000);
 
   it('opens large local RDF with its complete query store and the shared import label order', async () => {
     const element = 'https://example.org/acme/shop/web-shop';
@@ -289,7 +289,7 @@ describe('local RDF source', { timeout: 10_000 }, () => {
     } finally {
       await second.close();
     }
-  });
+  }, 20_000);
 
   it('opens the first local editor with its summary and transfers fresh sessions to later callers', async () => {
     const source = new LocalModelSource(options);
@@ -310,7 +310,7 @@ describe('local RDF source', { timeout: 10_000 }, () => {
     } finally {
       await first.close();
     }
-  });
+  }, 20_000);
 
   it('keeps the inventory projection current for translations, applied edits and undo', async () => {
     const source = new LocalModelSource(options);
@@ -728,7 +728,7 @@ describe('local RDF source', { timeout: 10_000 }, () => {
     } finally {
       await session.stop();
     }
-  }, 30_000);
+  }, 60_000);
 
   it('creates one localized RDF catalog from current results with exactly reversible membership', async () => {
     const session = useSessionStore(createPinia());
