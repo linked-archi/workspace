@@ -40,6 +40,12 @@ administrator sees each member's role, access to each model, verified e-mail add
 administrator invites an address or adds an account, changes a role or the access to a model (none, read, or
 read and change), and removes a member. An invitation's link is shown once, to copy and send; pending
 invitations can be revoked. A change applies to the member's next request. Under **Administration →
+Service principals**, the administrator gives a program its own key to the platform's API for the
+workspace: a service principal has a name, a role (viewer, analyst or editor) and access to each model,
+none until granted. A program with an editor's key proposes changes for review and never publishes them.
+A key lasts 30, 90 or 365 days and is shown once, to copy; the list shows each key's last four characters,
+its expiry and its last use. Two keys can be in force at once, to move a program to a new key, and a key
+or a whole service principal can be revoked. Under **Administration →
 Metamodel sets**, the administrator sees the metamodel sets the workspace published on the platform and
 publishes a generated one: the Turtle files of one metamodel in one version, shown with the address each
 document is answered at before they are sent. Anyone who has a document's address can read it there, which

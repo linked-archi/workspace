@@ -5,6 +5,9 @@ import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities
 import { isPlatformAccessLost } from '../sources/platform-source';
 import { isMemberListStale, type MemberDirectory, type WorkspaceMembers } from '../sources/workspace-members';
 import {
+  isServicePrincipalListStale, type ServicePrincipalDirectory, type WorkspaceServicePrincipals,
+} from '../sources/workspace-service-principals';
+import {
   canRemoveSharedReport, sharedReportRefusal, type NewSharedReport, type SharedReportList, type SharedReportOutcome, type SharedReports,
 } from '../sources/shared-reports';
 import {
@@ -100,6 +103,12 @@ export const useSessionStore=defineStore('session',()=>{
   const memberStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const memberError = ref('');
   let memberRequest = 0;
+  // The hosted workspace's service principals (Req 14.8). The list is the platform's, and a key it issues is the
+  // caller's to show: neither is kept here or between sessions (Req 16.2).
+  const servicePrincipalDirectory = shallowRef<ServicePrincipalDirectory>();
+  const servicePrincipalStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const servicePrincipalError = ref('');
+  let servicePrincipalRequest = 0;
   // The hosted model's shared report definitions (Req 12.15). The list is the platform's; nothing of it is kept here.
   const sharedReports = shallowRef<SharedReportList>();
   const sharedReportStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
@@ -166,6 +175,8 @@ export const useSessionStore=defineStore('session',()=>{
   const git = computed(() => scoped.value ? undefined : openModel.value?.platform?.git);
   const canManageMembers = computed(() => capabilities.value?.manageMembers === true && !scoped.value &&
     !!openModel.value?.platform?.members);
+  const canManageServicePrincipals = computed(() => capabilities.value?.manageServicePrincipals === true && !scoped.value &&
+    !!openModel.value?.platform?.servicePrincipals);
   const canSaveDirect = computed(() => canWrite.value && reviewSettings.value?.directSave === true);
   const inspectedPlatformReview = shallowRef<{
     review: PlatformReview;
@@ -1167,6 +1178,10 @@ export const useSessionStore=defineStore('session',()=>{
     memberDirectory.value = undefined;
     memberStatus.value = 'idle';
     memberError.value = '';
+    servicePrincipalRequest++;
+    servicePrincipalDirectory.value = undefined;
+    servicePrincipalStatus.value = 'idle';
+    servicePrincipalError.value = '';
     sharedReportRequest++;
     sharedReports.value = undefined;
     sharedReportStatus.value = 'idle';
@@ -1212,7 +1227,7 @@ export const useSessionStore=defineStore('session',()=>{
   async function refreshReviewSettings() {
     const model = openModel.value;
     if (!model?.platform || !source || (!reviewSettings.value && !capabilities.value?.manageMembers &&
-        !capabilities.value?.sharedReports && !capabilities.value?.metamodelSets)) return;
+        !capabilities.value?.manageServicePrincipals && !capabilities.value?.sharedReports && !capabilities.value?.metamodelSets)) return;
     const request = ++settingsRequest;
     const offered = await source.capabilities();
     if (!stopped && model === openModel.value && request === settingsRequest) capabilities.value = offered;
@@ -1272,6 +1287,54 @@ export const useSessionStore=defineStore('session',()=>{
       } catch (error) {
         // Someone else changed the list: show theirs beside the refusal.
         if (isMemberListStale(error)) await loadMembers();
+        throw error;
+      }
+    });
+    return accepted;
+  }
+  async function loadServicePrincipals() {
+    const model = openModel.value;
+    const principals = model?.platform?.servicePrincipals;
+    const request = ++servicePrincipalRequest;
+    if (!principals || !canManageServicePrincipals.value) return;
+    const current = () => !stopped && model === openModel.value && request === servicePrincipalRequest;
+    servicePrincipalStatus.value = 'loading';
+    servicePrincipalError.value = '';
+    try {
+      const directory = await principals.list();
+      if (!current()) return;
+      servicePrincipalDirectory.value = directory;
+      servicePrincipalStatus.value = 'ready';
+    } catch (error) {
+      if (!current()) return;
+      servicePrincipalDirectory.value = undefined;
+      servicePrincipalStatus.value = 'error';
+      servicePrincipalError.value = error instanceof Error ? error.message : String(error);
+      // The account's own role may be what changed.
+      await refreshReviewSettings().catch(() => undefined);
+    }
+  }
+  /**
+   * Apply one change against the list on screen (Req 14.8). Resolves to whether the platform accepted it. A key the
+   * change issues stays with the caller, which shows it once.
+   */
+  async function changeServicePrincipals(
+    change: (principals: WorkspaceServicePrincipals, revision: string) => Promise<ServicePrincipalDirectory>): Promise<boolean> {
+    const model = openModel.value;
+    const principals = model?.platform?.servicePrincipals;
+    const shown = servicePrincipalDirectory.value;
+    if (!principals || !shown || !canManageServicePrincipals.value || busy.value) return false;
+    let accepted = false;
+    await act(async () => {
+      try {
+        const directory = await change(principals, shown.revision);
+        accepted = true;
+        if (model !== openModel.value) return;
+        servicePrincipalRequest++;
+        servicePrincipalDirectory.value = directory;
+      } catch (error) {
+        // Someone else changed the list: show theirs beside the refusal, never overwrite it.
+        if (isServicePrincipalListStale(error)) await loadServicePrincipals();
         throw error;
       }
     });
@@ -2003,7 +2066,9 @@ export const useSessionStore=defineStore('session',()=>{
     platformFindings, prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
     elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
     hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canManageReviewPolicy,canSaveDirect,setReviewPolicy,submittedChange,
-    canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
+    canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,
+    canManageServicePrincipals,servicePrincipalDirectory,servicePrincipalStatus,servicePrincipalError,loadServicePrincipals,
+    changeServicePrincipals,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
     canResolveHostedMerge,platformResolutionOptions,resolveHostedMerge,
     start,stop,fail,whenStarted:()=>started,act,importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
 });

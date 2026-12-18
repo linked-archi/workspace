@@ -1,4 +1,5 @@
 import type { WorkspaceMembers } from './workspace-members';
+import type { WorkspaceServicePrincipals } from './workspace-service-principals';
 import type { SharedReportAccess, SharedReports } from './shared-reports';
 import type { MetamodelSetAccess, MetamodelSets, PublishedSet } from './metamodel-sets';
 import type { EditableModel } from '../model/editor-session';
@@ -54,6 +55,8 @@ export interface SourceCapabilities {
   readonly administer: boolean;
   /** May this user read and change the hosted workspace's members and their model access (Req 14.4). */
   readonly manageMembers?: boolean;
+  /** May this user read and change the hosted workspace's service principals and their keys (Req 14.8). */
+  readonly manageServicePrincipals?: boolean;
   /** Present when this user reads the hosted model's shared report definitions: what else it may do (Req 12.15). */
   readonly sharedReports?: SharedReportAccess;
   /** Present when the hosted workspace lists the metamodel sets it published: what else this user may do (Req 14.5). */
@@ -275,6 +278,8 @@ export interface PlatformBranchSession {
   readonly branch: PlatformBranch;
   /** Present when the signed-in member manages the workspace's members (Req 14.4). */
   readonly members?: WorkspaceMembers;
+  /** Present when the signed-in member manages the workspace's service principals (Req 14.8). */
+  readonly servicePrincipals?: WorkspaceServicePrincipals;
   /** The model's shared report definitions, where the platform keeps them and the session reads the whole model (Req 12.15). */
   readonly sharedReports?: SharedReports;
   /** The metamodel sets the model's workspace published, where the platform keeps them (Req 14.5). */

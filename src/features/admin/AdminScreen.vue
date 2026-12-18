@@ -5,6 +5,7 @@ import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
 import MembersPanel from './MembersPanel.vue';
 import MetamodelSetsPanel from './MetamodelSetsPanel.vue';
+import ServicePrincipalsPanel from './ServicePrincipalsPanel.vue';
 
 const session = useSessionStore();
 const { t } = useWorkspace();
@@ -32,6 +33,7 @@ watch(() => session.reviewSettings?.policy, policy => { selectedPolicy.value = p
       </form>
     </section>
     <MembersPanel v-if="session.canManageMembers" />
+    <ServicePrincipalsPanel v-if="session.canManageServicePrincipals" />
     <MetamodelSetsPanel v-if="session.listsMetamodelSets" />
     <p class="law-lede">{{ t('admin.lede.loaded') }}</p>
     <p v-if="!session.metamodelInventory.length">{{ t('admin.none') }}</p>

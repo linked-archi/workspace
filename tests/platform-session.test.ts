@@ -649,6 +649,110 @@ describe('branch review directory and policy', () => {
     expect(invitationLinkBase(new URL('https://host.example.test/platform/editing/'))).toBeUndefined();
   });
 
+  it('reads and changes service principals against the list revision, and shows a key only as the list holds it (Req 14.8)', async () => {
+    const { source, fetcher, access } = prepare();
+    Object.assign(access, settings, { manageServicePrincipals: true });
+    const path = API + '/tenants/team/workspaces/architecture/service-principals';
+    const principal = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    const keyId = '1f8fad5b-d9cb-469f-a165-70867728950e';
+    const key = 'lask_' + 'K'.repeat(39) + 'AbCd';
+    const all = ['model', 'semantic', 'views', 'provenance'] as const;
+    const settingsOf = { name: 'Nightly import', role: 'editor' as const, grants: [{ modelId: 'shop', readRoles: [...all], writeRoles: [...all] }] };
+    const listedKey = {
+      id: keyId, hint: 'lask_\u2026AbCd', createdAt: '2026-12-18T10:00:00Z', createdBy: 'oidc-' + '1'.repeat(64), expiresAt: '2027-03-18T10:00:00Z',
+    };
+    const listed = (revision: string) => ({
+      revision: revision.repeat(64), models: [{ id: 'shop', editingEnabled: true, requireGraphGrants: true }],
+      servicePrincipals: [{ id: principal, ...settingsOf, actorId: 'svc-' + '2'.repeat(64), createdAt: '2026-12-18T10:00:00Z',
+        createdBy: 'oidc-' + '1'.repeat(64), keys: [listedKey] }],
+    });
+    const issued = { servicePrincipalId: principal, keyId, key, expiresAt: listedKey.expiresAt };
+    let created: unknown = issued;
+    let refuse = 0;
+    const previous = fetcher.getMockImplementation()!;
+    const requests: { path: string; request: RequestInit }[] = [];
+    fetcher.mockImplementation(async (url, request) => {
+      const at = new URL(url).pathname;
+      if (!at.startsWith(path)) return previous(url, request);
+      requests.push({ path: at, request });
+      if (refuse) return Response.json({ code: 'service_principals_changed', message: 'The service principals changed.' }, { status: refuse });
+      if (request.method === 'POST') return Response.json({ ...listed('b'), created }, { status: 201 });
+      return Response.json(listed(request.method === 'GET' ? 'a' : 'c'));
+    });
+    const adapter = source();
+    expect(await adapter.capabilities()).toMatchObject({ administer: true, manageServicePrincipals: true });
+    // A host that limits the session to reading or proposing does not offer them.
+    expect((await source({ access: 'propose' }).capabilities()).manageServicePrincipals).toBeUndefined();
+    const opened = await adapter.open(modelRef);
+    try {
+      const principals = opened.platform!.servicePrincipals!;
+      const shown = await principals.list();
+      expect(shown.revision).toBe('a'.repeat(64));
+      const made = await principals.create(shown.revision, settingsOf, 90);
+      expect(made.key).toEqual(issued);
+      expect(made.directory).not.toHaveProperty('created');
+      expect((await principals.issueKey(shown.revision, principal, 30)).key).toEqual(issued);
+      await principals.update(shown.revision, principal, settingsOf);
+      await principals.revokeKey(shown.revision, principal, keyId);
+      await principals.remove(shown.revision, principal);
+      const [read, create, issue, update, revoke, remove] = requests;
+      expect(read!.request.method).toBe('GET');
+      expect(new Headers(read!.request.headers).has('X-Test-CSRF')).toBe(false);
+      expect([create, issue, update, revoke, remove].map(sent => [sent!.request.method, sent!.path])).toEqual([
+        ['POST', path], ['POST', `${path}/${principal}/keys`], ['PUT', `${path}/${principal}`],
+        ['DELETE', `${path}/${principal}/keys/${keyId}`], ['DELETE', `${path}/${principal}`],
+      ]);
+      for (const sent of [create, issue, update, revoke, remove]) {
+        const headers = new Headers(sent!.request.headers);
+        expect(headers.get('If-Match')).toBe(`"${'a'.repeat(64)}"`);
+        expect(headers.get('X-Test-CSRF')).toMatch(/^token-/);
+        expect(headers.has('Authorization')).toBe(false);
+        expect(sent!.request).toMatchObject({ mode: 'same-origin', credentials: 'same-origin' });
+      }
+      expect(JSON.parse(String(create!.request.body))).toEqual({ ...settingsOf, keyLifetimeDays: 90 });
+      expect(JSON.parse(String(issue!.request.body))).toEqual({ lifetimeDays: 30 });
+      expect(JSON.parse(String(update!.request.body))).toEqual(settingsOf);
+      expect([revoke!.request.body, remove!.request.body]).toEqual([undefined, undefined]);
+      // Arguments are checked before any request.
+      const sent = requests.length;
+      await expect(principals.remove('stale', principal)).rejects.toThrow('revision');
+      await expect(principals.remove(shown.revision, '../members')).rejects.toThrow('identifier');
+      await expect(principals.revokeKey(shown.revision, principal, '../keys')).rejects.toThrow('identifier');
+      await expect(principals.issueKey(shown.revision, principal, 7 as never)).rejects.toThrow('30, 90 or 365');
+      expect(requests).toHaveLength(sent);
+      // A key is shown only as the list after its change holds it: its service principal, its expiry, its last characters.
+      for (const invalid of [undefined, { ...issued, key: 'lask_short' }, { ...issued, key: 'lask_' + 'K'.repeat(39) + 'WxYz' },
+        { ...issued, keyId: '2f8fad5b-d9cb-469f-a165-70867728950e' }, { ...issued, expiresAt: '2027-01-01T00:00:00Z' }]) {
+        created = invalid;
+        await expect(principals.issueKey(shown.revision, principal, 90)).rejects.toThrow('invalid key');
+      }
+      created = issued;
+      await expect(principals.issueKey(shown.revision, '3f8fad5b-d9cb-469f-a165-70867728950e', 90)).rejects.toThrow('invalid key');
+      await expect(principals.create(shown.revision, { ...settingsOf, name: 'Another program' }, 90)).rejects.toThrow('invalid key');
+      refuse = 412;
+      await expect(principals.remove(shown.revision, principal)).rejects.toMatchObject({ status: 412 });
+    } finally { await opened.close(); }
+    // Without the capability the API refuses before any request; once the access says so, the open model serves it.
+    refuse = 0;
+    Object.assign(access, { manageServicePrincipals: false });
+    const later = source();
+    expect((await later.capabilities()).manageServicePrincipals).toBeUndefined();
+    const other = await later.open(modelRef);
+    try {
+      const sent = requests.length;
+      await expect(other.platform!.servicePrincipals!.list()).rejects.toThrow('does not manage the service principals');
+      expect(requests).toHaveLength(sent);
+      Object.assign(access, { manageServicePrincipals: true });
+      expect(await later.capabilities()).toMatchObject({ administer: true, manageServicePrincipals: true });
+      await expect(other.platform!.servicePrincipals!.list()).resolves.toMatchObject({ revision: 'a'.repeat(64) });
+    } finally { await other.close(); }
+    // A host that limits the element's access, and a bearer host, get no service principal API at all.
+    for (const limit of [{ access: 'propose' as const }, { authentication: 'bearer' as const }]) {
+      const limited = await source(limit).open(modelRef);
+      try { expect(limited.platform!.servicePrincipals).toBeUndefined(); } finally { await limited.close(); }
+    }
+  });
+
   it('creates a branch at the open version and drives the Git binding of the open branch (Req 9.10)', async () => {
     const { source, fetcher, access } = prepare();
     const commit = 'c'.repeat(40);
