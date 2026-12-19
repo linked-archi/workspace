@@ -18,7 +18,7 @@ export const LaWorkspace = defineComponent({
     locale: { type: String, default: undefined },
   },
   emits: ['ready', 'navigate', 'select', 'dirty', 'change-submitted', 'error'],
-  setup(props, { emit }) {
+  setup(props, { emit, slots }) {
     defineLaWorkspace();
     const element = shallowRef<LaWorkspaceElement | null>(null);
     const pushConfig = () => {
@@ -40,7 +40,8 @@ export const LaWorkspace = defineComponent({
       onLaDirty: relay('dirty'),
       onLaChangeSubmitted: relay('change-submitted'),
       onLaError: relay('error'),
-    });
+      // Children go into the element, so a Vue host fills its own screens with `slot="screen-<id>"` (Req 4.5).
+    }, slots.default?.());
   },
 });
 

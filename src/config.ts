@@ -37,6 +37,23 @@ export interface PlatformSourceConfig {
 export type FeatureName = 'reports' | 'diagrams' | 'admin' | 'import' | 'export';
 const FEATURES: readonly FeatureName[] = ['reports', 'diagrams', 'admin', 'import', 'export'];
 
+/** The name and mark the top bar shows in place of Linked.Archi's (Req 1.10, WD-85). */
+export interface WorkspaceBranding {
+  /** In place of "Linked.Archi", in the bar and above Home's title. */
+  readonly name?: string;
+  /** The lighter word after the name. Given a name and no product, the bar shows none. */
+  readonly product?: string;
+  /** The address of an image shown before the name, resolved against the page. */
+  readonly mark?: string;
+}
+
+/** A screen of the host's own: an entry in the bar, and the slot `screen-<id>` (Req 4.5, WD-85). */
+export interface WorkspaceScreen {
+  /** Lower-case letters, digits and hyphens, starting with a letter: its route is `/x/<id>`. */
+  readonly id: string;
+  readonly label: string;
+}
+
 /** What a host gives the workspace, as the element's `config` property (Req 1.3, design: Host contract). */
 export interface WorkspaceConfig {
   readonly source?: SourceConfig;
@@ -51,6 +68,8 @@ export interface WorkspaceConfig {
   readonly locale?: string;
   readonly features?: Readonly<Partial<Record<FeatureName, boolean>>>;
   readonly privacy?: { readonly showContactDetails: boolean };
+  readonly branding?: WorkspaceBranding;
+  readonly screens?: readonly WorkspaceScreen[];
 }
 
 /** The element's attributes, which take precedence over the same settings in `config`. */
@@ -71,6 +90,8 @@ export interface ResolvedConfig {
   readonly locale: string;
   readonly features: Readonly<Record<FeatureName, boolean>>;
   readonly privacy: { readonly showContactDetails: boolean };
+  readonly branding: WorkspaceBranding;
+  readonly screens: readonly WorkspaceScreen[];
   readonly model?: string;
   readonly version?: string;
 }
@@ -101,6 +122,63 @@ function resolveRouting(fromConfig: RoutingConfig | undefined, attributes: Eleme
   return routing;
 }
 
+const SCREEN_ID = /^[a-z][a-z0-9-]{0,39}$/;
+const MARK_PROTOCOLS = new Set(['http:', 'https:', 'data:', 'blob:']);
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+
+function resolveBranding(given: WorkspaceBranding | undefined): WorkspaceBranding {
+  if (given === undefined) return {};
+  if (given === null || typeof given !== 'object') {
+    throw new WorkspaceError('config-invalid', 'branding must be { name?, product?, mark? }.');
+  }
+  const { name, product, mark } = given;
+  if (name !== undefined && (!isText(name) || name.trim() === '')) {
+    throw new WorkspaceError('config-invalid', 'branding.name must be text that is not empty.');
+  }
+  if (product !== undefined && !isText(product)) {
+    throw new WorkspaceError('config-invalid', 'branding.product must be text.');
+  }
+  let markAddress: string | undefined;
+  if (mark !== undefined) {
+    let url: URL | undefined;
+    try {
+      url = isText(mark) && mark.trim() !== '' ? new URL(mark.trim(), document.baseURI) : undefined;
+    } catch {
+      url = undefined;
+    }
+    if (url === undefined || !MARK_PROTOCOLS.has(url.protocol)) {
+      throw new WorkspaceError('config-invalid', 'branding.mark must be the address of an image: http(s), data: or blob:.');
+    }
+    markAddress = url.href;
+  }
+  return {
+    ...(name === undefined ? {} : { name: name.trim() }),
+    ...(product === undefined ? {} : { product: product.trim() }),
+    ...(markAddress === undefined ? {} : { mark: markAddress }),
+  };
+}
+
+function resolveScreens(given: readonly WorkspaceScreen[] | undefined): readonly WorkspaceScreen[] {
+  if (given === undefined) return [];
+  if (!Array.isArray(given)) throw new WorkspaceError('config-invalid', 'screens must be a list of { id, label }.');
+  const seen = new Set<string>();
+  return given.map(screen => {
+    const id: unknown = screen?.id;
+    const label: unknown = screen?.label;
+    if (!isText(id) || !SCREEN_ID.test(id)) {
+      throw new WorkspaceError('config-invalid',
+        `The screen id ${JSON.stringify(id)} is not lower-case letters, digits and hyphens starting with a letter, at most 40.`);
+    }
+    if (seen.has(id)) throw new WorkspaceError('config-invalid', `The screen id "${id}" is given twice.`);
+    seen.add(id);
+    if (!isText(label) || label.trim() === '') {
+      throw new WorkspaceError('config-invalid', `The screen "${id}" needs a label.`);
+    }
+    return { id, label: label.trim() };
+  });
+}
+
 export function resolveConfig(
   config: WorkspaceConfig | undefined,
   attributes: ElementAttributes,
@@ -118,6 +196,8 @@ export function resolveConfig(
     locale: nonEmpty(attributes.locale) ?? nonEmpty(given.locale) ?? nonEmpty(pageLanguage) ?? 'en',
     features,
     privacy: { showContactDetails: given.privacy?.showContactDetails ?? false },
+    branding: resolveBranding(given.branding),
+    screens: resolveScreens(given.screens),
     model: nonEmpty(attributes.model),
     version: nonEmpty(attributes.version),
   };

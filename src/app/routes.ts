@@ -7,6 +7,7 @@ import ReportsScreen from '../features/reports/ReportsScreen.vue';
 import DiagramsScreen from '../features/diagrams/DiagramsScreen.vue';
 import AdminScreen from '../features/admin/AdminScreen.vue';
 import NotFoundScreen from '../features/common/NotFoundScreen.vue';
+import HostScreen from './HostScreen';
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -23,5 +24,7 @@ export const ROUTES: RouteRecordRaw[] = [
   { path: '/reports', name: 'reports', component: ReportsScreen },
   { path: '/diagrams', name: 'diagrams', component: DiagramsScreen },
   { path: '/admin', name: 'admin', component: AdminScreen, meta: { requiresAdmin: true } },
+  // The host's own screens (Req 4.5, WD-85); an id the host did not give shows Nothing here.
+  { path: '/x/:id', name: 'host-screen', component: HostScreen },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundScreen },
 ];

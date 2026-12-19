@@ -41,4 +41,37 @@ describe('resolveConfig', () => {
     expect(config.model).toBe('https://example.org/m/model');
     expect(config.version).toBeUndefined();
   });
+
+  it('keeps Linked.Archi\'s name and no screens of the host\'s unless given (Req 1.10, 4.5)', () => {
+    const config = resolveConfig(undefined, {});
+    expect(config.branding).toEqual({});
+    expect(config.screens).toEqual([]);
+  });
+
+  it('takes the host\'s name, product and mark, the mark resolved against the page (Req 1.10, WD-85)', () => {
+    const config = resolveConfig({ branding: { name: ' Acme Architecture ', product: 'Atlas', mark: '/brand/mark.svg' } }, {});
+    expect(config.branding).toEqual({ name: 'Acme Architecture', product: 'Atlas', mark: new URL('/brand/mark.svg', document.baseURI).href });
+  });
+
+  it('refuses an empty name and a mark that is not an image address (WD-85)', () => {
+    expect(() => resolveConfig({ branding: { name: ' ' } }, {})).toThrow(/branding.name/);
+    expect(() => resolveConfig({ branding: { product: 7 as unknown as string } }, {})).toThrow(/branding.product/);
+    expect(() => resolveConfig({ branding: { mark: 'javascript:alert(1)' } }, {})).toThrow(/branding.mark/);
+    expect(() => resolveConfig({ branding: { mark: '' } }, {})).toThrow(WorkspaceError);
+    expect(() => resolveConfig({ branding: 'Acme' as unknown as {} }, {})).toThrow(/branding must be/);
+  });
+
+  it('takes the host\'s screens by id and label (Req 4.5, WD-85)', () => {
+    const config = resolveConfig({ screens: [{ id: 'costs', label: ' Costs ' }, { id: 'run-book-2', label: 'Run book' }] }, {});
+    expect(config.screens).toEqual([{ id: 'costs', label: 'Costs' }, { id: 'run-book-2', label: 'Run book' }]);
+  });
+
+  it('refuses a screen id that cannot be a route and a slot name, a repeated id and an empty label (WD-85)', () => {
+    for (const id of ['Costs', '2costs', 'costs/2', 'costs ', '', 'a'.repeat(41)]) {
+      expect(() => resolveConfig({ screens: [{ id, label: 'Costs' }] }, {})).toThrow(WorkspaceError);
+    }
+    expect(() => resolveConfig({ screens: [{ id: 'costs', label: 'A' }, { id: 'costs', label: 'B' }] }, {})).toThrow(/twice/);
+    expect(() => resolveConfig({ screens: [{ id: 'costs', label: '' }] }, {})).toThrow(/needs a label/);
+    expect(() => resolveConfig({ screens: { id: 'costs' } as unknown as [] }, {})).toThrow(/list/);
+  });
 });

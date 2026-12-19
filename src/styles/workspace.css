@@ -24,6 +24,7 @@
   --law-font-sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --law-font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Consolas, monospace;
   --law-font-size: 13px;
+  --law-brand-mark-height: 20px;
 
   display: block;
   color: var(--law-text);
@@ -42,12 +43,16 @@
 
 .law-root { position: relative; display: flex; flex-direction: column; min-height: 100%; }
 
+/* Inside the element and clipped to nothing until focused: the element does not clip, so a button moved
+   out of it would show over the host's page above it (Req 15.1, WD-85). */
 .law-skip {
-  position: absolute; left: 8px; top: -48px; z-index: 10;
+  position: absolute; left: 8px; top: 8px; z-index: 10;
   padding: 6px 12px; border: 1px solid var(--law-border); border-radius: var(--law-radius);
   background: var(--law-surface); cursor: pointer;
 }
-.law-skip:focus { top: 8px; }
+.law-skip:not(:focus) {
+  width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; white-space: nowrap; clip-path: inset(50%);
+}
 
 /* top bar */
 .law-topbar {
@@ -56,6 +61,7 @@
 }
 .law-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--law-topbar-text-strong); white-space: nowrap; }
 .law-brand-mark { width: 10px; height: 10px; border-radius: 2px; background: var(--law-accent); }
+.law-brand-logo { display: block; height: var(--law-brand-mark-height); width: auto; max-width: 160px; object-fit: contain; }
 .law-brand-product { font-weight: 400; color: var(--law-topbar-text); }
 .law-nav { display: flex; gap: 2px; align-self: stretch; min-width: 0; overflow-x: auto; }
 .law-nav-link {
@@ -83,6 +89,8 @@
 .law-screen h1 { margin: 0; font-size: 20px; font-weight: 600; }
 .law-screen h1:focus { outline: none; }
 .law-screen h1:focus-visible { outline: 2px solid var(--law-focus); outline-offset: 4px; }
+/* A host's own screen: the host's markup, in the host's styles, through a slot (Req 4.5, WD-85). */
+.law-host-screen { display: block; }
 .law-lede { margin: 4px 0 16px; color: var(--law-text-muted); max-width: 64ch; }
 .law-planned {
   margin: 16px 0 0; padding: 12px 16px 12px 32px;

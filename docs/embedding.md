@@ -55,6 +55,8 @@ The element's `config` property (`WorkspaceConfig`):
 | `locale` | a language tag | the page's `lang`, else `en` |
 | `features` | `{ reports, diagrams, admin, import, export }`, each `true` or `false` | all `true` |
 | `privacy` | `{ showContactDetails: boolean }` | `false` |
+| `branding` | `{ name?, product?, mark? }`: the name, product name and mark the top bar shows, see [below](#name-and-mark) | Linked.Archi Workspace |
+| `screens` | a list of `{ id, label }`: screens of the host's own in the top bar, see [below](#a-screen-of-the-hosts-own) | none |
 
 Set `privacy.showContactDetails` to `true` to show recognized contact values on fact sheets. The default keeps
 them out of the subscription display, property forms, and fact-sheet and review RDF previews, and shows a
@@ -292,6 +294,63 @@ for review**. The resulting review shows the verified candidate and follows the 
 policy. If either branch moves, refresh and preview again. For conflicts that require an edit on a branch,
 make that edit and preview a new merge.
 
+## Name and mark
+
+`branding` puts the host's name in the top bar and above Home's title, in place of Linked.Archi's:
+
+```js
+workspace.config = {
+  source: mySource,
+  branding: { name: 'Acme Architecture', mark: '/assets/acme-mark.svg' },
+};
+```
+
+| Setting | Shown | Without it |
+|---|---|---|
+| `name` | in the top bar and above Home's title; text, not empty | Linked.Archi |
+| `product` | after the name, in lighter text | *Workspace*, unless a `name` is given: then none |
+| `mark` | the address of an image before the name, resolved against the page; `http(s)`, `data:` or `blob:` | a square in `--law-accent` |
+
+The mark is decorative: the name beside it says what it is. Its height is `--law-brand-mark-height` (20 px) and
+it is at most 160 px wide. It loads as the host's `img-src` allows. The top bar's colours are the `--law-topbar-*`
+properties under [Theming](#theming). An invalid setting stops the workspace with `config-invalid`.
+
+## A screen of the host's own
+
+`screens` adds entries to the top bar, after Diagrams and before Administration. Each opens a screen whose
+content the host provides: markup of its own, as a child of the element with `slot="screen-<id>"`.
+
+```html
+<la-workspace id="ea" routing="hash">
+  <section slot="screen-costs">
+    <h1 tabindex="-1">Running costs</h1>
+    …
+  </section>
+</la-workspace>
+```
+
+```js
+document.getElementById('ea').config = {
+  source: mySource,
+  screens: [{ id: 'costs', label: 'Costs' }],
+};
+```
+
+- **`id`** is lower-case letters, digits and hyphens, starting with a letter, at most 40 characters, once in
+  the list. **`label`** is the entry's text. Anything else stops the workspace with `config-invalid`.
+- **Its address** is `/x/<id>` in the workspace's routing: `/portal/#/x/costs` with hash routing. `la-navigate`
+  reports it as `{ path: '/x/costs' }` in every mode, so a host that routes in memory still knows the screen is
+  open.
+- **The host's markup stays in the host's page.** It is shown through a slot of the workspace's shadow root
+  while its screen is open and is not rendered otherwise. The host's stylesheet styles it; the workspace's
+  styles do not reach it. Its scripts and listeners are the host's.
+- **Focus.** After a move to the screen, focus lands on the first `h1` of the host's markup when it can take
+  focus, as with `tabindex="-1"`, and otherwise on the workspace's main region.
+- **Nothing given.** With no child for the slot, the screen shows its label and says the page shows nothing
+  there yet.
+- **In Vue**, the children of `<LaWorkspace>` go into the element, so the same `slot` attribute works:
+  `<LaWorkspace :config="config"><section slot="screen-costs">…</section></LaWorkspace>`.
+
 ## Attributes
 
 They take precedence over the same settings in `config`.
@@ -355,6 +414,7 @@ la-workspace {
 | `--law-radius` | `4px` | corners |
 | `--law-font-sans`, `--law-font-mono` | IBM Plex Sans / Mono, then system fonts | text, identifiers |
 | `--law-font-size` | `13px` | body text |
+| `--law-brand-mark-height` | `20px` | the height of the mark `branding.mark` names |
 
 The workspace loads no fonts. IBM Plex is used when the host provides it, and system fonts otherwise. Nothing else
 of the host's styles reaches inside, and none of the workspace's styles reach out.

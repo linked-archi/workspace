@@ -284,6 +284,78 @@ try {
     await page.waitForFunction(() => location.hash === '#/');
   });
 
+  await check('shows Skip to content only while it has focus, inside the element (Req 15.1)', async () => {
+    const skipPage = await open('/host-test/');
+    try {
+      const box = () => skipPage.evaluate(() => {
+        const element = document.getElementById('first');
+        const skip = element.shadowRoot.querySelector('.law-skip');
+        const outer = element.getBoundingClientRect();
+        const rect = skip.getBoundingClientRect();
+        const hit = element.shadowRoot.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return {
+          inside: rect.top >= outer.top && rect.left >= outer.left && rect.bottom <= outer.bottom && rect.right <= outer.right,
+          hit: hit === skip,
+          width: rect.width,
+        };
+      });
+      const hidden = await box();
+      assert.equal(hidden.inside, true, 'the unfocused button lies outside the element, over the host page');
+      assert.equal(hidden.hit, false, 'the unfocused button can be seen and clicked');
+      await skipPage.locator('#first').getByRole('button', { name: 'Skip to content' }).focus();
+      const shown = await box();
+      assert.deepEqual({ inside: shown.inside, hit: shown.hit }, { inside: true, hit: true });
+      assert.ok(shown.width > 40);
+    } finally {
+      await skipPage.close();
+    }
+  });
+
+  await check("shows the host's name and its own screen in the host's styles under the strict CSP (Req 1.10, 4.5, 1.5)", async () => {
+    const hostPage = await open('/host-test/');
+    const host = hostPage.locator('#first');
+    try {
+      await host.evaluate(async element => {
+        const { createStubSource } = await import('/dist/testing.js');
+        const ready = new Promise(resolve => element.addEventListener('la-ready', resolve, { once: true }));
+        const mark = 'data:image/svg+xml,' + encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#c00"/></svg>');
+        element.config = {
+          source: createStubSource(),
+          branding: { name: 'Acme Architecture', mark },
+          screens: [{ id: 'costs', label: 'Costs' }],
+        };
+        const costs = document.createElement('section');
+        costs.slot = 'screen-costs';
+        costs.id = 'host-costs';
+        costs.innerHTML = '<h1 tabindex="-1">Running costs</h1><a href="#costs-detail">A host link</a>';
+        element.append(costs);
+        await ready;
+      });
+      assert.equal((await host.locator('.law-brand').textContent()).replace(/\s+/g, ' ').trim(), 'Acme Architecture');
+      const logo = host.locator('img.law-brand-logo');
+      await hostPage.waitForFunction(() => document.getElementById('first').shadowRoot.querySelector('img.law-brand-logo')?.complete);
+      assert.equal(await logo.evaluate(image => image.naturalWidth), 20);
+      const costs = hostPage.locator('#host-costs');
+      assert.equal(await costs.isVisible(), false);
+      await host.getByRole('link', { name: 'Costs', exact: true }).click();
+      await hostPage.waitForFunction(() => location.hash === '#/x/costs');
+      assert.equal(await costs.isVisible(), true);
+      const look = await costs.evaluate(section => ({
+        heading: getComputedStyle(section.querySelector('h1')).color,
+        link: getComputedStyle(section.querySelector('a')).color,
+        focused: document.activeElement === section.querySelector('h1'),
+      }));
+      assert.deepEqual(look, { heading: 'rgb(200, 0, 0)', link: 'rgb(0, 128, 0)', focused: true });
+      assert.match(await hostPage.locator('#log').textContent(), /first la-navigate \{"path":"\/x\/costs"\}/);
+      await host.getByRole('link', { name: 'Home', exact: true }).click();
+      await hostPage.waitForFunction(() => location.hash === '#/');
+      assert.equal(await costs.isVisible(), false);
+    } finally {
+      await hostPage.close();
+    }
+  });
+
   await check('opens a deep link (Req 4.3)', async () => {
     const deep = await open('/host-test/#/admin');
     await deep.locator('#first').getByRole('heading', { level: 1, name: 'Administration' }).waitFor();

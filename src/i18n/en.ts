@@ -876,6 +876,7 @@ export const en = {
   'notFound.title': 'Nothing here',
   'notFound.body': 'This address shows no screen of the workspace.',
   'notFound.home': 'Go to Home',
+  'hostScreen.empty': 'The page around the workspace shows nothing on this screen yet.',
 } as const;
 
 export type MessageKey = keyof typeof en;
