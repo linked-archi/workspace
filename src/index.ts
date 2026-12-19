@@ -10,7 +10,9 @@ export type {
   PlatformSourceConfig,
   RoutingConfig,
   SourceConfig,
+  WorkspaceBranding,
   WorkspaceConfig,
+  WorkspaceScreen,
 } from './config';
 export type { WorkspaceEvent, WorkspaceEventMap, WorkspaceEventName } from './element/events';
 export {

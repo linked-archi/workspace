@@ -31,10 +31,23 @@ router.afterEach(async (_to, _from, failure) => {
     return;
   }
   await nextTick();
-  const heading = main.value?.querySelector<HTMLElement>('[data-law-route-heading]')
-    ?? main.value?.querySelector<HTMLElement>('h1');
-  heading?.focus();
+  routeHeading()?.focus();
 });
+
+function routeHeading(): HTMLElement | null {
+  const region = main.value;
+  if (!region) return null;
+  // A host's screen shows the host's markup through a slot (Req 4.5, WD-85): its first heading when the
+  // host made it focusable, else the main region. The workspace does not change the host's markup.
+  for (const slot of region.querySelectorAll('slot')) {
+    const assigned = slot.assignedElements({ flatten: true });
+    if (assigned.length === 0) continue;
+    const heading = assigned.map(element => (element.matches('h1') ? element : element.querySelector('h1')))
+      .find(element => element !== null);
+    return heading instanceof HTMLElement && heading.hasAttribute('tabindex') ? heading : region;
+  }
+  return region.querySelector<HTMLElement>('[data-law-route-heading]') ?? region.querySelector<HTMLElement>('h1');
+}
 
 function skipToContent(): void {
   main.value?.focus();

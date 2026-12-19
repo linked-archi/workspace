@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { useWorkspace } from '../../app/context';
 import { useSessionStore } from '../../stores/session';
-const {t}=useWorkspace(),session=useSessionStore();
+const {t,config}=useWorkspace(),session=useSessionStore();
 </script>
 <template>
   <section class="law-screen">
-    <p class="law-eyebrow">Linked.Archi</p><h1 tabindex="-1">{{t('home.title')}}</h1>
+    <p class="law-eyebrow">{{config.branding.name??'Linked.Archi'}}</p><h1 tabindex="-1">{{t('home.title')}}</h1>
     <p class="law-lede">{{session.status==='opening'?t('action.loading'):t('home.local')}}</p>
     <dl v-if="session.openModel" class="law-facts">
       <dt>{{t('home.model')}}</dt><dd>{{session.openModel.label}}</dd>

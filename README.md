@@ -16,7 +16,9 @@ The intended product:
   the way la-gram writes them, through the shared [`@linked.archi/kernel`](https://github.com/linked-archi/kernel).
 - **Embeddable.** A custom element, `<la-workspace>`, puts it in an in-house page with no Vue and no build step. The
   same source builds a standalone site. It has no backend of its own. It can open local RDF files or connect to a
-  configured Linked.Archi platform model.
+  configured Linked.Archi platform model. A host can show its own name and mark in the top bar, and add screens
+  of its own to it, filled with the host's markup in the host's styles
+  ([embedding](docs/embedding.md#a-screen-of-the-hosts-own)).
 
 ## Status
 

@@ -164,4 +164,80 @@ describe('<la-workspace>', () => {
     await settle();
     expect(element.shadowRoot?.querySelector('nav')).not.toBeNull();
   });
+
+  it('shows the host\'s name and mark in the bar and on Home, and Linked.Archi\'s without them (Req 1.10, WD-85)', async () => {
+    const plain = workspace({}, { source: createStubSource() });
+    const named = workspace({}, { source: createStubSource(), branding: { name: 'Acme Architecture', mark: '/brand/mark.svg' } });
+    const both = workspace({}, { source: createStubSource(), branding: { name: 'Acme', product: 'Atlas' } });
+    await settle();
+    const brand = (element: LaWorkspaceElement) => shadow(element).querySelector('.law-brand')?.textContent?.replace(/\s+/g, ' ').trim();
+    expect(brand(plain.element)).toBe('Linked.Archi Workspace');
+    expect(brand(named.element)).toBe('Acme Architecture');
+    expect(brand(both.element)).toBe('Acme Atlas');
+    const logo = shadow(named.element).querySelector('img.law-brand-logo');
+    expect(logo?.getAttribute('src')).toBe(new URL('/brand/mark.svg', document.baseURI).href);
+    expect(logo?.getAttribute('alt')).toBe('');
+    expect(shadow(named.element).querySelector('.law-brand-mark')).toBeNull();
+    expect(shadow(plain.element).querySelector('.law-brand-logo')).toBeNull();
+    expect(shadow(named.element).querySelector('.law-eyebrow')?.textContent).toBe('Acme Architecture');
+    expect(shadow(plain.element).querySelector('.law-eyebrow')?.textContent).toBe('Linked.Archi');
+  });
+
+  it('adds the host\'s screens to the bar before Administration and shows its markup through a slot (Req 4.5, WD-85)', async () => {
+    const { element, events } = workspace({}, {
+      source: createStubSource({ capabilities: { administer: true } }),
+      screens: [{ id: 'costs', label: 'Costs' }, { id: 'notes', label: 'Notes' }],
+    });
+    const costs = document.createElement('section');
+    costs.slot = 'screen-costs';
+    costs.innerHTML = '<h1 tabindex="-1">Running costs</h1><p>The host\'s own screen.</p>';
+    element.append(costs);
+    await settle();
+    expect(navLabels(element)).toEqual(['Home', 'Inventory', 'Reports', 'Diagrams', 'Costs', 'Notes', 'Administration']);
+    const slotFor = (id: string) => shadow(element).querySelector<HTMLSlotElement>(`slot[name="screen-${id}"]`);
+    expect(slotFor('costs')).toBeNull();
+
+    (shadow(element).querySelector('nav a[href$="/x/costs"]') as HTMLAnchorElement).click();
+    await settle();
+    expect(events).toContainEqual({ type: 'la-navigate', detail: { path: '/x/costs' } });
+    expect(slotFor('costs')?.assignedElements()).toEqual([costs]);
+    // Focus lands on the host's own heading, which the host made focusable (Req 15.1).
+    expect(document.activeElement).toBe(costs.querySelector('h1'));
+
+    (shadow(element).querySelector('nav a[href$="/x/notes"]') as HTMLAnchorElement).click();
+    await settle();
+    expect(slotFor('costs')).toBeNull();
+    // Nothing assigned: the slot's own content names the screen.
+    expect(slotFor('notes')?.assignedElements()).toEqual([]);
+    expect(heading(element)).toBe('Notes');
+    expect(shadow(element).querySelector('.law-host-screen-empty .law-lede')?.textContent).toMatch(/nothing on this screen/);
+  });
+
+  it('focuses the main region for a host\'s screen whose heading cannot take focus (Req 15.1)', async () => {
+    const { element } = workspace({}, { source: createStubSource(), screens: [{ id: 'costs', label: 'Costs' }] });
+    const costs = document.createElement('div');
+    costs.slot = 'screen-costs';
+    costs.innerHTML = '<h1>Running costs</h1>';
+    element.append(costs);
+    await settle();
+    (shadow(element).querySelector('nav a[href$="/x/costs"]') as HTMLAnchorElement).click();
+    await settle();
+    expect(shadow(element).activeElement).toBe(shadow(element).querySelector('main'));
+  });
+
+  it('shows Nothing here for a screen the host did not give (Req 4.5)', async () => {
+    const { element } = workspace({}, {
+      source: createStubSource(), screens: [{ id: 'costs', label: 'Costs' }], routing: { mode: 'memory', initial: '/x/other' },
+    });
+    await settle();
+    expect(heading(element)).toBe('Nothing here');
+    expect(shadow(element).querySelector('slot')).toBeNull();
+  });
+
+  it('says when the host\'s screens are invalid', async () => {
+    const { element, events } = workspace({}, { source: createStubSource(), screens: [{ id: 'Costs', label: 'Costs' }] });
+    await settle();
+    expect(events.find(event => event.type === 'la-error')?.detail).toMatchObject({ code: 'config-invalid' });
+    expect(shadow(element).querySelector('.law-fatal')?.textContent).toMatch(/screen id/);
+  });
 });
