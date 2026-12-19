@@ -76,7 +76,7 @@
   "dependencies": {
     "@linked.archi/capability-map": "0.1.0",
     "@linked.archi/diagram-viewport": "0.1.0",
-    "@linked.archi/kernel": "0.1.12",
+    "@linked.archi/kernel": "0.1.13",
     "@linked.archi/la-gram-canvas": "0.6.0",
     "@linked.archi/la-gram-session": "0.6.0",
     "@linked.archi/metamodel-studio": "0.3.1",
