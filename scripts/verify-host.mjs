@@ -123,10 +123,16 @@ try {
 
   await check('styles itself under the strict CSP, with its theme from --law-* custom properties (Req 1.6, 1.7)', async () => {
     const look = await page.evaluate(() => {
-      const bar = getComputedStyle(document.getElementById('first').shadowRoot.querySelector('.law-topbar'));
-      return { background: bar.backgroundColor, accent: bar.getPropertyValue('--law-accent').trim() };
+      const root = document.getElementById('first').shadowRoot;
+      const bar = getComputedStyle(root.querySelector('.law-topbar'));
+      return {
+        background: bar.backgroundColor,
+        accent: bar.getPropertyValue('--law-accent').trim(),
+        // Home's name above its title: no colour of the workspace's own is left outside the theme.
+        eyebrow: getComputedStyle(root.querySelector('.law-eyebrow')).color,
+      };
     });
-    assert.deepEqual(look, { background: 'rgb(16, 31, 46)', accent: 'rgb(255, 0, 255)' });
+    assert.deepEqual(look, { background: 'rgb(16, 31, 46)', accent: 'rgb(255, 0, 255)', eyebrow: 'rgb(0, 0, 255)' });
   });
 
   await check('routes one instance through the URL and the other in memory (Req 1.8, 4.3)', async () => {

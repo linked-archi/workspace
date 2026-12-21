@@ -405,6 +405,7 @@ la-workspace {
 | `--law-topbar-text`, `--law-topbar-text-strong` | `#c9d4de`, `#ffffff` | top-bar text, and the current screen |
 | `--law-topbar-line` | `#2c4258` | top-bar chips |
 | `--law-accent`, `--law-accent-soft` | `#00baa3`, `#e6f7f3` | the current screen's marker, highlights |
+| `--law-accent-strong` | `#126b62` | primary buttons, with white text on it; the name above Home's title and Home's counts |
 | `--law-link` | `#1f7e94` | links |
 | `--law-text`, `--law-text-muted` | `#1b2c3d`, `#52677b` | text |
 | `--law-bg`, `--law-surface`, `--law-surface-soft` | `#f5f7fb`, `#ffffff`, `#eef1f7` | backgrounds |

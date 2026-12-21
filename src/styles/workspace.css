@@ -10,6 +10,7 @@
   --law-topbar-line: #2c4258;
   --law-accent: #00baa3;
   --law-accent-soft: #e6f7f3;
+  --law-accent-strong: #126b62;
   --law-link: #1f7e94;
   --law-text: #1b2c3d;
   --law-text-muted: #52677b;
@@ -127,7 +128,7 @@
 .law-host button,.law-button {display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 11px;border:1px solid var(--law-border);border-radius:4px;background:var(--law-surface);cursor:pointer;text-decoration:none;color:var(--law-text);white-space:nowrap;}
 .law-host button:hover,.law-button:hover {border-color:var(--law-link);}
 .law-host button:disabled {opacity:.45;cursor:default;}
-.law-host .law-primary {background:#126b62;border-color:#126b62;color:white;}
+.law-host .law-primary {background:var(--law-accent-strong);border-color:var(--law-accent-strong);color:white;}
 .law-filebar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 24px;border-bottom:1px solid var(--law-border);background:var(--law-surface);}
 .law-metamodel-warning {margin:10px 24px 0;overflow-wrap:anywhere;}
 .law-toolbar-spacer {flex:1;}
@@ -137,10 +138,10 @@
 .law-banner {margin:0;padding:12px 24px;background:var(--law-accent-soft);display:flex;align-items:center;gap:12px;}
 .law-wide {max-width:1600px;}
 .law-heading {display:flex;align-items:center;justify-content:space-between;gap:16px;}
-.law-eyebrow {text-transform:uppercase;letter-spacing:.1em;color:#126b62;font-size:11px;font-weight:700;margin:4px 0 8px;}
+.law-eyebrow {text-transform:uppercase;letter-spacing:.1em;color:var(--law-accent-strong);font-size:11px;font-weight:700;margin:4px 0 8px;}
 .law-cards {display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:24px 0;}
 .law-card {display:flex;flex-direction:column;gap:4px;padding:24px;background:var(--law-surface);border:1px solid var(--law-border);border-radius:6px;text-decoration:none;color:var(--law-text);}
-.law-card strong {font-size:34px;font-weight:500;color:#126b62;}
+.law-card strong {font-size:34px;font-weight:500;color:var(--law-accent-strong);}
 .law-card span {color:var(--law-text-muted);}
 .law-home-type-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr));gap:16px;margin-bottom:12px;}
 .law-home-type-summary h3 {font-size:13px;margin:0 0 6px;}
