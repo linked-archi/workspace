@@ -452,6 +452,32 @@ describe('platform graph-scoped snapshots', () => {
   });
 });
 
+describe('the signed-in account', () => {
+  const actorId = 'oidc-' + 'a'.repeat(64);
+
+  it('gives the account as the identity: its id, and its address as the name when the provider verified one', async () => {
+    const { identity, source } = prepare();
+    Object.assign(identity, { actorId, email: 'alex@example.test' });
+    await expect(source().capabilities()).resolves.toMatchObject({ identity: { actorId, name: 'alex@example.test' } });
+    delete (identity as { email?: string }).email;
+    expect((await source().capabilities()).identity).toEqual({ actorId });
+  });
+
+  it('gives no identity when the session names no account id, or the host signs requests with a bearer token', async () => {
+    const { source } = prepare();
+    expect((await source().capabilities()).identity).toBeUndefined();
+    expect((await source({ authentication: 'bearer' }).capabilities()).identity).toBeUndefined();
+  });
+
+  it('refuses a session whose account id or address is not valid', async () => {
+    for (const invalid of [{ actorId: 'oidc-short' }, { actorId: 42 }, { actorId, email: '' }, { actorId, email: 'a'.repeat(255) }]) {
+      const { identity, source } = prepare();
+      Object.assign(identity, invalid);
+      await expect(source().capabilities()).rejects.toThrow('invalid sign-in metadata');
+    }
+  });
+});
+
 describe('branch review directory and policy', () => {
   const settings = { workspaceId: 'architecture', reviewPolicy: 'optional', manageReviewPolicy: true, directSave: true };
 
@@ -466,6 +492,27 @@ describe('branch review directory and policy', () => {
       await expect(opened.platform!.reviews!()).resolves.toEqual([summary]);
       summary.branchId = 'other-branch';
       await expect(opened.platform!.reviews!()).rejects.toThrow('invalid list');
+    } finally { await opened.close(); }
+  });
+
+  it('keeps the name of the program that proposed a review, and refuses a name that is not shown text', async () => {
+    const { source, fetcher, review } = prepare();
+    const previous = fetcher.getMockImplementation()!;
+    const program = { authorId: 'svc-' + 'b'.repeat(64), authorName: 'Nightly import' };
+    const summary: Record<string, unknown> = { ...REVIEW, ...program };
+    fetcher.mockImplementation(async (url, request) => new URL(url).pathname === MODEL + '/branches/' + BRANCH.id + '/reviews'
+      ? Response.json({ reviews: [summary] }) : previous(url, request));
+    const opened = await source().open(modelRef);
+    try {
+      await expect(opened.platform!.reviews!()).resolves.toEqual([summary]);
+      review.conflicted = { ...CONFLICT, ...program };
+      await expect(opened.platform!.review(CONFLICT.id)).resolves.toMatchObject({ review: program });
+      for (const name of [' ', 'n'.repeat(121), 7]) {
+        summary.authorName = name;
+        await expect(opened.platform!.reviews!()).rejects.toThrow('invalid list');
+        review.conflicted = { ...CONFLICT, authorId: program.authorId, authorName: name as string };
+        await expect(opened.platform!.review(CONFLICT.id)).rejects.toThrow('invalid author name');
+      }
     } finally { await opened.close(); }
   });
 

@@ -1,6 +1,7 @@
 import { createPinia } from 'pinia';
 import { createApp, nextTick, type App } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { WorkspaceKey } from '../src/app/context';
 import { resolveConfig } from '../src/config';
 import ReviewScreen from '../src/features/review/ReviewScreen.vue';
@@ -91,6 +92,8 @@ async function screen(setup: { adopting?: boolean; lists?: PublishedSetList | Er
   }) });
   mounted = createApp(ReviewScreen);
   mounted.use(pinia);
+  // Review reads the address's query, for a review that Home links to.
+  mounted.use(createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] }));
   mounted.provide(WorkspaceKey, { config: resolveConfig({ locale: 'en' }, {}), t: createTranslator('en'), emit: () => {} });
   const root = document.createElement('div');
   document.body.append(root);

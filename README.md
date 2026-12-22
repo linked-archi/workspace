@@ -24,7 +24,11 @@ The intended product:
 ## Status
 
 **Platform editing supports hosted sign-in (W05).** Select a branch, submit a draft to Review, and
-choose its title in **Review → Review to inspect**. Editors see their submissions and curators can also see other editors’ proposals on the selected branch. Review shows changed fields with old and new values,
+choose its title in **Review → Review to inspect**. Editors see their submissions and curators can also see other editors’ proposals on the selected branch.
+Each proposal names its origin, and its author when it is your own (**You**) or a program's, by the program's
+name. Home lists the branch's proposals waiting for review, your own with their state, the latest published
+and your draft, each opening in Review, and the top bar shows the address you signed in with.
+Review shows changed fields with old and new values,
 relationship endpoints, and named changes to diagram shapes and connections. Select **Compare diagram**
 on a changed view to see the reviewed versions side by side at the same scale. **Compare view** lists
 each version’s members for catalogs and matrices. The **RDF statements** disclosure gives the underlying

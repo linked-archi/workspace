@@ -28,9 +28,18 @@ export interface ModelSummary {
   readonly latest?: VersionRef;
 }
 
+/**
+ * The signed-in account, as far as the source knows it. A hosted platform knows the account's id and, when the
+ * identity provider verified one, its address. A source that maps the account to a resource of the model gives
+ * that resource's IRI.
+ */
 export interface SourceIdentity {
-  readonly iri: string;
-  readonly name: string;
+  /** The account's resource in the model. Home's subscriptions need it (Req 5.1). */
+  readonly iri?: string;
+  /** The id that the account's own reviews carry as `authorId`. Review and Home find one's own reviews by it. */
+  readonly actorId?: string;
+  /** The name to show for the account. For a hosted platform's account, the address its identity provider verified. */
+  readonly name?: string;
 }
 
 export type ReviewPolicy = 'four-eyes' | 'self-publish' | 'optional';
@@ -69,7 +78,7 @@ export interface SourceCapabilities {
   readonly serverQuery: boolean;
   /** watch() reports other people's changes. */
   readonly live: boolean;
-  /** Who the user is, for subscriptions on Home. */
+  /** Who is signed in: the name in the top bar, one's own reviews, and subscriptions on Home. */
   readonly identity?: SourceIdentity;
 }
 
@@ -208,6 +217,8 @@ export interface PlatformReview {
   readonly state: 'ready' | 'conflicted' | 'blocked';
   readonly origin: string;
   readonly authorId: string;
+  /** The name of the program that proposed the change: its service principal's name (PD-23). Absent for a person. */
+  readonly authorName?: string;
   readonly candidateSha256?: string;
   readonly message?: string;
   readonly conflicts?: readonly { kind: string; subject: string; graph: string; predicate?: string }[];
@@ -227,6 +238,8 @@ export interface PlatformReviewSummary {
   readonly branchId: string;
   readonly targetVersion: string;
   readonly authorId: string;
+  /** As for `PlatformReview.authorName`. */
+  readonly authorName?: string;
   readonly origin: string;
   readonly state: PlatformReview['state'] | 'published' | 'stale';
   readonly createdAt?: string;
