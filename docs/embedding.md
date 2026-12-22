@@ -170,6 +170,14 @@ workspace.config = {
 On a hosted Platform source, **Review** lists the proposals and publication history visible to the
 signed-in account on its selected branch. A submission can have a title. The curator selects the
 proposal to inspect its target and candidate. **Refresh reviews** reloads the branch list.
+Each proposal names its origin and its author. The signed-in account's own proposals are shown as **You**,
+and a program's by the name of its service principal. Another member is named, by id, only when
+`privacy.showContactDetails` is `true`. **Home** lists the selected branch's proposals in three groups of up
+to five: *Waiting for review*, shown to an account that may publish, *Your proposals*, with their state, and
+*Published recently*. It also shows the draft, and each entry opens its review in Review. The workspace
+learns the account from the platform's session: `actorId` finds the account's own proposals, and the top bar
+shows `email`, the address that the identity provider verified. With a platform that sends no `actorId`, no
+proposal is shown as the account's own and the top bar shows no account.
 A workspace administrator manages **Administration → Review policy**. Optional review enables
 eligible editors to inspect their draft and choose **Submit to branch** to publish it themselves.
 **Submit for review** leaves the candidate pending for a curator. The server validates the candidate,

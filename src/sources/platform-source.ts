@@ -22,6 +22,7 @@ import {
   MODEL_SOURCE_INTERFACE_VERSION,
   type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGit, type PlatformGraphRole,
   type PlatformReview, type PlatformReviewSummary, type ReviewPolicy, type WorkspaceReviewSettings, type SourceCapabilities, type VersionRef,
+  type SourceIdentity,
 } from './model-source';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -31,6 +32,11 @@ const ROLES = graphRoles;
 const TRIG = 'application/trig';
 const CSRF_HEADER = /^x-[a-z0-9-]+$/i;
 const INVALID_CSRF_TOKEN = /[^\x21-\x7e]/;
+// The id of an account's or a program's changes: `oidc-` or `svc-` and a digest (PD-23).
+const ACTOR_ID = /^(oidc|svc)-[a-f0-9]{64}$/;
+// The longest address, and the longest name of a service principal, that the platform accepts.
+const MAX_EMAIL = 254;
+const MAX_AUTHOR_NAME = 120;
 const SESSION_CHANGED = 'The platform sign-in changed. Reopen the workspace for the current account.';
 const SCOPED_READ_ONLY = 'This graph scope is read-only in Workspace.';
 const MAX_RESOLUTION_GROUPS = 128;
@@ -52,6 +58,10 @@ interface VersionManifest {
 interface PlatformSession {
   readonly issuer: string;
   readonly subject: string;
+  /** The id that the account's own reviews carry as `authorId`. A platform that predates it sends none. */
+  readonly actorId?: string;
+  /** The address that the identity provider verified for the account. Absent when it verified none. */
+  readonly email?: string;
   readonly csrfHeader: string;
   readonly csrfToken: string;
 }
@@ -75,6 +85,11 @@ export function invitationLinkBase(apiBase: URL): string | undefined {
 function opaqueId(id: string): string {
   if (typeof id !== 'string' || !ID.test(id)) throw new Error('The platform identifier is invalid.');
   return id;
+}
+
+/** Checks that a value is text to show: a string that is not blank and has at most `max` characters. */
+function shownText(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= max;
 }
 
 function reviewResolution(review: PlatformReview): PlatformReview['resolution'] {
@@ -168,6 +183,8 @@ export class PlatformModelSource implements ModelSource {
   private readonly invitationBase?: string;
   private sessionIdentity?: string;
   private sessionChanged = false;
+  /** The signed-in account, from the session's latest answer. */
+  private account?: SourceIdentity;
 
   constructor(private readonly config: PlatformSourceConfig,
     private readonly token: () => Promise<string | null>, private readonly locale?: string) {
@@ -244,6 +261,7 @@ export class PlatformModelSource implements ModelSource {
       ...(this.servicePrincipalWorkspace ? { manageServicePrincipals: true } : {}), ...(reviewSettings ? { reviewSettings } : {}),
       ...(this.reportAccess ? { sharedReports: this.reportAccess } : {}),
       ...(this.setAccess ? { metamodelSets: this.setAccess } : {}), history: false, comments: false, todos: false, resources: false, serverQuery: false, live: false,
+      ...(this.sessionUrl && this.account ? { identity: this.account } : {}),
     };
   }
 
@@ -258,7 +276,9 @@ export class PlatformModelSource implements ModelSource {
     if (typeof session?.issuer !== 'string' || !session.issuer.trim() ||
         typeof session.subject !== 'string' || !session.subject.trim() ||
         typeof session.csrfHeader !== 'string' || !CSRF_HEADER.test(session.csrfHeader) || session.csrfHeader.trim() !== session.csrfHeader ||
-        typeof session.csrfToken !== 'string' || !session.csrfToken || session.csrfToken.length > 4096 || INVALID_CSRF_TOKEN.test(session.csrfToken))
+        typeof session.csrfToken !== 'string' || !session.csrfToken || session.csrfToken.length > 4096 || INVALID_CSRF_TOKEN.test(session.csrfToken) ||
+        (session.actorId !== undefined && (typeof session.actorId !== 'string' || !ACTOR_ID.test(session.actorId))) ||
+        (session.email !== undefined && !shownText(session.email, MAX_EMAIL)))
       throw new Error('The platform returned invalid sign-in metadata.');
     const identity = JSON.stringify([session.issuer, session.subject]);
     if (this.sessionChanged || (this.sessionIdentity !== undefined && this.sessionIdentity !== identity)) {
@@ -266,6 +286,8 @@ export class PlatformModelSource implements ModelSource {
       throw new PlatformScopeError(SESSION_CHANGED);
     }
     this.sessionIdentity = identity;
+    // Review and Home find the account's own reviews by its id, and the top bar shows its address (Req 5.2).
+    this.account = session.actorId ? { actorId: session.actorId, ...(session.email ? { name: session.email } : {}) } : undefined;
     return session;
   }
 
@@ -515,6 +537,7 @@ export class PlatformModelSource implements ModelSource {
         !ID.test(review.id) || review.branchId !== branchId || typeof review.targetVersion !== 'string' ||
         !ID.test(review.targetVersion) || !REVIEW_STATES.includes(review.state) || typeof review.origin !== 'string' ||
         typeof review.authorId !== 'string' || (review.message !== undefined && typeof review.message !== 'string') ||
+        (review.authorName !== undefined && !shownText(review.authorName, MAX_AUTHOR_NAME)) ||
         (review.createdAt !== undefined && (typeof review.createdAt !== 'string' || !Number.isFinite(Date.parse(review.createdAt))))))
       throw new Error('The platform returned an invalid list of reviews for this branch.');
     return list.reviews;
@@ -827,6 +850,8 @@ export class PlatformModelSource implements ModelSource {
     if (review.id !== id || review.modelId !== opened.modelId ||
         !['ready', 'blocked', 'conflicted'].includes(review.state))
       throw new Error('The review does not belong to this model.');
+    if (review.authorName !== undefined && !shownText(review.authorName, MAX_AUTHOR_NAME))
+      throw new Error('The platform returned an invalid author name for this review.');
     if (review.assetBundle !== undefined && (!review.assetBundle || !SHA.test(review.assetBundle.id) ||
         !SHA.test(review.assetBundle.sha256)))
       throw new Error('The platform returned an invalid metamodel set for this review.');

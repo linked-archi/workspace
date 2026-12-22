@@ -1,7 +1,37 @@
 <script setup lang="ts">
+import { computed, watch } from 'vue';
 import { useWorkspace } from '../../app/context';
+import type { PlatformReviewSummary } from '../../sources/model-source';
 import { useSessionStore } from '../../stores/session';
+import { authorWord, reviewLine } from '../review/review-words';
+import { homeReviews } from './home-reviews';
 const {t,config}=useWorkspace(),session=useSessionStore();
+
+// For a hosted model, Home shows the open branch's reviews and the draft (Req 5.2). It loads the list as Review does.
+const showsReviews = computed(() => session.hosted && !session.scoped);
+watch(() => session.openModel, () => { if (showsReviews.value) void session.refreshPlatformReviews(); }, { immediate: true });
+const identity = computed(() => session.capabilities?.identity);
+const branchName = computed(() => session.openModel?.platform?.branch.name);
+const draftText = computed(() => {
+  const count = session.draftChanges;
+  if (count === 0) return t('draft.none');
+  return count === 1 ? t('draft.one') : t('draft.many', { count });
+});
+// Waiting for review is shown to an account that may publish, and its own proposals once the source names the account.
+const reviewGroups = computed(() => {
+  const mayPublish = session.capabilities?.publish === true;
+  const actorId = identity.value?.actorId;
+  const sorted = homeReviews(session.reviewsOnBranch, actorId, mayPublish);
+  return [
+    ...(mayPublish ? [{ key: 'waiting', label: t('home.waiting'), empty: t('home.noneWaiting'), reviews: sorted.waiting, author: true }] : []),
+    ...(actorId ? [{ key: 'mine', label: t('home.mine'), empty: t('home.noneMine'), reviews: sorted.mine, author: false }] : []),
+    { key: 'published', label: t('home.published'), empty: t('home.nonePublished'), reviews: sorted.published, author: true },
+  ];
+});
+function reviewText(item: PlatformReviewSummary, withAuthor: boolean) {
+  const author = withAuthor ? authorWord(t, item, identity.value, config.privacy.showContactDetails) : undefined;
+  return reviewLine(t, item, author, config.locale);
+}
 </script>
 <template>
   <section class="law-screen">
@@ -18,6 +48,26 @@ const {t,config}=useWorkspace(),session=useSessionStore();
       <RouterLink :to="{name:'inventory'}" class="law-card"><strong>{{session.contents?.relationships.length}}</strong><span>{{t('home.relationships')}}</span></RouterLink>
       <RouterLink :to="{name:'diagrams'}" class="law-card"><strong>{{session.views.length}}</strong><span>{{t('home.views')}}</span></RouterLink>
     </div>
+    <section v-if="showsReviews" class="law-panel law-home-reviews">
+      <h2>{{ t('home.changes') }}</h2>
+      <p v-if="branchName" class="law-muted">{{ t('home.onBranch', { branch: branchName }) }}</p>
+      <h3>{{ t('home.draft') }}</h3>
+      <p><RouterLink class="law-link" :to="{ name: 'review' }">{{ draftText }}</RouterLink></p>
+      <p v-if="session.reviewListStatus === 'loading'" class="law-muted" role="status">{{ t('review.loadingList') }}</p>
+      <p v-else-if="session.reviewListStatus === 'error'" role="alert">{{ session.reviewListError }}</p>
+      <template v-else-if="session.reviewListStatus === 'available'">
+        <section v-for="group in reviewGroups" :key="group.key">
+          <h3>{{ group.label }}</h3>
+          <ul v-if="group.reviews.length">
+            <li v-for="item in group.reviews" :key="item.id">
+              <RouterLink class="law-link" :to="{ name: 'review', query: { review: item.id } }">{{ reviewText(item, group.author) }}</RouterLink>
+            </li>
+          </ul>
+          <p v-else class="law-muted">{{ group.empty }}</p>
+        </section>
+        <RouterLink class="law-link" :to="{ name: 'review' }">{{ t('home.allReviews') }}</RouterLink>
+      </template>
+    </section>
     <section v-if="session.modelTypeGroups.length" class="law-panel">
       <h2>{{ t('home.summary') }}</h2>
       <div class="law-home-type-summary">

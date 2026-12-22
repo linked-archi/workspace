@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
 import type { PlatformMergeSide, PlatformReviewSummary } from '../../sources/model-source';
 import ReviewChanges from './ReviewChanges.vue';
 import GitPanel from './GitPanel.vue';
 import MoveForms from './MoveForms.vue';
+import { authorWord, originWord, reviewLine } from './review-words';
 
 const session = useSessionStore();
 const { config, t } = useWorkspace();
@@ -28,11 +30,12 @@ const reviewGroups = computed(() => [
 ]);
 const displayedState = computed(() => session.listedReview?.state ?? session.platformReview?.state);
 
+// The list names each review's author where one is shown, so that an editor finds their own (Req 9.4).
 function reviewLabel(item: PlatformReviewSummary) {
-  const title = item.message || t('review.originChanges', { origin: item.origin });
-  const date = item.createdAt ? new Date(item.createdAt).toLocaleString(config.locale) : item.id.slice(-8);
-  return [title, t(`review.platformState.${item.state}`), date].join(' · ');
+  return reviewLine(t, item, authorWord(t, item, session.capabilities?.identity, config.privacy.showContactDetails), config.locale);
 }
+const reviewAuthor = computed(() => session.platformReview &&
+  authorWord(t, session.platformReview, session.capabilities?.identity, config.privacy.showContactDetails));
 
 async function submit(direct = false) {
   await session.submitHosted(proposalTitle.value, direct);
@@ -98,6 +101,19 @@ watch(() => reviewedMove.value?.to, set => { if (set && !session.moving) void se
 function loadReview() {
   if (reviewId.value && !hostedLocked.value) void session.loadPlatformReview(reviewId.value);
 }
+
+// Home links to a review by its id in the address's query. Review opens it once the branch's list has it, and
+// then drops the query, so that a later refresh of the list does not open it again (Req 5.2).
+const route = useRoute();
+const router = useRouter();
+watch(() => [route.query.review, session.reviewsOnBranch] as const, ([id, reviews]) => {
+  if (typeof id !== 'string' || !reviews.some(item => item.id === id)) return;
+  const { review: _opened, ...query } = route.query;
+  void router.replace({ query });
+  if (id === reviewId.value) return;
+  reviewId.value = id;
+  loadReview();
+}, { immediate: true });
 
 function previewMerge() {
   if (session.canWrite && canPreviewMerge.value) void session.previewPlatformMerge(mergeSource.value);
@@ -187,8 +203,8 @@ function stageResolution() {
       </p>
       <div class="law-actions">
         <span>{{t('review.id')}} <code>{{session.platformReview.id}}</code></span>
-        <span>{{t('review.origin')}} {{session.platformReview.origin}}</span>
-        <span v-if="config.privacy.showContactDetails">{{t('review.author')}} {{session.platformReview.authorId}}</span>
+        <span>{{t('review.origin')}} {{originWord(t, session.platformReview.origin)}}</span>
+        <span v-if="reviewAuthor">{{t('review.author')}} {{reviewAuthor}}</span>
       </div>
       <p v-if="session.platformReview.resolvedFrom">
         {{t('review.resolvedFrom', { id: session.platformReview.resolvedFrom })}}

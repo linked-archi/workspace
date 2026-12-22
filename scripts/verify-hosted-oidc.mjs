@@ -446,6 +446,35 @@ async function assertScopedWorkspace(actor) {
   await actor.inventory.click();
 }
 
+/** Returns the group of reviews on Home under the heading `label`. */
+function homeGroup(actor, label) {
+  return actor.workspace.locator('.law-home-reviews section')
+    .filter({ has: actor.page.getByRole('heading', { name: label, exact: true }) });
+}
+
+/**
+ * Checks that the session names the editor by the id that the editor's reviews carry, and that the top bar shows
+ * the address the issuer verified. Home lists the proposal among the editor's own, its link opens the proposal in
+ * Review, and Review's list names the editor as its author (Req 5.2, 9.4).
+ */
+async function checkOwnProposal(editor, review, reviewPath, title) {
+  assert.equal(editor.session.actorId, review.authorId);
+  assert.equal(editor.session.email, `${editor.session.subject}@example.test`);
+  await editor.workspace.getByRole('img', { name: editor.session.email, exact: true }).waitFor();
+  await editor.workspace.getByRole('link', { name: 'Home', exact: true }).click();
+  const proposal = homeGroup(editor, 'Your proposals')
+    .getByRole('link', { name: new RegExp(`^${title} · Ready to publish · `) });
+  const [opened] = await Promise.all([
+    editor.page.waitForResponse(item => new URL(item.url()).pathname === reviewPath && item.request().method() === 'GET'),
+    proposal.click(),
+  ]);
+  assert.equal(opened.status(), 200);
+  assert.equal((await opened.json()).id, review.id);
+  const listed = editor.workspace.getByRole('combobox', { name: 'Review to inspect', exact: true })
+    .locator(`option[value="${review.id}"]`);
+  assert.match(await listed.textContent(), new RegExp(`^${title} · You · Ready to publish · `));
+}
+
 async function qualify(browser, config, assets, backend) {
   const modelId = config.models[backend];
   const editor = await openWorkspace(browser, config, assets, modelId, 'editor');
@@ -492,13 +521,19 @@ async function qualify(browser, config, assets, backend) {
   assert.equal(review.state, 'ready');
   assert.equal(review.baseVersion, main.headVersion);
   assert.equal((await api(viewer, base, branch)).headVersion, main.headVersion);
+  const reviewPath = `${model}/reviews/${review.id}`;
+  await checkOwnProposal(editor, review, reviewPath, renamed);
   await editor.workspace.getByRole('heading', { name: 'Ready to publish', exact: true }).waitFor();
   assert.equal(await button(editor, 'Publish').count(), 0);
 
-  const reviewPath = `${model}/reviews/${review.id}`;
   const candidate = await api(curator, base, `${reviewPath}/rdf`);
   assert.equal(sha256(candidate), review.candidateSha256);
   assert(candidate.includes(Buffer.from(`"${renamed}"`)));
+  // A curator's Home lists the proposal as waiting for review, without its author, because the host shows no
+  // contact details (Req 5.2).
+  await curator.workspace.getByRole('link', { name: 'Home', exact: true }).click();
+  await homeGroup(curator, 'Waiting for review')
+    .getByRole('link', { name: new RegExp(`^${renamed} · Ready to publish · `) }).waitFor();
   await curator.review.click();
   const loaded = await inspectListedReview(curator, reviewPath, review.id, renamed);
   assert.equal(loaded.id, review.id);
@@ -547,7 +582,7 @@ async function qualify(browser, config, assets, backend) {
   assert.deepEqual(viewer.problems, [], 'Viewer browser errors');
   assert.deepEqual(scoped.problems, [], 'Scoped editor browser errors');
   for (const actor of [editor, curator, viewer, scoped]) await actor.context.close();
-  console.log(`PASS ${backend} Workspace OIDC role controls, CSRF, review, exact publication, refresh and stale draft`);
+  console.log(`PASS ${backend} Workspace OIDC role controls, CSRF, the signed-in account, Home's reviews, review, exact publication, refresh and stale draft`);
   console.log(`PASS ${backend} Workspace OIDC graph-scoped opening, exact projection after refresh and missing model graph refusal`);
   console.log(`PASS ${backend} Workspace conflict choices, non-conflicting RDF, both published parents and stale resolution refusal`);
   console.log(`PASS ${backend} delete/edit choices, curator four-eyes review and independent stale source rejection`);

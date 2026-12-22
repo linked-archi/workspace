@@ -72,6 +72,8 @@ async function reviewScreen(review: Omit<PlatformReview, 'id' | 'modelId' | 'bra
   await session.start({ ...stub, open: async () => opened, capabilities: async () => ({ ...await stub.capabilities(), write: 'propose' as const }) });
   mounted = createApp(ReviewScreen);
   mounted.use(pinia);
+  // Review reads the address's query, for a review that Home links to.
+  mounted.use(createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] }));
   mounted.provide(WorkspaceKey, {
     config: resolveConfig({ locale: 'en', privacy: { showContactDetails: options.showContactDetails ?? false } }, {}),
     t: createTranslator('en'), emit: () => {},
