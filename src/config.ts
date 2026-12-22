@@ -70,6 +70,18 @@ export interface WorkspaceConfig {
   readonly privacy?: { readonly showContactDetails: boolean };
   readonly branding?: WorkspaceBranding;
   readonly screens?: readonly WorkspaceScreen[];
+  /**
+   * Function that signs the person out of the host. A host that signs people in supplies it.
+   *
+   * When this function is set, the top bar ends with a Sign out button. The button calls the function, after
+   * asking for confirmation if there is unsaved work. The function must end the host's session and then send
+   * the browser to another page.
+   *
+   * If the function throws or its promise rejects, the workspace shows that sign-out failed and enables the
+   * button again. The workspace has no sign-in or sign-out of its own and calls no address for either
+   * (Req 1.11, WD-86).
+   */
+  readonly signOut?: () => void | Promise<void>;
 }
 
 /** The element's attributes, which take precedence over the same settings in `config`. */
@@ -92,6 +104,7 @@ export interface ResolvedConfig {
   readonly privacy: { readonly showContactDetails: boolean };
   readonly branding: WorkspaceBranding;
   readonly screens: readonly WorkspaceScreen[];
+  readonly signOut?: () => void | Promise<void>;
   readonly model?: string;
   readonly version?: string;
 }
@@ -187,6 +200,9 @@ export function resolveConfig(
   const given = config ?? {};
   const features = {} as Record<FeatureName, boolean>;
   for (const name of FEATURES) features[name] = given.features?.[name] ?? true;
+  if (given.signOut !== undefined && typeof given.signOut !== 'function') {
+    throw new WorkspaceError('config-invalid', 'signOut must be a function that signs the person out of the host.');
+  }
   return {
     source: given.source,
     getToken: given.getToken ?? (async () => null),
@@ -198,6 +214,7 @@ export function resolveConfig(
     privacy: { showContactDetails: given.privacy?.showContactDetails ?? false },
     branding: resolveBranding(given.branding),
     screens: resolveScreens(given.screens),
+    ...(given.signOut === undefined ? {} : { signOut: given.signOut }),
     model: nonEmpty(attributes.model),
     version: nonEmpty(attributes.version),
   };

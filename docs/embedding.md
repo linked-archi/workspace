@@ -57,6 +57,7 @@ The element's `config` property (`WorkspaceConfig`):
 | `privacy` | `{ showContactDetails: boolean }` | `false` |
 | `branding` | `{ name?, product?, mark? }`: the name, product name and mark the top bar shows, see [below](#name-and-mark) | Linked.Archi Workspace |
 | `screens` | a list of `{ id, label }`: screens of the host's own in the top bar, see [below](#a-screen-of-the-hosts-own) | none |
+| `signOut` | a function that signs the person out of the host; the top bar then ends with a **Sign out** button, see [below](#signing-out) | none, and no **Sign out** button |
 
 Set `privacy.showContactDetails` to `true` to show recognized contact values on fact sheets. The default keeps
 them out of the subscription display, property forms, and fact-sheet and review RDF previews, and shows a
@@ -142,6 +143,9 @@ token for each POST and shows the actions the server offers for this model. An o
 setting can narrow the available actions. The server checks its current grants and review policy at
 each operation. If the signed-in account changes, reload the host page to mount a new source. Draft
 recovery for this session mode stays within the page.
+
+To offer **Sign out** in the top bar, give the workspace the host's sign-out function, as
+[Signing out](#signing-out) describes.
 
 ### Bearer credentials
 
@@ -350,6 +354,41 @@ document.getElementById('ea').config = {
   there yet.
 - **In Vue**, the children of `<LaWorkspace>` go into the element, so the same `slot` attribute works:
   `<LaWorkspace :config="config"><section slot="screen-costs">…</section></LaWorkspace>`.
+
+## Signing out
+
+The workspace has no sign-in or sign-out of its own. A host that signs people in gives the workspace its
+sign-out function as `signOut`, and the top bar then ends with a **Sign out** button.
+
+```js
+workspace.config = {
+  source: mySource,
+  signOut: async () => {
+    await endMySession();             // the host's own call that ends its session
+    location.assign('/signed-out');   // then leave this page
+  },
+};
+```
+
+- **What the function does.** It ends the host's session and then sends the browser to another page. The
+  workspace calls no address itself and does not reload the page. After the function has completed, the button
+  stays disabled, because the browser is leaving the page.
+- **Unsaved work.** If the draft has changes, the editing session of a view is open or an extension is open in
+  the Metamodel Studio, the button first shows *You have unsaved changes. Sign out anyway?* under the top bar.
+  The workspace calls the function only after **Sign out** is chosen there. The workspace does not ask a
+  second time when the browser leaves the page.
+- **The draft.** Before the workspace calls the function, it waits until the draft has been saved for
+  recovery. A draft that is kept in the browser is offered again the next time the same version of the model
+  is opened. A draft that is kept only for the lifetime of the page, as with
+  [hosted sign-in](#hosted-sign-in), is lost when the browser leaves the page.
+- **Failure.** If the function throws or its promise rejects, the workspace shows *Could not sign out. Try
+  again.* and enables the button again. The workspace does not show the error's own text and dispatches no
+  `la-error`.
+- **Going back.** A browser can restore the page from its back/forward cache after sign-out, for example when
+  the person goes back. The workspace then loads the page again, so that the page does not show the model to
+  a person who has signed out. The host answers that request as it answers a browser that is not signed in.
+- **Without `signOut`** there is no button. A value that is not a function stops the workspace with
+  `config-invalid`.
 
 ## Attributes
 

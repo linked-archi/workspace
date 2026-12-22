@@ -191,6 +191,9 @@ export const useSessionStore=defineStore('session',()=>{
     || (reviewListStatus.value === 'available' && !!listedReview.value));
   const submittedChange = shallowRef<{ changeSet: string; reviewId: string }>();
   const revision=ref(0),busy=ref(false),actionError=ref(''),notice=ref(''),search=ref(''),selected=ref('');
+  // True from the moment sign-out starts. The host's sign-out function sends the browser to another page, so
+  // while this is true the workspace does not ask again about unsaved work (Req 1.11, WD-86).
+  const signingOut = ref(false);
   const selectedTypes = ref<string[]>([]);
   const relationFilters = ref<InventoryRelationFilter[]>([]);
   const propertyFilters = ref<InventoryPropertyFilter[]>([]);
@@ -577,6 +580,10 @@ export const useSessionStore=defineStore('session',()=>{
     return [...groups.values()];
   });
   const dirty=computed(()=>draftChanges.value>0),canUndo=computed(()=>{revision.value;return !!editor.value?.history.length;}),canRedo=computed(()=>{revision.value;return !!editor.value?.future.length;});
+  // True when leaving the page would lose work: the draft has changes, the editing session of a view is open,
+  // or an extension is open in Metamodel Studio. Such an extension exists only in this page until its
+  // documents are published (PD-21).
+  const unsavedWork = computed(() => dirty.value || stagedEditOpen.value || studioEditOpen.value);
   /** The open draft has something to submit: changes, or the revision it moves the model to (PD-16). */
   const submittable = computed(() => dirty.value || moving.value);
   let source:ModelSource|undefined,stopped=false,unsubscribe:(()=>void)|undefined;
@@ -765,6 +772,31 @@ export const useSessionStore=defineStore('session',()=>{
   }
 
   async function act(fn:()=>unknown|Promise<unknown>){actionError.value='';busy.value=true;try{await fn();}catch(e){actionError.value=e instanceof Error?e.message:String(e);}finally{busy.value=false;}}
+  /**
+   * Signs the person out by calling `hostSignOut`, the host's sign-out function (Req 1.11, WD-86).
+   *
+   * Waits first until the draft has been saved for recovery. The host's function sends the browser to another
+   * page, and a write that is still in progress then would be lost.
+   *
+   * Returns `true` if the host's function completed. `signingOut` then stays `true`, because the browser is
+   * leaving the page. Returns `false` if sign-out was already in progress, or if the host's function threw or
+   * rejected. After such a failure the store shows `failed` as its error message, and sign-out can be tried
+   * again.
+   */
+  async function signOut(hostSignOut: () => void | Promise<void>, failed: string): Promise<boolean> {
+    if (signingOut.value) return false;
+    actionError.value = '';
+    signingOut.value = true;
+    try {
+      await persistence;
+      await hostSignOut();
+      return true;
+    } catch {
+      signingOut.value = false;
+      actionError.value = failed;
+      return false;
+    }
+  }
   async function importFile(file: File) {
     if (stopped || busy.value || status.value !== 'open') return;
     await act(async () => {
@@ -2070,5 +2102,5 @@ export const useSessionStore=defineStore('session',()=>{
     canManageServicePrincipals,servicePrincipalDirectory,servicePrincipalStatus,servicePrincipalError,loadServicePrincipals,
     changeServicePrincipals,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
     canResolveHostedMerge,platformResolutionOptions,resolveHostedMerge,
-    start,stop,fail,whenStarted:()=>started,act,importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
+    start,stop,fail,whenStarted:()=>started,act,unsavedWork,signingOut,signOut,importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
 });

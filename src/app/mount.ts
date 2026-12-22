@@ -94,17 +94,26 @@ export function mountWorkspace(container: Element, config: ResolvedConfig, emit:
     if (session.error) emit('la-error', { code: session.error.code, message: session.error.message });
   }
 
-  // An extension open in the Metamodel Studio's page is kept by this page alone (PD-21), as a draft is.
-  const isDirty = () => session.dirty || session.stagedEditOpen || session.studioEditOpen;
+  const isDirty = () => session.unsavedWork;
   const beforeUnload = (event: BeforeUnloadEvent) => {
-    if (isDirty()) { event.preventDefault(); event.returnValue = ''; }
+    // Do not ask during sign-out. The top bar has already asked about unsaved work, before the host ended the
+    // session (Req 1.11, WD-86).
+    if (isDirty() && !session.signingOut) { event.preventDefault(); event.returnValue = ''; }
   };
   window.addEventListener('beforeunload', beforeUnload);
+  // After sign-out the browser can restore this page from its back/forward cache, for example when the person
+  // goes back. The restored page would show the model to a person who has signed out, so the page is loaded
+  // again, and the host answers as it does for a browser that is not signed in (Req 1.11, WD-86).
+  const pageShow = (event: PageTransitionEvent) => {
+    if (event.persisted && session.signingOut) window.location.reload();
+  };
+  window.addEventListener('pageshow', pageShow);
   return {
     isDirty,
     unmount() {
       alive = false;
       window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('pageshow', pageShow);
       stopDirtyWatch();
       stopSubmissionWatch();
       app.unmount();

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import type { RouteLocationRaw } from 'vue-router';
 import { useWorkspace } from './context';
 import { useSessionStore } from '../stores/session';
@@ -53,6 +53,35 @@ const brandProduct = config.branding.product
 const identity = computed(() => session.capabilities?.identity);
 const initials = computed(() => (identity.value?.name ?? '')
   .split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join(''));
+
+// The Sign out button is shown only when the host supplied a sign-out function (Req 1.11, WD-86).
+// If there is unsaved work, the top bar asks for confirmation before it calls that function. The browser's
+// own question about leaving the page would come too late, after the host had ended the session.
+const confirming = ref(false);
+const question = useId();
+const signOutButton = ref<HTMLButtonElement | null>(null);
+const confirmButton = ref<HTMLButtonElement | null>(null);
+watch(() => session.unsavedWork, unsaved => { if (!unsaved) confirming.value = false; });
+
+async function askSignOut(): Promise<void> {
+  if (!session.unsavedWork) return signOut();
+  confirming.value = true;
+  await nextTick();
+  confirmButton.value?.focus();
+}
+async function cancelSignOut(): Promise<void> {
+  confirming.value = false;
+  await nextTick();
+  signOutButton.value?.focus();
+}
+async function signOut(): Promise<void> {
+  const hostSignOut = config.signOut;
+  if (!hostSignOut || await session.signOut(hostSignOut, t('account.signOutFailed'))) return;
+  // Sign-out failed. Hide the confirmation and return focus to the Sign out button, so it can be tried again.
+  confirming.value = false;
+  await nextTick();
+  signOutButton.value?.focus();
+}
 </script>
 
 <template>
@@ -76,6 +105,13 @@ const initials = computed(() => (identity.value?.name ?? '')
       <span v-if="session.capabilities && !session.canWrite" class="law-chip law-chip--quiet">{{ t('source.readOnly') }}</span>
       <span class="law-chip" :class="{ 'law-chip--draft': session.draftChanges > 0 }" aria-live="polite">{{ draftText }}</span>
       <span v-if="identity" class="law-avatar" role="img" :aria-label="identity.name" :title="identity.name">{{ initials }}</span>
+      <button v-if="config.signOut" ref="signOutButton" type="button" class="law-signout"
+        :disabled="session.busy || session.signingOut" @click="askSignOut">{{ t('account.signOut') }}</button>
     </div>
   </header>
+  <div v-if="confirming" class="law-banner" role="group" :aria-labelledby="question">
+    <span :id="question">{{ t('account.signOutUnsaved') }}</span>
+    <button ref="confirmButton" type="button" :disabled="session.signingOut" @click="signOut">{{ t('account.signOut') }}</button>
+    <button type="button" :disabled="session.signingOut" @click="cancelSignOut">{{ t('action.cancel') }}</button>
+  </div>
 </template>
