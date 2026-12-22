@@ -10,6 +10,7 @@ import ElementRelations from './ElementRelations.vue';
 import ElementGraph from './ElementGraph.vue';
 import DerivationDetails from './DerivationDetails.vue';
 import ElementViewList from './ElementViewList.vue';
+import ElementHistory from './ElementHistory.vue';
 import PropertyEditor from './PropertyEditor.vue';
 import NestedPropertyEditor from './NestedPropertyEditor.vue';
 
@@ -234,6 +235,9 @@ async function remove() {
         </div>
         <div v-if="activeTab === 'subscriptions' && subscriptions" class="law-fact-main">
           <ElementSubscriptions :rows="subscriptions" />
+        </div>
+        <div v-else-if="sourceDetailTab === 'history' && session.offersHistory" class="law-fact-main">
+          <ElementHistory :element="element.iri" />
         </div>
         <div v-else-if="sourceDetailTab" class="law-fact-main">
           <section class="law-panel">

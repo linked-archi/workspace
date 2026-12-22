@@ -70,6 +70,7 @@ export interface SourceCapabilities {
   readonly sharedReports?: SharedReportAccess;
   /** Present when the hosted workspace lists the metamodel sets it published: what else this user may do (Req 14.5). */
   readonly metamodelSets?: MetamodelSetAccess;
+  /** The open model's `history()` lists what each version changed in an element (Req 7.7). */
   readonly history: boolean;
   readonly comments: boolean;
   readonly todos: boolean;
@@ -143,6 +144,66 @@ export interface FacetCounts {
 export interface ElementQuads {
   readonly iri: string;
   readonly quads: readonly Quad[];
+}
+
+/**
+ * What one version changed in one concept, as History lists it (Req 7.7). It names what changed, not the values:
+ * those are in the version and the one before it.
+ */
+export interface HistoryChange {
+  /** The concept that changed: the element itself, or a relationship with an end at it. */
+  readonly subject: string;
+  readonly kind: 'model' | 'element' | 'relationship' | 'view' | 'folder' | 'other';
+  readonly status: 'added' | 'changed' | 'removed';
+  /** For a changed concept: the properties whose values changed. */
+  readonly properties?: readonly string[];
+  /** For a relationship: its types. */
+  readonly types?: readonly string[];
+  /** For a relationship: its source, in the later of the two versions that has the relationship. */
+  readonly source?: string;
+  /** For a relationship: its target, in the later of the two versions that has the relationship. */
+  readonly target?: string;
+}
+
+/** One version in an element's History (Req 7.7). */
+export interface HistoryEntry {
+  readonly id: string;
+  /** The version's parents: none for the model's first version, two for a merge. */
+  readonly parents: readonly string[];
+  /** When the version was published, as an ISO 8601 date and time. */
+  readonly publishedAt?: string;
+  /** The id of the account that published the version, as reviews name their authors. */
+  readonly publishedBy?: string;
+  /** Where the change came from, as its review says: `workspace`, `la-gram`, `merge`, `import` or `agent`. */
+  readonly origin?: string;
+  /** Who proposed the change, as its review says. */
+  readonly authorId?: string;
+  /** The name of the program that proposed the change (PD-23). Absent for a person. */
+  readonly authorName?: string;
+  readonly message?: string;
+  /** When the change was proposed, as an ISO 8601 date and time. */
+  readonly createdAt?: string;
+  /** The review the version was published from. Present only when the account may open that review. */
+  readonly review?: string;
+  /**
+   * What the version changed in the element and in the relationships with an end at it. Absent for the model's
+   * first version, which already held the element, and for a version whose changes were not recorded.
+   */
+  readonly changes?: readonly HistoryChange[];
+  /** `false` when the source did not record what the version changed. */
+  readonly recorded?: false;
+}
+
+/** A page of an element's History, newest first (Req 7.7). */
+export interface HistoryPage {
+  readonly versions: readonly HistoryEntry[];
+  /** Present when the History may go on: pass it as `before` to read the next, older page. */
+  readonly next?: string;
+  /**
+   * True when the page passed versions whose changes were not recorded. Such a version is not listed, and it may
+   * have changed the element too.
+   */
+  readonly unrecorded: boolean;
 }
 
 export type ChangeOrigin = 'workspace' | 'la-gram' | 'git' | 'import' | 'agent';
@@ -347,6 +408,12 @@ export interface OpenModel {
   query(query: InventoryQuery): Promise<Page<ElementRow>>;
   facets(query: InventoryQuery): Promise<FacetCounts>;
   element(iri: string): Promise<ElementQuads>;
+  /**
+   * Reads a page of an element's History: the versions of the open branch that changed the element or a
+   * relationship with an end at it, newest first (Req 7.7). `before` is the `next` of the page before; without
+   * it the page starts at the branch's latest version. Used only while `capabilities()` reports `history`.
+   */
+  history?(element: string, before?: string): Promise<HistoryPage>;
   submit(change: ChangeSet): Promise<SubmitResult>;
   watch?(onChange: (version: VersionRef) => void): () => void;
   close(): Promise<void>;

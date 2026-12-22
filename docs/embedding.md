@@ -178,6 +178,17 @@ to five: *Waiting for review*, shown to an account that may publish, *Your propo
 learns the account from the platform's session: `actorId` finds the account's own proposals, and the top bar
 shows `email`, the address that the identity provider verified. With a platform that sends no `actorId`, no
 proposal is shown as the account's own and the top bar shows no account.
+
+When the platform's editing access reports `history`, a fact sheet's **History** lists the versions of the
+selected branch that changed the element or a relationship with an end at it, newest first. Each says when the
+version was published and, from the review it was published from, its title, its origin and its author, named as
+Review names them. It names the fields that changed as the element's form does, and a relationship by its type and
+the element at its other end. A contact field is named only when `privacy.showContactDetails` is `true`.
+*Published by …* says who published a version when that was not its author, and **Open review** opens the review
+in Review when the account may open it and the branch lists it. **Show older changes** reads the next page. The
+platform leaves out what the account may not read. A version that does not record what it changed is not listed,
+and History says when it passed one. History is offered also where the host sets an `access` limit, and not with
+bearer credentials.
 A workspace administrator manages **Administration → Review policy**. Optional review enables
 eligible editors to inspect their draft and choose **Submit to branch** to publish it themselves.
 **Submit for review** leaves the candidate pending for a curator. The server validates the candidate,
@@ -522,6 +533,11 @@ workspace offers:
   revision and changes nothing, with `platform.adoption` naming the revision and, as `from`, the set the
   version is on. A review that puts a model on a set, or on another revision of its set, names it as its
   `assetBundle`;
+- with `history: true` and a `history()` function on the open model, the fact sheet's **History** lists what each
+  version changed in the element. The function is given the element's IRI and answers a page of the versions that
+  changed the element or a relationship with an end at it, newest first, each with its changes (`HistoryPage`).
+  The page's `next` comes back as the second argument for the next, older page. The stub source answers with its
+  one version;
 - with `sharedReports` among the capabilities and a `sharedReports` API on the open model's `platform`, Reports
   lists the model's shared report definitions. The capability's `add` and `manage` say whether the user shares
   definitions and removes other users'. Each change carries the revision of the list it was prepared against

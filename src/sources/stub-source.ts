@@ -75,6 +75,11 @@ export function createStubSource(options: StubSourceOptions = {}): ModelSource {
           return { types };
         },
         element: async iri => ({ iri, quads: [] }),
+        // The stub has one version, its first, and every element it lists is in it. So an element's History is
+        // that version alone. Used only when the capabilities claim `history`.
+        history: async element => ({
+          versions: STUB_ROWS.some(row => row.iri === element) ? [{ id: 'stub', parents: [] }] : [], unrecorded: false,
+        }),
         submit: async () => ({ status: 'refused', reason: 'The stub source accepts no changes.' }),
         close: async () => undefined,
       };

@@ -193,6 +193,10 @@
 .law-fact-rail:only-child {grid-column:1 / -1;}
 .law-fact-list {list-style:none;margin:0;padding:0;overflow-wrap:anywhere;}
 .law-fact-list > li + li {margin-block-start:8px;padding-block-start:8px;border-top:1px solid var(--law-border);}
+.law-history h3 {margin:0;font-size:13px;}
+.law-history .law-fact-list p,.law-history .law-fact-list ul {margin:4px 0 0;}
+.law-history .law-fact-list ul {padding-inline-start:18px;}
+.law-history > p,.law-history > button {margin-block-start:12px;}
 .law-fact-rail p,.law-finding-message {margin:0;}
 .law-finding-message + code {margin-block:4px;}
 .law-fact-rdf {margin:0;overflow:auto;font-family:var(--law-font-mono);}
