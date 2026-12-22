@@ -15,12 +15,14 @@ import {
 } from './metamodel-sets';
 import { makePlatformAssetSource, readPinnedDocuments, type PinnedBundleReader } from './platform-assets';
 import { readGitStatus } from './platform-git';
+import { readVersionHistory } from './version-history';
 import {
   readSharedReportList, sameReportDefinition, SHARED_REPORT_ID, type SharedReportAccess, type SharedReportList, type SharedReports,
 } from './shared-reports';
 import {
   MODEL_SOURCE_INTERFACE_VERSION,
-  type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGit, type PlatformGraphRole,
+  type HistoryPage, type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGit,
+  type PlatformGraphRole,
   type PlatformReview, type PlatformReviewSummary, type ReviewPolicy, type WorkspaceReviewSettings, type SourceCapabilities, type VersionRef,
   type SourceIdentity,
 } from './model-source';
@@ -211,16 +213,18 @@ export class PlatformModelSource implements ModelSource {
     let propose = this.allows('propose');
     let publish = this.allows('publish');
     let administer = false;
+    let history = false;
     let reviewSettings: WorkspaceReviewSettings | undefined;
     if (this.sessionUrl) {
       const access = await this.json<{ propose: boolean; publish: boolean; reviewPolicy?: ReviewPolicy;
         workspaceId?: string; manageReviewPolicy?: boolean; manageMembers?: boolean; manageServicePrincipals?: boolean;
-        directSave?: boolean;
+        directSave?: boolean; history?: boolean;
         git?: { deliver: boolean; submit: boolean }; reportDefinitions?: { add: boolean; manage: boolean };
         assetBundles?: { publish: boolean; adopt?: boolean } }>('/editing-access');
       const shared = access?.reportDefinitions;
       const sets = access?.assetBundles;
-      if (typeof access?.propose !== 'boolean' || typeof access.publish !== 'boolean' || (access.git !== undefined &&
+      if (typeof access?.propose !== 'boolean' || typeof access.publish !== 'boolean' ||
+          (access.history !== undefined && typeof access.history !== 'boolean') || (access.git !== undefined &&
           (typeof access.git?.deliver !== 'boolean' || typeof access.git.submit !== 'boolean')) ||
           (shared !== undefined && (typeof shared?.add !== 'boolean' || typeof shared.manage !== 'boolean')) ||
           (sets !== undefined && (typeof sets?.publish !== 'boolean' || typeof access.workspaceId !== 'string' ||
@@ -239,6 +243,9 @@ export class PlatformModelSource implements ModelSource {
         ? { deliver: access.git.deliver, submit: access.git.submit } : undefined;
       propose = propose && access.propose;
       publish = publish && access.publish;
+      // History is for every account that reads the model, so a host that limits this element to proposing or
+      // publishing still offers it (PD-24).
+      history = access.history === true;
       this.memberWorkspace = access.manageMembers === true && this.config.access === undefined
         ? opaqueId(access.workspaceId ?? '') : undefined;
       // As for members: a platform without service principals says nothing, and a host limit offers none (WD-84).
@@ -260,7 +267,8 @@ export class PlatformModelSource implements ModelSource {
       ...(this.memberWorkspace ? { manageMembers: true } : {}),
       ...(this.servicePrincipalWorkspace ? { manageServicePrincipals: true } : {}), ...(reviewSettings ? { reviewSettings } : {}),
       ...(this.reportAccess ? { sharedReports: this.reportAccess } : {}),
-      ...(this.setAccess ? { metamodelSets: this.setAccess } : {}), history: false, comments: false, todos: false, resources: false, serverQuery: false, live: false,
+      ...(this.setAccess ? { metamodelSets: this.setAccess } : {}), history, comments: false, todos: false, resources: false,
+      serverQuery: false, live: false,
       ...(this.sessionUrl && this.account ? { identity: this.account } : {}),
     };
   }
@@ -541,6 +549,17 @@ export class PlatformModelSource implements ModelSource {
         (review.createdAt !== undefined && (typeof review.createdAt !== 'string' || !Number.isFinite(Date.parse(review.createdAt))))))
       throw new Error('The platform returned an invalid list of reviews for this branch.');
     return list.reviews;
+  }
+
+  /**
+   * Reads a page of an element's History on a branch: the versions that changed the element or a relationship with
+   * an end at it, newest first, with the changes of each (Req 7.7, PD-24). The platform leaves out what the account
+   * may not read.
+   */
+  private async history(branchId: string, element: string, before: string | undefined, signal: AbortSignal): Promise<HistoryPage> {
+    if (typeof element !== 'string' || !element) throw new Error('Name the element by its IRI.');
+    const query = new URLSearchParams({ element, ...(before === undefined ? {} : { before: opaqueId(before) }) });
+    return readVersionHistory(await this.json(`/branches/${opaqueId(branchId)}/versions?${query}`, undefined, signal), element);
   }
 
   private async branches(signal?: AbortSignal): Promise<readonly PlatformBranch[]> {
@@ -831,6 +850,9 @@ export class PlatformModelSource implements ModelSource {
             throw error;
           }
         },
+        // The editing access says whether the platform serves History, and the source reads it with the platform's
+        // session only. So a host with bearer credentials offers no History (PD-24).
+        ...(this.sessionUrl ? { history: (element: string, before?: string) => this.history(branch.id, element, before, signal) } : {}),
         close: async () => { lifetime.abort(); await local.close(); },
       };
     } catch (failure) {

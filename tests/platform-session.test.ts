@@ -478,6 +478,99 @@ describe('the signed-in account', () => {
   });
 });
 
+describe("an element's History (Req 7.7, PD-24)", () => {
+  const element = 'https://example.test/shop/payments';
+  const serves = 'https://example.test/shop/serves-payments';
+  const editor = 'oidc-' + 'a'.repeat(64);
+  const curator = 'oidc-' + 'c'.repeat(64);
+  const program = 'svc-' + 'b'.repeat(64);
+  const label = 'http://www.w3.org/2004/02/skos/core#prefLabel';
+  // A page as the platform answers it: the graphs of each change are the platform's, and History does not show them.
+  const page = () => ({
+    versions: [
+      { id: 'version-3', parents: ['version-2'], publishedAt: '2026-12-22T10:00:00Z', publishedBy: curator, origin: 'workspace',
+        authorId: editor, message: 'Rename Payments', createdAt: '2026-12-22T09:00:00Z', review: 'review-3',
+        changes: [{ subject: element, kind: 'element', status: 'changed', graphs: ['semantic'], properties: [label] }] },
+      { id: 'version-2', parents: ['version-1', 'version-0'], publishedAt: '2026-12-21T10:00:00Z', publishedBy: curator,
+        origin: 'merge', authorId: program, authorName: 'Nightly import',
+        changes: [{ subject: serves, kind: 'relationship', status: 'added', graphs: ['semantic', 'model'],
+          types: ['https://example.test/onto#Serving'], source: 'https://example.test/shop/web-shop', target: element }] },
+    ] as Record<string, unknown>[],
+    next: 'version-2' as unknown,
+    unrecorded: true,
+  });
+  const withoutGraphs = (answer: ReturnType<typeof page>) => ({
+    ...answer, versions: answer.versions.map(entry => ({
+      ...entry, changes: (entry.changes as Record<string, unknown>[]).map(({ graphs: _graphs, ...change }) => change),
+    })),
+  });
+
+  /** The platform answers the branch's versions with `answer` and records each request's query. */
+  function serveVersions(fetcher: ReturnType<typeof prepare>['fetcher'], answer: () => unknown) {
+    const previous = fetcher.getMockImplementation()!;
+    const asked: URLSearchParams[] = [];
+    fetcher.mockImplementation(async (url, request) => {
+      const target = new URL(url);
+      if (target.pathname !== MODEL + '/branches/' + BRANCH.id + '/versions') return previous(url, request);
+      asked.push(target.searchParams);
+      return Response.json(answer());
+    });
+    return asked;
+  }
+
+  it('offers History when the editing access says so, also under a host limit, and never to a bearer host', async () => {
+    const { access, source } = prepare();
+    expect((await source().capabilities()).history).toBe(false);
+    Object.assign(access, { history: true });
+    expect((await source().capabilities()).history).toBe(true);
+    expect((await source({ access: 'propose' }).capabilities()).history).toBe(true);
+    expect((await source({ authentication: 'bearer' }).capabilities()).history).toBe(false);
+    const bearer = await source({ authentication: 'bearer' }).open(modelRef);
+    try { expect(bearer.history).toBeUndefined(); } finally { await bearer.close(); }
+    Object.assign(access, { history: 'yes' });
+    await expect(source().capabilities()).rejects.toThrow('invalid editing access');
+  });
+
+  it("reads a page of the element's History on the open branch, and the page after it", async () => {
+    const { fetcher, source } = prepare();
+    const asked = serveVersions(fetcher, page);
+    const opened = await source().open(modelRef);
+    try {
+      await expect(opened.history!(element)).resolves.toEqual(withoutGraphs(page()));
+      await opened.history!(element, 'version-2');
+      expect(asked.map(query => Object.fromEntries(query))).toEqual([{ element }, { element, before: 'version-2' }]);
+      await expect(opened.history!(element, '../reviews')).rejects.toThrow('identifier is invalid');
+    } finally { await opened.close(); }
+  });
+
+  it('refuses a page with a change of another element, an invalid id, or more versions than a page holds', async () => {
+    const { fetcher, source } = prepare();
+    let answer: unknown;
+    serveVersions(fetcher, () => answer);
+    const opened = await source().open(modelRef);
+    const change = (fields: Record<string, unknown>) => {
+      const invalid = page();
+      invalid.versions[1] = { ...invalid.versions[1], changes: [{ ...(invalid.versions[1].changes as object[])[0], ...fields }] };
+      return invalid;
+    };
+    try {
+      for (const invalid of [
+        change({ source: 'https://example.test/shop/hosting', target: 'https://example.test/shop/web-shop' }),
+        change({ status: 'renamed' }), change({ types: 'https://example.test/onto#Serving' }),
+        { ...page(), next: '../next' }, { ...page(), unrecorded: undefined },
+        { ...page(), versions: Array.from({ length: 101 }, (_, index) => ({ id: `version-${index}`, parents: [] })) },
+        { ...page(), versions: [{ ...page().versions[0], publishedBy: 'curator' }] },
+        { ...page(), versions: [{ ...page().versions[0], parents: ['version-2', 'version-2'] }] },
+        { ...page(), versions: [{ ...page().versions[0], recorded: false }] },
+        { ...page(), versions: [{ ...page().versions[1], authorName: 'n'.repeat(121) }] },
+      ]) {
+        answer = invalid;
+        await expect(opened.history!(element)).rejects.toThrow('invalid list of versions');
+      }
+    } finally { await opened.close(); }
+  });
+});
+
 describe('branch review directory and policy', () => {
   const settings = { workspaceId: 'architecture', reviewPolicy: 'optional', manageReviewPolicy: true, directSave: true };
 

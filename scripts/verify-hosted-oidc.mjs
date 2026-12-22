@@ -475,6 +475,51 @@ async function checkOwnProposal(editor, review, reviewPath, title) {
   assert.match(await listed.textContent(), new RegExp(`^${title} · You · Ready to publish · `));
 }
 
+/**
+ * Checks the History of the element the editor renamed, once the curator has published the rename (Req 7.7, PD-24).
+ * It lists the rename, then the model's first version, which already held the element. The host shows no contact
+ * details, so no entry names the editor. The viewer reads no reviews and is told that another member published
+ * the change. The curator, who published it, may open its review, and *Open review* opens it in Review.
+ */
+async function checkHistory(curator, viewer, branchId, review, reviewPath, title) {
+  const versionsPath = `${viewer.modelPath}/branches/${branchId}/versions`;
+  for (const [actor, publisher] of [[viewer, 'Published by another member'], [curator, 'Published by you']]) {
+    await actor.inventory.click();
+    await name(actor, title).click();
+    await actor.workspace.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
+    const tabs = actor.workspace.getByRole('navigation', { name: 'Fact sheet tabs', exact: true });
+    const [listed] = await Promise.all([
+      actor.page.waitForResponse(item => new URL(item.url()).pathname === versionsPath && item.request().method() === 'GET'),
+      tabs.getByRole('link', { name: 'History', exact: true }).click(),
+    ]);
+    assert.equal(listed.status(), 200);
+    const { versions } = await listed.json();
+    assert.deepEqual(versions.map(version => version.review), [actor === curator ? review.id : undefined, undefined]);
+    const entries = actor.workspace.locator('.law-history ol > li');
+    await entries.nth(1).waitFor();
+    assert.equal(await entries.count(), 2);
+    const rename = entries.first();
+    assert.equal(await rename.getByRole('heading', { level: 3 }).textContent(), title);
+    assert.match(await rename.locator('p').first().textContent(), / · Workspace$/);
+    await rename.getByText(publisher, { exact: true }).waitFor();
+    await rename.getByText('Changed: Name', { exact: true }).waitFor();
+    assert.equal(await entries.nth(1).getByRole('heading', { level: 3 }).textContent(), "The model's first version");
+    await entries.nth(1).getByText('Added', { exact: true }).waitFor();
+    const open = rename.getByRole('link', { name: 'Open review', exact: true });
+    if (actor === viewer) {
+      assert.equal(await open.count(), 0);
+      continue;
+    }
+    const [opened] = await Promise.all([
+      actor.page.waitForResponse(item => new URL(item.url()).pathname === reviewPath && item.request().method() === 'GET'),
+      open.click(),
+    ]);
+    assert.equal(opened.status(), 200);
+    assert.equal((await opened.json()).id, review.id);
+  }
+  await viewer.inventory.click();
+}
+
 async function qualify(browser, config, assets, backend) {
   const modelId = config.models[backend];
   const editor = await openWorkspace(browser, config, assets, modelId, 'editor');
@@ -552,6 +597,7 @@ async function qualify(browser, config, assets, backend) {
   const refreshedAccess = await clickApi(viewer, button(viewer, 'Refresh version'), `${model}/editing-access`, 'GET', 200);
   assert(!refreshedAccess.propose && !refreshedAccess.publish && !refreshedAccess.directSave);
   await name(viewer, renamed).waitFor();
+  await checkHistory(curator, viewer, main.id, review, reviewPath, renamed);
   await button(scoped, 'Refresh version').click();
   await name(scoped, renamed).waitFor();
   await scoped.workspace.getByText('Graph-scoped model', { exact: true }).waitFor();
@@ -582,7 +628,7 @@ async function qualify(browser, config, assets, backend) {
   assert.deepEqual(viewer.problems, [], 'Viewer browser errors');
   assert.deepEqual(scoped.problems, [], 'Scoped editor browser errors');
   for (const actor of [editor, curator, viewer, scoped]) await actor.context.close();
-  console.log(`PASS ${backend} Workspace OIDC role controls, CSRF, the signed-in account, Home's reviews, review, exact publication, refresh and stale draft`);
+  console.log(`PASS ${backend} Workspace OIDC role controls, CSRF, the signed-in account, Home's reviews, review, exact publication, History, refresh and stale draft`);
   console.log(`PASS ${backend} Workspace OIDC graph-scoped opening, exact projection after refresh and missing model graph refusal`);
   console.log(`PASS ${backend} Workspace conflict choices, non-conflicting RDF, both published parents and stale resolution refusal`);
   console.log(`PASS ${backend} delete/edit choices, curator four-eyes review and independent stale source rejection`);

@@ -28,6 +28,10 @@ choose its title in **Review → Review to inspect**. Editors see their submissi
 Each proposal names its origin, and its author when it is your own (**You**) or a program's, by the program's
 name. Home lists the branch's proposals waiting for review, your own with their state, the latest published
 and your draft, each opening in Review, and the top bar shows the address you signed in with.
+A fact sheet's **History** lists the branch's versions that changed the element or its relationships, newest
+first: when each was published, who proposed it and from where, and which fields and relationships it changed.
+A version whose changes the platform did not record, such as one published before it recorded them, is not
+listed, and History says so.
 Review shows changed fields with old and new values,
 relationship endpoints, and named changes to diagram shapes and connections. Select **Compare diagram**
 on a changed view to see the reviewed versions side by side at the same scale. **Compare view** lists
@@ -98,8 +102,9 @@ when the chosen metamodel supplies them. Dates update when you edit the authored
 opt into read-only contact display. Saving preserves existing contact assertions in the shared RDF.
 Its context rail lists recorded RDF sources, containing views and the element IRI. **Views** opens a specific
 diagram, catalog or matrix, **Validation** links current findings to matching fields, and **RDF** shows the
-element's Turtle. **Comments**, **To-dos**, **Resources** and **History** show when the current source lacks
-those capabilities. Switching details keeps unapplied field input. **Relationships** groups related elements by
+element's Turtle. **History** lists what each version changed in the element, where the source keeps versions,
+as a hosted platform does. **Comments**, **To-dos**, **Resources**, and **History** with any other source, say
+that the source does not provide them. Switching details keeps unapplied field input. **Relationships** groups related elements by
 type and direction. Choose a relationship first to find an eligible target or create one in the same edit.
 Edit shaped relationship attributes and move hierarchy relationships to an eligible parent. **Graph** explores
 the draft's one-to-five-hop neighbourhood, with a navigable table. Validation and Review refresh their findings

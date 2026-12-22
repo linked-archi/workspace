@@ -48,6 +48,14 @@ describe('the stub source', () => {
     expect((await model.element(STUB_ROWS[0]!.iri)).quads).toEqual([]);
   });
 
+  it("lists its one version as each element's History, and claims History only when asked to (Req 7.7)", async () => {
+    expect((await createStubSource().capabilities()).history).toBe(false);
+    expect((await createStubSource({ capabilities: { history: true } }).capabilities()).history).toBe(true);
+    const model = await createStubSource().open(STUB_MODEL);
+    await expect(model.history!(STUB_ROWS[0]!.iri)).resolves.toEqual({ versions: [{ id: 'stub', parents: [] }], unrecorded: false });
+    await expect(model.history!('https://example.org/other')).resolves.toEqual({ versions: [], unrecorded: false });
+  });
+
   it('has no other model', async () => {
     await expect(createStubSource().open({ iri: 'https://example.org/other' })).rejects.toThrow(/no model/);
   });

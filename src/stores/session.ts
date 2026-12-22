@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { toWorkspaceError, WorkspaceError } from '../errors';
-import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformFinding, PlatformGitStatus, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef } from '../sources/model-source';
+import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, HistoryEntry, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformFinding, PlatformGitStatus, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef } from '../sources/model-source';
 import { isPlatformAccessLost } from '../sources/platform-source';
 import { isMemberListStale, type MemberDirectory, type WorkspaceMembers } from '../sources/workspace-members';
 import {
@@ -24,7 +24,7 @@ import { readCapabilityReport } from '../model/capability-report';
 import { readDependencyMatrix } from '../model/dependency-matrix';
 import { readInterfaceFlow } from '../model/interface-flow';
 import { REPORT_ROW_LIMIT } from '../model/report-answer';
-import { isContactFinding, mentionsContactAddress, withoutContactDetails } from '../model/contact-details';
+import { contactPaths, isContactFinding, mentionsContactAddress, withoutContactDetails } from '../model/contact-details';
 import { reviewConceptNames } from '../model/review-presentation';
 import {
   applyInventoryBulkEdit as applyBulkValues, archivedValue, inventoryBulkArchiveFields as commonBulkArchiveFields,
@@ -42,7 +42,7 @@ import { formatInfo, parseModelText, type ModelFormat } from '@linked.archi/kern
 import { snapshotOf } from '@linked.archi/kernel/model-manager/version-history.js';
 import { assetUrl } from '@linked.archi/kernel/metamodel-manager/bundled-assets.js';
 import type { ElementTypeInfo } from '@linked.archi/kernel/metamodel-manager/interfaces.js';
-import { IRI } from '@linked.archi/kernel/model-manager/vocabulary.js';
+import { conceptTypeAmong, IRI } from '@linked.archi/kernel/model-manager/vocabulary.js';
 import { buildQuery, viewpointOfAnswer, type ModelQuestion } from '@linked.archi/kernel/model-manager/questions.js';
 import type { ViewKind } from '@linked.archi/kernel/model-manager/interfaces.js';
 import { readElementHeader } from '../sources/element-header';
@@ -68,6 +68,21 @@ import { copyInventoryViewSettings, DuplicateInventoryViewNameError, savedInvent
 import { savedReportsForModel, type SavedReportScope } from './saved-reports';
 
 export type SessionStatus='idle'|'opening'|'open'|'error';
+/** The pages of an element's History read so far, from the open model they were read for (Req 7.7, WD-88). */
+export interface ElementHistory {
+  readonly model: OpenModel;
+  readonly element: string;
+  /** `loading` while a page is on its way; `error` when the last page could not be read. */
+  readonly status: 'loading' | 'ready' | 'error';
+  /** The versions of the pages read so far, newest first. */
+  readonly versions: readonly HistoryEntry[];
+  /** Where the next, older page starts. Absent once the History has been read to its end. */
+  readonly next?: string;
+  /** True when a page read so far passed versions that do not record what they changed. */
+  readonly unrecorded: boolean;
+  /** Why the last page could not be read. */
+  readonly error?: string;
+}
 type SavedInventoryViewsStatus = 'unavailable' | 'loading' | 'ready' | 'error';
 type SavedInventoryViewsError = '' | 'name' | 'duplicate' | 'storage' | 'findings';
 interface DraftTarget {
@@ -94,6 +109,10 @@ export const useSessionStore=defineStore('session',()=>{
   const reviewListStatus = ref<'idle' | 'loading' | 'available' | 'unavailable' | 'error'>('idle');
   const reviewListError = ref('');
   let reviewListRequest = 0;
+  // The selected element's History, as far as it has been read (Req 7.7). The source keeps the versions; the
+  // session keeps the pages of one element, for the open model only.
+  const elementHistory = shallowRef<ElementHistory>();
+  let historyRequest = 0;
   let settingsRequest = 0;
   const reviewSettings = computed(() => capabilities.value?.reviewSettings);
   const canManageReviewPolicy = computed(() => !!reviewSettings.value && !scoped.value &&
@@ -1228,6 +1247,38 @@ export const useSessionStore=defineStore('session',()=>{
     reviewsOnBranch.value = [];
     reviewListError.value = '';
     reviewListStatus.value = 'idle';
+    historyRequest++;
+    elementHistory.value = undefined;
+  }
+  /** Whether the open model's source lists what each version changed in an element (Req 7.7). */
+  const offersHistory = computed(() => capabilities.value?.history === true && !!openModel.value?.history);
+  /**
+   * Reads the first page of the selected element's History, unless it is read already for the open model or on its
+   * way. With `older`, reads the page after the pages read so far, and keeps them (Req 7.7, WD-88).
+   */
+  async function loadElementHistory(older = false) {
+    const model = openModel.value;
+    const element = selected.value;
+    const shown = elementHistory.value;
+    const read = shown?.model === model && shown.element === element ? shown : undefined;
+    if (!model?.history || !offersHistory.value || !element || read?.status === 'loading' ||
+        (older ? read?.next === undefined : read?.status === 'ready')) return;
+    const request = ++historyRequest;
+    const kept = older ? read : undefined;
+    const earlier = { versions: kept?.versions ?? [], unrecorded: kept?.unrecorded ?? false, ...(kept?.next ? { next: kept.next } : {}) };
+    elementHistory.value = { model, element, status: 'loading', ...earlier };
+    const current = () => !stopped && request === historyRequest && model === openModel.value;
+    try {
+      const page = await model.history(element, kept?.next);
+      if (!current()) return;
+      elementHistory.value = {
+        model, element, status: 'ready', versions: [...earlier.versions, ...page.versions],
+        unrecorded: earlier.unrecorded || page.unrecorded, ...(page.next === undefined ? {} : { next: page.next }),
+      };
+    } catch (error) {
+      if (!current()) return;
+      elementHistory.value = { model, element, status: 'error', ...earlier, error: error instanceof Error ? error.message : String(error) };
+    }
   }
   async function refreshPlatformReviews() {
     const model = openModel.value;
@@ -1956,6 +2007,22 @@ export const useSessionStore=defineStore('session',()=>{
     });
   }
   function labelOf(iri:string){revision.value;return editor.value?.labelOf(iri)??iri;}
+  // A type's ancestors, which name a relationship's type in History.
+  const typeAncestors = computed(() => { revision.value; return editor.value && typeClosure(editor.value.store); });
+  /**
+   * Returns the name of a relationship's type: the most specific of `types`, as the fact sheet's relationships name
+   * it. Returns `undefined` when the open model does not know any of them as a relationship's type.
+   */
+  function relationshipTypeLabel(types: readonly string[]): string | undefined {
+    const closure = typeAncestors.value;
+    const type = closure && types.length ? conceptTypeAmong(types, closure) : undefined;
+    return type === undefined ? undefined : labelOf(type);
+  }
+  /** Returns true for a property that the open model recognizes as holding contact details (WD-42). */
+  function isContactProperty(path: string): boolean {
+    revision.value;
+    return !!editor.value && contactPaths(editor.value).has(path);
+  }
   const metamodelInventory = computed(() => {
     revision.value;
     return metamodels.value.map(iri => {
@@ -2097,6 +2164,7 @@ export const useSessionStore=defineStore('session',()=>{
     elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, findingName, privateFinding,
     platformFindings, prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
     elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
+    elementHistory,offersHistory,loadElementHistory,relationshipTypeLabel,isContactProperty,
     hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canManageReviewPolicy,canSaveDirect,setReviewPolicy,submittedChange,
     canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,
     canManageServicePrincipals,servicePrincipalDirectory,servicePrincipalStatus,servicePrincipalError,loadServicePrincipals,
