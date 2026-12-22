@@ -18,7 +18,8 @@ The intended product:
   same source builds a standalone site. It has no backend of its own. It can open local RDF files or connect to a
   configured Linked.Archi platform model. A host can show its own name and mark in the top bar, and add screens
   of its own to it, filled with the host's markup in the host's styles
-  ([embedding](docs/embedding.md#a-screen-of-the-hosts-own)).
+  ([embedding](docs/embedding.md#a-screen-of-the-hosts-own)). A host that signs people in can add **Sign out**
+  to the top bar ([embedding](docs/embedding.md#signing-out)).
 
 ## Status
 

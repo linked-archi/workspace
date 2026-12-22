@@ -362,6 +362,124 @@ try {
     }
   });
 
+  await check("signs out through the host's function, and asks first when the draft has changes (Req 1.11, WD-86)", async () => {
+    const hostPage = await open('/host-test/');
+    const host = hostPage.locator('#first');
+    // Record the browser's own dialogs and dismiss them. A `beforeunload` dialog means that the workspace
+    // asked the browser to confirm leaving the page. Dismissing that dialog keeps the page open.
+    const dialogs = [];
+    hostPage.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); });
+    const calls = () => hostPage.evaluate(() => sessionStorage.getItem('sign-out-calls'));
+    const focused = locator => locator.evaluate(element => element.getRootNode().activeElement === element);
+    const fixture = await readFile(new URL('../tests/fixtures/archimate4-format-seed.ttl', import.meta.url), 'utf8');
+    try {
+      await host.evaluate((element, text) => {
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline', initial: { name: 'sign-out.ttl', text } },
+          assetBase: new URL('/dist/', location.href).href,
+          // Stands in for a host's sign-out function: it counts the call and then leaves for another page.
+          signOut: async () => {
+            sessionStorage.setItem('sign-out-calls', String(Number(sessionStorage.getItem('sign-out-calls') ?? 0) + 1));
+            location.assign('/host-test/?signed-out');
+          },
+        };
+      }, fixture);
+      await host.locator('.law-status').getByText('Acme format sample', { exact: false }).waitFor();
+      const signOut = host.locator('.law-topbar').getByRole('button', { name: 'Sign out', exact: true });
+      const look = await signOut.evaluate(button => {
+        const bar = getComputedStyle(button.closest('.law-topbar'));
+        const own = getComputedStyle(button);
+        return { onBar: own.backgroundColor === bar.backgroundColor, text: own.color === bar.color, last: button.nextElementSibling === null };
+      });
+      assert.deepEqual(look, { onBar: true, text: true, last: true });
+
+      // Create an element, so that the draft has changes.
+      await host.getByRole('link', { name: 'Inventory', exact: true }).click();
+      await host.getByRole('button', { name: 'Create', exact: true }).click();
+      const create = host.locator('form.law-inventory-create');
+      await create.getByLabel('Name', { exact: true }).fill('Sign-out check');
+      await create.getByRole('button', { name: 'Create', exact: true }).click();
+      await create.waitFor({ state: 'detached' });
+      await host.locator('.law-status').getByText(/^Draft · \d+ changes?$/).waitFor();
+
+      // Leaving the page with these changes makes the browser ask. This also shows that a `beforeunload`
+      // dialog is recorded here, so an empty list below means that the browser did not ask.
+      await hostPage.evaluate(() => { location.assign('/host-test/?elsewhere'); });
+      await hostPage.waitForFunction(() => true);
+      assert.deepEqual(dialogs, ['beforeunload']);
+      assert.equal(new URL(hostPage.url()).search, '');
+      dialogs.length = 0;
+
+      // Sign out asks under the top bar, before the host's function is called. Cancel keeps everything.
+      await signOut.click();
+      const confirmation = host.getByRole('group', { name: 'You have unsaved changes. Sign out anyway?', exact: true });
+      const confirm = confirmation.getByRole('button', { name: 'Sign out', exact: true });
+      await confirm.waitFor();
+      assert.equal(await focused(confirm), true);
+      assert.equal(await calls(), null);
+      await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await confirmation.waitFor({ state: 'detached' });
+      assert.equal(await focused(signOut), true);
+      assert.equal(await calls(), null);
+
+      // Confirming calls the host's function once. The browser leaves the page without asking again.
+      await signOut.click();
+      await confirm.click();
+      await hostPage.waitForURL(url => url.search === '?signed-out');
+      assert.equal(await calls(), '1');
+      assert.deepEqual(dialogs, []);
+    } finally {
+      await hostPage.close();
+    }
+  });
+
+  await check('loads the page again when the browser restores it after sign-out (Req 1.11, WD-86)', async () => {
+    const hostPage = await open('/host-test/');
+    const host = hostPage.locator('#first');
+    // The browser sends `pageshow` with `persisted` when it restores a page from its back/forward cache.
+    const restore = persisted => hostPage.evaluate(flag => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: flag }));
+    }, persisted);
+    // The mark is gone once the page has been loaded again. A page that is loaded again while this waits makes
+    // the evaluation fail, which fails the check.
+    const marked = () => hostPage.evaluate(async () => {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return window.restoredPageMark === true;
+    });
+    const fixture = await readFile(new URL('../tests/fixtures/archimate4-format-seed.ttl', import.meta.url), 'utf8');
+    try {
+      await host.evaluate((element, text) => {
+        window.restoredPageMark = true;
+        element.config = {
+          source: { kind: 'local', assetMode: 'offline', initial: { name: 'sign-out.ttl', text } },
+          assetBase: new URL('/dist/', location.href).href,
+          // Stands in for a host's sign-out function whose page the browser keeps: it ends nothing and stays.
+          signOut: async () => {},
+        };
+      }, fixture);
+      await host.locator('.law-status').getByText('Acme format sample', { exact: false }).waitFor();
+      const signOut = host.locator('.law-topbar').getByRole('button', { name: 'Sign out', exact: true });
+
+      // Before sign-out a restored page stays as it is: the person is still signed in.
+      await restore(true);
+      assert.equal(await marked(), true);
+      assert.equal(await signOut.isEnabled(), true);
+
+      await signOut.click();
+      await hostPage.waitForFunction(button => button.disabled, await signOut.elementHandle());
+      // A page that the browser shows for another reason is not loaded again.
+      await restore(false);
+      assert.equal(await marked(), true);
+
+      // After sign-out a restored page is loaded again, so it no longer shows the model. The evaluation that
+      // sends the event can end with the page it ran in.
+      await Promise.all([hostPage.waitForEvent('load'), restore(true).catch(() => undefined)]);
+      assert.equal(await marked(), false);
+    } finally {
+      await hostPage.close();
+    }
+  });
+
   await check('opens a deep link (Req 4.3)', async () => {
     const deep = await open('/host-test/#/admin');
     await deep.locator('#first').getByRole('heading', { level: 1, name: 'Administration' }).waitFor();

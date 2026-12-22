@@ -74,4 +74,15 @@ describe('resolveConfig', () => {
     expect(() => resolveConfig({ screens: [{ id: 'costs', label: '' }] }, {})).toThrow(/needs a label/);
     expect(() => resolveConfig({ screens: { id: 'costs' } as unknown as [] }, {})).toThrow(/list/);
   });
+
+  it('keeps the host\'s sign-out function, and has none when the host gives none (Req 1.11, WD-86)', () => {
+    const signOut = async () => {};
+    expect(resolveConfig({ signOut }, {}).signOut).toBe(signOut);
+    expect('signOut' in resolveConfig(undefined, {})).toBe(false);
+  });
+
+  it('refuses a signOut that is not a function (WD-86)', () => {
+    expect(() => resolveConfig({ signOut: '/logout' as unknown as () => void }, {})).toThrow(/signOut must be a function/);
+    expect(() => resolveConfig({ signOut: null as unknown as () => void }, {})).toThrow(WorkspaceError);
+  });
 });

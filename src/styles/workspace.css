@@ -83,6 +83,12 @@
   display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%;
   background: var(--law-topbar-line); color: var(--law-topbar-text-strong); font-size: 11px;
 }
+/* The Sign out button at the end of the top bar, shown when the host supplies a sign-out function (Req 1.11, WD-86). */
+.law-host .law-signout {
+  flex: none; padding: 3px 8px;
+  color: var(--law-topbar-text); background: var(--law-topbar-bg); border-color: var(--law-topbar-line);
+}
+.law-host .law-signout:hover:not(:disabled) { color: var(--law-topbar-text-strong); border-color: var(--law-topbar-text); }
 
 /* screens */
 .law-main { flex: 1; min-width: 0; outline: none; }
