@@ -49,7 +49,7 @@ import { readElementHeader } from '../sources/element-header';
 import { hasDatedLifecycleFields, readElementLifecycle } from '../sources/element-lifecycle';
 import { readLifecycleRoadmap } from '../sources/lifecycle-roadmap';
 import { compatiblePortfolioAxes, readPortfolio, readPortfolioProfile } from '../sources/portfolio-report';
-import { readElementSubscriptions } from '../sources/element-subscriptions';
+import { readAccountSubscriptions, readElementSubscriptions } from '../sources/element-subscriptions';
 import { readElementHierarchy, readElementRelations, readRelationChoices, readReparentOptions } from '../sources/element-relations';
 import { relationshipGraph, mostSpecificType } from '@linked.archi/kernel/model-manager/relationship-graph.js';
 import { typeClosure } from '@linked.archi/kernel/model-manager/model-queries.js';
@@ -552,6 +552,13 @@ export const useSessionStore=defineStore('session',()=>{
     revision.value;
     if (editor.value && selected.value && type) return readElementSubscriptions(editor.value, selected.value, type, showContactDetails);
   }
+  // The fact sheets the signed-in account subscribes to, for Home (Req 5.1, WD-89). Undefined when the source names
+  // neither a resource nor an e-mail address for the account, or when no fact sheet's form has a field of
+  // subscription records.
+  const accountSubscriptions = computed(() => {
+    revision.value;
+    return editor.value ? readAccountSubscriptions(editor.value, capabilities.value?.identity) : undefined;
+  });
   function elementRdf(showContactDetails: boolean) {
     revision.value;
     return editor.value && selected.value ? editor.value.elementRdf(selected.value, showContactDetails) : '';
@@ -2161,7 +2168,7 @@ export const useSessionStore=defineStore('session',()=>{
     pinnedSet, revisionsToMoveTo, moving, submittable, moveToRevision, readMoveForms, revisionFormChanges,
     elementViews, elementSources, elementHeader, elementLifecycle, lifecycleRoadmapAvailable, lifecycleRoadmap,
     portfolioAxes, verticalPortfolioAxes, portfolio,
-    elementSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, findingName, privateFinding,
+    elementSubscriptions, accountSubscriptions, elementRdf, typeAppearance, viewMembers, viewLinks, review, reviewComparison, findingName, privateFinding,
     platformFindings, prepareStagedEdit, applyStagedEdit, closeStagedEdit, stagedEditOpen,
     elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
     elementHistory,offersHistory,loadElementHistory,relationshipTypeLabel,isContactProperty,

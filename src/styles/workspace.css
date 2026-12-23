@@ -156,6 +156,9 @@
 .law-home-reviews h3 {font-size:13px;margin:12px 0 6px;}
 .law-home-reviews ul {list-style:none;margin:0;padding:0;}
 .law-home-reviews li + li {margin-top:4px;}
+.law-home-subscriptions ul {list-style:none;margin:0;padding:0;}
+.law-home-subscriptions li {display:flex;flex-wrap:wrap;gap:0 8px;}
+.law-home-subscriptions li + li {margin-top:4px;}
 .law-panel {background:var(--law-surface);border:1px solid var(--law-border);border-radius:6px;padding:20px;margin:16px 0;min-width:0;}
 .law-panel h2 {font-size:15px;margin:0 0 16px;}
 .law-columns {display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:24px;align-items:start;}
