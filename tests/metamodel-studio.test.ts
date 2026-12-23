@@ -250,7 +250,8 @@ it('offers the studio to an account that may publish, for a language of the inst
   expect(rows.map(row => text(row.lastElementChild))).toEqual(['', 'Edit next revision', 'Edit next revision']);
   expect(rows.map(row => row.querySelector('td:last-child button')?.getAttribute('aria-label'))).toEqual([undefined,
     `Edit the next revision of the set at ${RISK.namespace} in Metamodel Studio`, `Edit the next revision of the set at ${COST.namespace} in Metamodel Studio`]);
-  expect(panel().textContent).toContain('Metamodel Studio opens a set only when it can write its documents again as they are.');
+  expect(panel().textContent).toContain('Metamodel Studio opens a set only when it can write its documents again as they are, apart '
+    + 'from the descriptions it writes in its own words. The next revision takes Metamodel Studio\'s current wording of those descriptions.');
 
   // Nothing is framed, and nothing is asked of the platform, until an action is taken.
   expect(dialog()).toBeNull();

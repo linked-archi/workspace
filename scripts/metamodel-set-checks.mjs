@@ -30,7 +30,9 @@ const studioHelp = 'Metamodel Studio opens here to define an extension of a lang
   'relationships, fields and viewpoints. Nothing is sent from it. The documents it makes are shown below and published as ' +
   'chosen files are.';
 const studioEditHelp = 'Edit next revision opens the latest revision of a set in Metamodel Studio, as an extension of the ' +
-  'language chosen below. Metamodel Studio opens a set only when it can write its documents again as they are.';
+  'language chosen below. Metamodel Studio opens a set only when it can write its documents again as they are, apart from ' +
+  'the descriptions it writes in its own words. The next revision takes Metamodel Studio\'s current wording of those ' +
+  'descriptions.';
 const studioKept = 'It is kept until its documents are published, it is discarded or this page is closed. Files are chosen ' +
   'once it has ended.';
 // What the section says of an open session: what is open, then how long it is kept, in one paragraph.
@@ -356,7 +358,7 @@ export async function startNewExtension(workspace, languages) {
  * Edit next revision, beside the latest revision of the set at this address alone, opens that revision in Metamodel
  * Studio as the platform keeps it (PD-21). The section says what the action does before it is asked for. The dialog is
  * headed with the set's address, and the studio is ready once it has found that it writes the revision's documents
- * again as they are.
+ * again as they are, apart from the descriptions it writes in its own words.
  */
 export async function editNextRevision(workspace, namespace, revision) {
   const panel = await openMetamodelSets(workspace);

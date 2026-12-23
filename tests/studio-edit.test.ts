@@ -91,7 +91,8 @@ it('opens a new extension at the workspace\'s address, or the next revision of a
     type: 'metamodel-studio:open', protocol: 1, address: WORKSPACE, base,
     revision: { number: 2, documents: generated }, published: [BASE, `${WORKSPACE}risk/2.0/`], theme: 'light',
   });
-  // The studio edits a set only when it writes the stored documents again as they are: these it does.
+  // The studio edits a set only when it writes the stored documents again as they are, apart from the descriptions it
+  // writes in its own words. It does for these documents.
   expect(studio.importer.roundTrip(revision.revision!.documents).same).toBe(true);
 });
 

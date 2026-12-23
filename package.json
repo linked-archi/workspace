@@ -79,7 +79,7 @@
     "@linked.archi/kernel": "0.1.14",
     "@linked.archi/la-gram-canvas": "0.6.0",
     "@linked.archi/la-gram-session": "0.6.0",
-    "@linked.archi/metamodel-studio": "0.3.1",
+    "@linked.archi/metamodel-studio": "0.3.3",
     "@linked.archi/report-view": "0.1.1",
     "@linked.archi/view-contracts": "0.1.0",
     "fflate": "^0.8.3",
