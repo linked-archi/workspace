@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import { useWorkspace } from '../../app/context';
+import type { AccountSubscription } from '../../sources/element-subscriptions';
 import type { PlatformReviewSummary } from '../../sources/model-source';
 import { useSessionStore } from '../../stores/session';
 import { authorWord, reviewLine } from '../review/review-words';
@@ -28,6 +29,9 @@ const reviewGroups = computed(() => {
     { key: 'published', label: t('home.published'), empty: t('home.nonePublished'), reviews: sorted.published, author: true },
   ];
 });
+// The fact sheets the signed-in account subscribes to, when the source says who the account is (Req 5.1, WD-89).
+const subscriptions = computed(() => session.accountSubscriptions);
+const subscriptionDetail = (item: AccountSubscription) => [item.typeLabel, ...item.details].filter(Boolean).join(' · ');
 function reviewText(item: PlatformReviewSummary, withAuthor: boolean) {
   const author = withAuthor ? authorWord(t, item, identity.value, config.privacy.showContactDetails) : undefined;
   return reviewLine(t, item, author, config.locale);
@@ -48,6 +52,19 @@ function reviewText(item: PlatformReviewSummary, withAuthor: boolean) {
       <RouterLink :to="{name:'inventory'}" class="law-card"><strong>{{session.contents?.relationships.length}}</strong><span>{{t('home.relationships')}}</span></RouterLink>
       <RouterLink :to="{name:'diagrams'}" class="law-card"><strong>{{session.views.length}}</strong><span>{{t('home.views')}}</span></RouterLink>
     </div>
+    <section v-if="subscriptions" class="law-panel law-home-subscriptions">
+      <h2>{{ t('home.subscriptions') }}</h2>
+      <p v-if="subscriptions.ambiguous" class="law-muted">{{ t('home.subscriberAmbiguous') }}</p>
+      <ul v-else-if="subscriptions.subscriptions.length">
+        <li v-for="item in subscriptions.subscriptions" :key="item.iri">
+          <RouterLink class="law-link" :to="{ name: 'element', query: { iri: item.iri } }">{{ item.label }}</RouterLink>
+          <span class="law-muted">{{ subscriptionDetail(item) }}</span>
+        </li>
+      </ul>
+      <p v-else class="law-muted">
+        {{ subscriptions.found === 'address' ? t('home.noSubscriptionsByAddress') : t('home.noSubscriptions') }}
+      </p>
+    </section>
     <section v-if="showsReviews" class="law-panel law-home-reviews">
       <h2>{{ t('home.changes') }}</h2>
       <p v-if="branchName" class="law-muted">{{ t('home.onBranch', { branch: branchName }) }}</p>

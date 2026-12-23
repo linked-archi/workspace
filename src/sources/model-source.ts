@@ -34,11 +34,18 @@ export interface ModelSummary {
  * that resource's IRI.
  */
 export interface SourceIdentity {
-  /** The account's resource in the model. Home's subscriptions need it (Req 5.1). */
+  /**
+   * The resource in the model that stands for the account, for a source that knows it. When it is given, Home lists
+   * the fact sheets that this resource subscribes to (Req 5.1).
+   */
   readonly iri?: string;
   /** The id that the account's own reviews carry as `authorId`. Review and Home find one's own reviews by it. */
   readonly actorId?: string;
-  /** The name to show for the account. For a hosted platform's account, the address its identity provider verified. */
+  /**
+   * The name to show for the account. For a hosted platform's account, this is the address that its identity provider
+   * verified. If `iri` is absent and the name is an e-mail address, Home lists the fact sheets of the subscriber with
+   * that address (Req 5.1, WD-89).
+   */
   readonly name?: string;
 }
 

@@ -179,6 +179,15 @@ learns the account from the platform's session: `actorId` finds the account's ow
 shows `email`, the address that the identity provider verified. With a platform that sends no `actorId`, no
 proposal is shown as the account's own and the top bar shows no account.
 
+Home also lists, under **Your subscriptions**, the fact sheets that the account subscribes to, each with its type
+and the subscription's types and roles. The account is the subscriber with the verified `email`: a subscriber whose
+Schema.org `email` or FOAF `mbox`, or a subproperty of either, holds that address, or a `mailto:` subscriber with
+that address. Addresses are compared without `mailto:` and without regard to case. If two subscribers other than
+a `mailto:` one have the address, Home lists no fact sheet and says that it cannot tell which of them is the
+account. Whatever `privacy.showContactDetails` says, Home shows no subscriber's address, and it leaves out a
+subscription type or role whose label contains an address. Without an `email`, or when no fact sheet's form in the
+model has a field of subscription records, Home has no **Your subscriptions** section.
+
 When the platform's editing access reports `history`, a fact sheet's **History** lists the versions of the
 selected branch that changed the element or a relationship with an end at it, newest first. Each says when the
 version was published and, from the review it was published from, its title, its origin and its author, named as
@@ -541,7 +550,11 @@ workspace offers:
 - with `sharedReports` among the capabilities and a `sharedReports` API on the open model's `platform`, Reports
   lists the model's shared report definitions. The capability's `add` and `manage` say whether the user shares
   definitions and removes other users'. Each change carries the revision of the list it was prepared against
-  and answers with the list as it is afterwards (`src/sources/shared-reports.ts`).
+  and answers with the list as it is afterwards (`src/sources/shared-reports.ts`);
+- with an `identity` (`SourceIdentity`), the workspace knows the signed-in account. The top bar shows its `name`,
+  and its `actorId` finds the account's own reviews. Home lists the fact sheets that the account subscribes to:
+  those of the resource `iri` when the source gives one, and otherwise those of the subscriber with the e-mail
+  address in `name`.
 
 Return catalogue metadata from `listModels()` and a fresh session from each successful `open()` or optional
 `importFile()`. The workspace calls `close()` when it replaces or disconnects the session, including sessions

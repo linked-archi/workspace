@@ -27,7 +27,8 @@ The intended product:
 choose its title in **Review → Review to inspect**. Editors see their submissions and curators can also see other editors’ proposals on the selected branch.
 Each proposal names its origin, and its author when it is your own (**You**) or a program's, by the program's
 name. Home lists the branch's proposals waiting for review, your own with their state, the latest published
-and your draft, each opening in Review, and the top bar shows the address you signed in with.
+and your draft, each opening in Review, and the top bar shows the address you signed in with. Home also lists
+the fact sheets you subscribe to, where a subscriber in the model has that address.
 A fact sheet's **History** lists the branch's versions that changed the element or its relationships, newest
 first: when each was published, who proposed it and from where, and which fields and relationships it changed.
 A version whose changes the platform did not record, such as one published before it recorded them, is not

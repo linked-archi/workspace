@@ -341,6 +341,14 @@ export class EditableModel {
     return fields.filter(field => field.path !== IRI.prefLabel && !RESERVED.has(field.path) && !contacts.has(field.path));
   }
   inventoryValue(iri: string, path: string, locale = this.locale): string {
+    return this.inventoryLabels(iri, path, locale).join(' · ');
+  }
+  /**
+   * Returns the labels of a property's values as `inventoryValue` shows them, sorted and without duplicates. A
+   * resource is shown by its label. A literal without a language tag is always included, and a tagged one only in
+   * the language that best matches `locale`.
+   */
+  inventoryLabels(iri: string, path: string, locale = this.locale): string[] {
     const terms = this.propertyTerms(iri, path);
     const tagged = terms.filter((term): term is Literal => term.termType === 'Literal' && !!term.language);
     const language = selectLocalizedLiteral(tagged, locale)?.language.toLowerCase();
@@ -351,7 +359,7 @@ export class EditableModel {
         labels.add(term.value);
       }
     }
-    return [...labels].sort().join(' · ');
+    return [...labels].sort();
   }
   classReferences(classIri: string, elements = this.contents().elements) {
     const ancestors = typeClosure(this.store);
