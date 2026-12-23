@@ -250,8 +250,10 @@ it('offers the studio to an account that may publish, for a language of the inst
   expect(rows.map(row => text(row.lastElementChild))).toEqual(['', 'Edit next revision', 'Edit next revision']);
   expect(rows.map(row => row.querySelector('td:last-child button')?.getAttribute('aria-label'))).toEqual([undefined,
     `Edit the next revision of the set at ${RISK.namespace} in Metamodel Studio`, `Edit the next revision of the set at ${COST.namespace} in Metamodel Studio`]);
-  expect(panel().textContent).toContain('Metamodel Studio opens a set only when it can write its documents again as they are, apart '
-    + 'from the descriptions it writes in its own words. The next revision takes Metamodel Studio\'s current wording of those descriptions.');
+  expect(panel().textContent).toContain('Metamodel Studio opens a set only when it can write the set\'s documents again as they are, '
+    + 'apart from the descriptions it writes in its own words. These are the descriptions of the viewpoint catalog, of the metamodel '
+    + 'and of every document except the ontology. In the next revision, Metamodel Studio replaces these descriptions with its current '
+    + 'wording, also where they were edited or added by hand.');
 
   // Nothing is framed, and nothing is asked of the platform, until an action is taken.
   expect(dialog()).toBeNull();
@@ -482,11 +484,13 @@ it('edits the next revision of a set from the documents the platform keeps (Req 
   });
   expect(page.posted[0]!.input.base.map(document => document.name)).toEqual(['archimate4-metamodel.ttl', 'archimate4-onto.ttl', 'archimate4-tax.ttl']);
 
-  // A set the studio would not write again as it is: said in the workspace's words, with the way that remains.
+  // The studio refuses a set whose documents it would change beyond the descriptions it writes in its own words. The
+  // workspace says so in a sentence of its own, and says that the next revision can still be published from files.
   await page.answer({ type: 'refused', problem: { kind: 'lossy', message: 'Revision 2 cannot be edited here without changing it.',
     missing: { count: 3, examples: [] }, extra: { count: 1, examples: [] } } });
-  expect(said(dialog()!)).toEqual({ status: [], alert: ['Metamodel Studio cannot edit this set without changing it: writing its documents again '
-    + 'would drop 3 of their statements and add 1. Publish its next revision from files.'] });
+  expect(said(dialog()!)).toEqual({ status: [], alert: ['Metamodel Studio cannot edit this set without changing more than the descriptions '
+    + 'it writes in its own words. Other statements it would drop: 3. Other statements it would add: 1. Publish the set\'s next revision '
+    + 'from files.'] });
   expect(button('Use these documents', dialog()!)!.disabled).toBe(true);
   // Nothing was opened, so closing ends the session, and the focus is back on what opened it.
   await click(button('Close', dialog()!));
