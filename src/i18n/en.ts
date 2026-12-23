@@ -765,7 +765,7 @@ export const en = {
   "admin.sets.studio.column": "Metamodel Studio",
   "admin.sets.studio.edit": "Edit next revision",
   "admin.sets.studio.editLabel": "Edit the next revision of the set at {namespace} in Metamodel Studio",
-  "admin.sets.studio.editHelp": "Edit next revision opens the latest revision of a set in Metamodel Studio, as an extension of the language chosen below. Metamodel Studio opens a set only when it can write its documents again as they are.",
+  "admin.sets.studio.editHelp": "Edit next revision opens the latest revision of a set in Metamodel Studio, as an extension of the language chosen below. Metamodel Studio opens a set only when it can write its documents again as they are, apart from the descriptions it writes in its own words. The next revision takes Metamodel Studio's current wording of those descriptions.",
   "admin.sets.studio.starting": "Reading the documents of the set…",
   "admin.sets.studio.outcome.forbidden": "This account can no longer publish a set for this workspace.",
   "admin.sets.studio.outcome.gone": "The set is no longer available to this account.",
