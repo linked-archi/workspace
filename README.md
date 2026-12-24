@@ -271,13 +271,14 @@ See [Releasing Workspace](RELEASING.md) for the setup, approval and registry che
 
 For `npm run test:interop`, set `LA_GRAM_DIST` to the extracted web build of the la-gram release whose
 canvas and session the workspace pins. Set `LA_STUDIO_ENGINE` to `node_modules/@linked.archi/metamodel-studio`,
-the installed package of the Metamodel Studio release the workspace pins (0.3.3 on this baseline). If it is not
+the installed package of the Metamodel Studio release the workspace pins (0.3.4 on this baseline). If it is not
 set, the check uses the `metamodel-studio` checkout beside this one, at whatever commit that checkout is on. To
-include browser authoring, build a Studio checkout at that release's tag (`v0.3.3`) and set `LA_STUDIO_DIR` to
+include browser authoring, build a Studio checkout at that release's tag (`v0.3.4`) and set `LA_STUDIO_DIR` to
 it. The check serves the checkout's `dist/site` through its `scripts/page.js`, compares the page's export with
 the engine's output, and loads the exported assets into both tools. The engine has to be the same release as
-the page. For example, `@linked.archi/metamodel-engine` 0.1.0 writes the documents as Metamodel Studio 0.3.1
-does, so its shapes document differs from the one a 0.3.3 page exports.
+the page. From 0.3.4, `@linked.archi/metamodel-engine` has the studio's version, so that package at the same
+version works too. Its earlier versions do not match by number: 0.1.0 writes the documents as Metamodel Studio
+0.3.1 does, so its shapes document differs from the one a 0.3.4 page exports.
 
 ## Licence
 
