@@ -1,16 +1,18 @@
-import { externalOxigraphWasm, kernelAssets } from './scripts/kernel-assets';
+import { copiedPackages, externalOxigraphWasm, kernelAssets } from './scripts/kernel-assets';
+import { thirdPartyLicences } from './scripts/third-party-licences';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { fileURLToPath } from 'node:url';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const licences = thirdPartyLicences(copiedPackages);
 
 // The standalone site: the workspace on a page of its own. Until W02 it runs on the stub source.
 export default defineConfig({
   root: here('./standalone'),
   base: './',
-  plugins: [vue(), kernelAssets(), externalOxigraphWasm()],
-  worker: { format: 'es', plugins: () => [externalOxigraphWasm()] },
+  plugins: [vue(), kernelAssets(), externalOxigraphWasm(), licences.page],
+  worker: { format: 'es', plugins: () => [externalOxigraphWasm(), licences.worker()] },
   define: { global: 'globalThis' },
   optimizeDeps: {
     // The kernel is excluded so its worker and asset URLs survive (kernel README, *Use*), and Oxigraph so its
