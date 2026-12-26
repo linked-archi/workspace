@@ -2,7 +2,7 @@
 // two workspaces on a page with no Vue and no build step (Req 1.9). Run `npm run build` first.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
 import { start, STUDIO_CSP } from './serve.mjs';
@@ -1799,6 +1799,19 @@ mg:semantic {
     } finally {
       await framing.close();
     }
+  });
+
+  await check('names every npm package in the build in its list of licences', async () => {
+    const dist = new URL('../dist/', import.meta.url);
+    // The source maps say which files a bundle was made from, whichever way the list was written.
+    const sources = [];
+    for (const file of await readdir(dist, { recursive: true })) {
+      if (file.endsWith('.map')) sources.push(...JSON.parse(await readFile(new URL(file, dist), 'utf8')).sources);
+    }
+    const packages = new Set(sources.map(source => /.*node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(source ?? '')?.[1]).filter(Boolean));
+    assert.ok(packages.has('vue-router') && packages.has('n3'), 'the source maps name the packages');
+    const list = await readFile(new URL('third-party-licences.txt', dist), 'utf8');
+    assert.deepEqual([...packages].filter(name => !list.includes(`\n${name} `)), []);
   });
 
   await check('runs under the strict Content Security Policy with no errors (Req 1.7)', async () => {

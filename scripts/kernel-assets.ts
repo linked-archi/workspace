@@ -9,6 +9,8 @@ const studioRoot = dirname(require.resolve('@linked.archi/metamodel-studio/packa
 // The Metamodel Studio's page as its own package lists it: what a browser loads, without the command line and the
 // engine's entry for Node that the package also holds (PD-21).
 const studioFiles: readonly string[] = require(join(studioRoot, 'scripts/page.js')).pageFiles(studioRoot);
+/** The folders of the packages whose files `kernelAssets` copies into a build. */
+export const copiedPackages: readonly string[] = [root, editorRoot, studioRoot];
 /** A folder of each build, from a package: the whole of `dir`, or the `files` of it that are named. */
 const directories: readonly { prefix: string; dir: string; files?: readonly string[] }[] = [
   { prefix: 'assets', dir: join(root, 'assets') },

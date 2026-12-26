@@ -26,6 +26,9 @@ Loading `la-workspace.js` registers the element. It brings its own Vue: the page
 Inline scripts are shown here only for brevity. Under a strict CSP, put the script in a file, as
 `host-test/host.js` does.
 
+`third-party-licences.txt` in the folder lists the npm packages in the build with their licences. Keep it with the
+files you serve, because most of the licences ask that their text goes with every copy.
+
 ## In a Vue application
 
 ```ts

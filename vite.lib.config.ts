@@ -1,16 +1,18 @@
-import { externalOxigraphWasm, kernelAssets } from './scripts/kernel-assets';
+import { copiedPackages, externalOxigraphWasm, kernelAssets } from './scripts/kernel-assets';
+import { thirdPartyLicences } from './scripts/third-party-licences';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { fileURLToPath } from 'node:url';
 
 const src = (path: string) => fileURLToPath(new URL(`./src/${path}`, import.meta.url));
+const licences = thirdPartyLicences(copiedPackages);
 
 // The element bundle carries its own Vue, so a page with no build step can load it with one script tag
 // (Req 1.1). Library mode leaves process.env alone, and Vue reads it, so it is fixed here.
 export default defineConfig({
   base: './',
-  plugins: [vue(), kernelAssets(), externalOxigraphWasm()],
-  worker: { format: 'es', plugins: () => [externalOxigraphWasm()] },
+  plugins: [vue(), kernelAssets(), externalOxigraphWasm(), licences.page],
+  worker: { format: 'es', plugins: () => [externalOxigraphWasm(), licences.worker()] },
   optimizeDeps: { exclude: ['@linked.archi/kernel', 'oxigraph'] },
   define: {
     // rdf-validate-shacl falls back to the Node global when the worker has no window.

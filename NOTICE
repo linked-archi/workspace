@@ -2,3 +2,13 @@ linked-archi-workspace
 Copyright 2026 Linked.Archi
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Its builds also carry the work of others:
+
+- third-party-licences.txt in a build lists the npm packages whose code or files the build holds, with their
+  licences. One of them is @linked.archi/kernel. The metamodel files under assets/ are copies of the kernel's, which
+  are under Creative Commons licences, as the kernel's notice in that list says.
+- la-gram-session/ and metamodel-studio/ in a build are the pages of la-gram and the Metamodel Studio. Each folder
+  holds the licences of the packages that its page bundles.
+
+third-party/ in the source repository holds the licence texts that some of the packages do not ship themselves.

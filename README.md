@@ -284,3 +284,7 @@ version works too. Its earlier versions do not match by number: 0.1.0 writes the
 
 linked-archi-workspace is licensed under the [Apache License, Version 2.0](LICENSE) (platform decision PD-04);
 see [NOTICE](NOTICE).
+
+Each build holds `third-party-licences.txt`, which lists the npm packages in it with their licences. If a new
+dependency ships no licence text, the build stops. Put the text into `third-party/`, and name the file in
+`scripts/third-party-licences.ts`.
