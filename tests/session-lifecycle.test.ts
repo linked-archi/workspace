@@ -118,7 +118,10 @@ it('clears the previous hosted snapshot when refresh can no longer open its grap
   const open = vi.fn(source.open).mockResolvedValueOnce({ ...model, platform, close })
     .mockRejectedValueOnce(new PlatformScopeError('The model graph is outside your access.'));
   const session = useSessionStore(createPinia());
-  await session.start({ ...source, open });
+  const workspaces = [{ id: 'architecture', name: 'Architecture', models: [{ id: 'shop', current: true }] }];
+  await session.start({ ...source, open, modelChoices: async () => workspaces });
+  await session.loadModelChoices();
+  expect(session.modelChoices).toEqual(workspaces);
   expect(session.openModel).not.toBeNull();
 
   await session.refreshVersion();
@@ -128,6 +131,9 @@ it('clears the previous hosted snapshot when refresh can no longer open its grap
   expect(session.openModel).toBeNull();
   expect(session.branches).toEqual([]);
   expect(session.rows).toEqual([]);
+  // The list of models goes too, and can be read again: the account may still open other models (Req 2.7).
+  expect(session.modelChoices).toEqual([]);
+  expect(session.offersModelChoices).toBe(true);
   expect(close).toHaveBeenCalledOnce();
   await session.stop();
   expect(close).toHaveBeenCalledOnce();

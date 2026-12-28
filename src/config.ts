@@ -82,6 +82,19 @@ export interface WorkspaceConfig {
    * (Req 1.11, WD-86).
    */
   readonly signOut?: () => void | Promise<void>;
+  /**
+   * Function that returns the address of the page that opens a model. A host whose page can open different models
+   * supplies it.
+   *
+   * When this function is set and the source lists the models that the account can open, the model's name in the
+   * top bar is a button that shows this list. Each model in the list is a link to its address, so choosing one
+   * loads that page (Req 4.6, WD-92).
+   *
+   * The function receives the source's identifiers of the model and of its workspace. The address can be relative
+   * to the page. If the function throws, or if the address is not an http or https address, the model is listed
+   * without a link.
+   */
+  readonly modelAddress?: (model: { readonly id: string; readonly workspaceId: string }) => string;
 }
 
 /** The element's attributes, which take precedence over the same settings in `config`. */
@@ -105,6 +118,7 @@ export interface ResolvedConfig {
   readonly branding: WorkspaceBranding;
   readonly screens: readonly WorkspaceScreen[];
   readonly signOut?: () => void | Promise<void>;
+  readonly modelAddress?: WorkspaceConfig['modelAddress'];
   readonly model?: string;
   readonly version?: string;
 }
@@ -203,6 +217,9 @@ export function resolveConfig(
   if (given.signOut !== undefined && typeof given.signOut !== 'function') {
     throw new WorkspaceError('config-invalid', 'signOut must be a function that signs the person out of the host.');
   }
+  if (given.modelAddress !== undefined && typeof given.modelAddress !== 'function') {
+    throw new WorkspaceError('config-invalid', 'modelAddress must be a function that returns the address of a model\'s page.');
+  }
   return {
     source: given.source,
     getToken: given.getToken ?? (async () => null),
@@ -215,6 +232,7 @@ export function resolveConfig(
     branding: resolveBranding(given.branding),
     screens: resolveScreens(given.screens),
     ...(given.signOut === undefined ? {} : { signOut: given.signOut }),
+    ...(given.modelAddress === undefined ? {} : { modelAddress: given.modelAddress }),
     model: nonEmpty(attributes.model),
     version: nonEmpty(attributes.version),
   };

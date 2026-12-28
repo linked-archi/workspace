@@ -61,6 +61,7 @@ The element's `config` property (`WorkspaceConfig`):
 | `branding` | `{ name?, product?, mark? }`: the name, product name and mark the top bar shows, see [below](#name-and-mark) | Linked.Archi Workspace |
 | `screens` | a list of `{ id, label }`: screens of the host's own in the top bar, see [below](#a-screen-of-the-hosts-own) | none |
 | `signOut` | a function that signs the person out of the host; the top bar then ends with a **Sign out** button, see [below](#signing-out) | none, and no **Sign out** button |
+| `modelAddress` | a function that returns the address of the page for a model; the model's name in the top bar then opens a list of the models, see [below](#the-list-of-models) | none, and the model's name is a text |
 
 Set `privacy.showContactDetails` to `true` to show recognized contact values on fact sheets. The default keeps
 them out of the subscription display, property forms, and fact-sheet and review RDF previews, and shows a
@@ -148,7 +149,8 @@ each operation. If the signed-in account changes, reload the host page to mount 
 recovery for this session mode stays within the page.
 
 To offer **Sign out** in the top bar, give the workspace the host's sign-out function, as
-[Signing out](#signing-out) describes.
+[Signing out](#signing-out) describes. To let people open another model from the top bar, give it a function
+that returns a model's address, as [The list of models](#the-list-of-models) describes.
 
 ### Bearer credentials
 
@@ -425,6 +427,42 @@ workspace.config = {
 - **Without `signOut`** there is no button. A value that is not a function stops the workspace with
   `config-invalid`.
 
+## The list of models
+
+If your page can open different models, the model's name in the top bar can open a list of them. Give the
+workspace `modelAddress`, a function that returns the address of the page for a model. This example is a page
+that reads the model from its own address:
+
+```js
+workspace.config = {
+  source: {
+    kind: 'platform',
+    authentication: 'session',
+    modelId: new URLSearchParams(location.search).get('model') ?? 'shop',
+    // and the other settings of the source
+  },
+  modelAddress: ({ id }) => `/ea/?model=${encodeURIComponent(id)}`,
+};
+```
+
+- **What the list shows.** It shows the models that the signed-in account can read, under the names of their
+  workspaces. Each entry has the model's name and, under it, the model's identifier, because two models can have
+  the same name. A model whose name the platform has not recorded is shown by its identifier. The open model is
+  marked *Open now*. A list of more than ten models has a search field for names and identifiers.
+- **What the function does.** It receives `{ id, workspaceId }`, the source's identifiers of the model and of its
+  workspace. It returns an address, which can be relative to the page. The page at that address has to open that
+  model, because the workspace does not change the model of a page that is already open.
+- **Choosing a model.** Each entry is a link, so the browser loads the page at its address, or opens it in a new
+  tab. If there is unsaved work, the browser asks before it leaves the page.
+- **Reading the list.** The workspace reads the list each time it is opened. If that fails, the list says why and
+  has a **Try again** button.
+- **Which sources have a list.** The platform source has one with [hosted sign-in](#hosted-sign-in), also when the
+  host sets an `access` limit, and has none with bearer credentials. A
+  [source of your own](#writing-a-model-source) has one when it has a `modelChoices()` function.
+- **Without `modelAddress`**, or with a source that has no list, the model's name is a text. If the function throws,
+  or if the address is not an http or https address, the model is listed without a link. A value that is not a
+  function stops the workspace with `config-invalid`.
+
 ## Attributes
 
 They take precedence over the same settings in `config`.
@@ -560,6 +598,10 @@ workspace offers:
   lists the model's shared report definitions. The capability's `add` and `manage` say whether the user shares
   definitions and removes other users'. Each change carries the revision of the list it was prepared against
   and answers with the list as it is afterwards (`src/sources/shared-reports.ts`);
+- with a `modelChoices()` function on the source, the model's name in the top bar opens a list of the models that
+  the account can open, when the host also gives [`modelAddress`](#the-list-of-models). The function answers the
+  workspaces with their models (`WorkspaceModels`). Each model has an `id`, a `label` when the source knows its
+  name, and `current: true` when it is the one that this source opens;
 - with an `identity` (`SourceIdentity`), the workspace knows the signed-in account. The top bar shows its `name`,
   and its `actorId` finds the account's own reviews. Home lists the fact sheets that the account subscribes to:
   those of the resource `iri` when the source gives one, and otherwise those of the subscriber with the e-mail

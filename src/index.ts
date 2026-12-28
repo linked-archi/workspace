@@ -29,6 +29,7 @@ export {
   type InventoryPropertyFilter,
   type InventoryQuery,
   type InventoryRelationFilter,
+  type ModelChoice,
   type ModelRef,
   type ModelSource,
   type ModelSummary,
@@ -39,6 +40,7 @@ export {
   type SubmitIntent,
   type SubmitResult,
   type VersionRef,
+  type WorkspaceModels,
 } from './sources/model-source';
 
 // Loading the bundle registers <la-workspace>, so one script tag is enough (Req 1.1).

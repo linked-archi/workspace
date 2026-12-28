@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { toWorkspaceError, WorkspaceError } from '../errors';
-import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, HistoryEntry, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformFinding, PlatformGitStatus, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef } from '../sources/model-source';
+import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, HistoryEntry, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformFinding, PlatformGitStatus, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef, WorkspaceModels } from '../sources/model-source';
 import { isPlatformAccessLost } from '../sources/platform-source';
 import { isMemberListStale, type MemberDirectory, type WorkspaceMembers } from '../sources/workspace-members';
 import {
@@ -120,6 +120,13 @@ export const useSessionStore=defineStore('session',()=>{
   // The hosted workspace's name, for the title of Administration (Req 14.9).
   const workspaceName = ref<string>();
   let workspaceNameRequest = 0;
+  // The models that the account can open, each on a page of its own (Req 2.7). The list belongs to the source and not to
+  // the open model, so it can be read also while no model is open.
+  const offersModelChoices = ref(false);
+  const modelChoices = shallowRef<readonly WorkspaceModels[]>([]);
+  const modelChoicesStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const modelChoicesError = ref('');
+  let modelChoicesRequest = 0;
   // The hosted workspace's members (Req 14.4). The list is the platform's; nothing of it is kept between sessions.
   const memberDirectory = shallowRef<MemberDirectory>();
   const memberStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
@@ -772,6 +779,8 @@ export const useSessionStore=defineStore('session',()=>{
     if (stopped) return;
     const request = ++openRequest;
     source = given;
+    clearModelChoices();
+    offersModelChoices.value = given.modelChoices !== undefined;
     status.value = 'opening';
     try {
       const offered = await given.capabilities();
@@ -1188,6 +1197,7 @@ export const useSessionStore=defineStore('session',()=>{
       capabilities.value = null;
       branches.value = [];
       clearReviewList();
+      clearModelChoices();
       inspectedPlatformReview.value = undefined;
       submittedChange.value = undefined;
       notice.value = '';
@@ -1351,6 +1361,34 @@ export const useSessionStore=defineStore('session',()=>{
       const name = await model?.platform?.workspaceName?.();
       if (name && !stopped && model === openModel.value && request === workspaceNameRequest) workspaceName.value = name;
     } catch { /* The title stays without the name. */ }
+  }
+  function clearModelChoices() {
+    modelChoicesRequest++;
+    modelChoices.value = [];
+    modelChoicesStatus.value = 'idle';
+    modelChoicesError.value = '';
+  }
+  /**
+   * Reads the models that the account can open (Req 2.7). The earlier list goes first, because the account's access or
+   * the signed-in account can have changed since it was read.
+   */
+  async function loadModelChoices() {
+    const owner = source;
+    if (stopped || !owner?.modelChoices) return;
+    clearModelChoices();
+    const request = modelChoicesRequest;
+    const current = () => !stopped && request === modelChoicesRequest;
+    modelChoicesStatus.value = 'loading';
+    try {
+      const choices = await owner.modelChoices();
+      if (!current()) return;
+      modelChoices.value = choices;
+      modelChoicesStatus.value = 'ready';
+    } catch (failure) {
+      if (!current()) return;
+      modelChoicesError.value = failure instanceof Error ? failure.message : String(failure);
+      modelChoicesStatus.value = 'error';
+    }
   }
   async function loadMembers() {
     const model = openModel.value;
@@ -2156,6 +2194,7 @@ export const useSessionStore=defineStore('session',()=>{
     if (stopping) return stopping;
     stopped = true;
     clearReviewList();
+    clearModelChoices();
     inspectedPlatformReview.value = undefined;
     stagedEdit.value = undefined;
     markStarted();
@@ -2191,6 +2230,7 @@ export const useSessionStore=defineStore('session',()=>{
     elementHistory,offersHistory,loadElementHistory,relationshipTypeLabel,isContactProperty,
     hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canManageReviewPolicy,canSaveDirect,setReviewPolicy,submittedChange,
     workspaceName,loadWorkspaceName,
+    offersModelChoices,modelChoices,modelChoicesStatus,modelChoicesError,loadModelChoices,
     canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,
     canManageServicePrincipals,servicePrincipalDirectory,servicePrincipalStatus,servicePrincipalError,loadServicePrincipals,
     changeServicePrincipals,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
