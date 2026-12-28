@@ -210,6 +210,58 @@ it('creates a service principal and shows its key once, until Done (Req 14.8, Re
   expect([...root.querySelectorAll('input')].some(input => input.value === NEW_KEY)).toBe(false);
 });
 
+it('keeps its buttons above the list, also while a form is open or a key is shown (Req 14.8)', async () => {
+  const { button, click, fill, labelled, root } = await hosted();
+  const inSight = () => {
+    for (const name of ['New service principal', 'Reload service principals']) {
+      expect((button(name) as HTMLButtonElement).disabled).toBe(false);
+      expect(button(name)!.compareDocumentPosition(root.querySelector('.law-service-principals table')!) & Node.DOCUMENT_POSITION_FOLLOWING)
+        .toBeTruthy();
+    }
+  };
+  const primary = () => [...root.querySelectorAll('.law-service-principals .law-primary')].map(item => item.textContent?.trim());
+  inSight();
+  expect(primary()).toEqual(['New service principal']);
+  await click(labelled('Change Report robot'));
+  inSight();
+  expect(primary()).toEqual(['Save service principal']);
+  // Another form takes its place, without closing it first.
+  await click(labelled('New key for Report robot'));
+  expect([...root.querySelectorAll('.law-service-principals-form h3')].map(item => item.textContent)).toEqual(['New key for Report robot']);
+  inSight();
+  expect(primary()).toEqual(['Issue key']);
+  await click(button('New service principal'));
+  expect([...root.querySelectorAll('.law-service-principals-form h3')].map(item => item.textContent)).toEqual(['New service principal']);
+  await fill('Name', 'Catalog sync');
+  // Pressed again, the button of the open form leaves what was typed.
+  await click(button('New service principal'));
+  expect((labelled('Name') as HTMLInputElement).value).toBe('Catalog sync');
+  // A row that asks to confirm leaves the open form as it is.
+  await click(labelled('Remove Nightly import'));
+  expect((labelled('Name') as HTMLInputElement).value).toBe('Catalog sync');
+  await click(button('Create and issue a key'));
+  inSight();
+  expect(primary()).toEqual(['Copy key']);
+  expect(root.querySelector('.law-service-principals-key')!.previousElementSibling).toBe(button('New service principal')!.parentElement);
+});
+
+it('moves the focus into a form or to a new key, and back to the button that opened it (Req 15.1)', async () => {
+  const { button, click, labelled } = await hosted();
+  await click(labelled('Change Report robot'));
+  expect(document.activeElement).toBe(labelled('Name'));
+  await click(button('Cancel'));
+  expect(document.activeElement).toBe(labelled('Change Report robot'));
+  await click(labelled('New key for Report robot'));
+  expect(document.activeElement).toBe(labelled('Key lifetime'));
+  await click(button('Issue key'));
+  // The key is shown only now: the focus goes to it, and not to its row, which can be far below.
+  expect(document.activeElement).toBe(labelled('Key'));
+  await click(button('Done'));
+  // Two keys are in force now, so the button that opened the form takes no focus.
+  expect((labelled('New key for Report robot') as HTMLButtonElement).disabled).toBe(true);
+  expect(document.activeElement).toBe(button('New service principal'));
+});
+
 it('issues a new key with its lifetime, then revokes a key and removes a service principal, each confirmed (Req 14.8)', async () => {
   const { button, click, fill, labelled, principals, root, rows } = await hosted();
   await click(labelled('New key for Report robot'));

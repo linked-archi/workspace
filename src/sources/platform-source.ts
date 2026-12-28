@@ -1,6 +1,6 @@
 import type { Quad } from '@rdfjs/types';
 import { parseModelText } from '@linked.archi/kernel/import-export/model-io.js';
-import { IRI } from '@linked.archi/kernel/model-manager/vocabulary.js';
+import { IRI, triple } from '@linked.archi/kernel/model-manager/vocabulary.js';
 import { quadKey } from '@linked.archi/kernel/rdf-engine/observable-store.js';
 import { EditableModel } from '../model/editor-session';
 import type { PlatformSourceConfig } from '../config';
@@ -39,6 +39,7 @@ const ACTOR_ID = /^(oidc|svc)-[a-f0-9]{64}$/;
 // The longest address, and the longest name of a service principal, that the platform accepts.
 const MAX_EMAIL = 254;
 const MAX_AUTHOR_NAME = 120;
+const MAX_WORKSPACE_NAME = 120;
 const SESSION_CHANGED = 'The platform sign-in changed. Reopen the workspace for the current account.';
 const SCOPED_READ_ONLY = 'This graph scope is read-only in Workspace.';
 const MAX_RESOLUTION_GROUPS = 128;
@@ -165,6 +166,33 @@ function difference(before: ReadonlyMap<string, Quad>, after: ReadonlyMap<string
   return result;
 }
 
+/**
+ * Returns the statements that a draft removes from the stored version and adds to it. Returns `undefined` if the
+ * stored version has older forms of statements that the draft removes.
+ *
+ * Opening a model can change it before the draft begins: the kernel adds statements that the model lacks, and writes
+ * retired terms in their present form. Those changes are not the draft's, so `opened`, the model as it opened, is what
+ * the draft is compared with, and a change that opening made is not sent.
+ */
+function draftChanges(stored: ReadonlyMap<string, Quad>, opened: ReadonlyMap<string, Quad>, draft: ReadonlyMap<string, Quad>):
+  { readonly removed: Quad[]; readonly added: Quad[] } | undefined {
+  const dropped = difference(opened, draft);
+  // The platform refuses to remove a statement that its version does not have. If opening only added such a statement,
+  // there is nothing to remove. If opening wrote it in place of an older form, the older form would stay behind.
+  const removed = dropped.filter(quad => stored.has(quadKey(quad)));
+  if (removed.length < dropped.length && difference(stored, opened).length > 0) return undefined;
+  const added = difference(draft, opened).filter(quad => !stored.has(quadKey(quad)));
+  // A relationship stands for a direct statement, such as `billing accesses customers`, and the model has that
+  // statement while a relationship stands for it. Opening adds one that the stored version lost, so a relationship
+  // that the draft draws there finds it already in place. The stored version still needs it.
+  const reified = new Set(added.flatMap(({ object }) => object.termType === 'Quad' ? [quadKey(object)] : []));
+  for (const [key, quad] of opened) {
+    if (!stored.has(key) && draft.has(key) && reified.has(quadKey(triple(quad.subject, quad.predicate, quad.object))))
+      added.push(quad);
+  }
+  return { removed, added };
+}
+
 /** W05 uses the same workspace editor for each qualified backend. Storage identity stays in the source. */
 export class PlatformModelSource implements ModelSource {
   readonly interfaceVersion = MODEL_SOURCE_INTERFACE_VERSION;
@@ -172,6 +200,8 @@ export class PlatformModelSource implements ModelSource {
   private readonly modelUrl: string;
   private readonly tenantUrl: string;
   private policyAdvertised = false;
+  /** The model's workspace, from the latest editing access. An earlier platform does not name it. */
+  private workspace?: string;
   private memberWorkspace?: string;
   private servicePrincipalWorkspace?: string;
   private gitAccess?: { readonly deliver: boolean; readonly submit: boolean };
@@ -230,6 +260,7 @@ export class PlatformModelSource implements ModelSource {
           (sets !== undefined && (typeof sets?.publish !== 'boolean' || typeof access.workspaceId !== 'string' ||
             (sets.adopt !== undefined && typeof sets.adopt !== 'boolean'))))
         throw new Error('The platform returned invalid editing access.');
+      this.workspace = access.workspaceId;
       // The sets are the workspace's: the platform names them where it keeps them. A host that limits this
       // element to proposing or publishing offers none, as it offers no members.
       this.setAccess = sets && this.config.access === undefined
@@ -333,6 +364,16 @@ export class PlatformModelSource implements ModelSource {
         request.method === undefined || request.method === 'GET');
     }
     return response;
+  }
+
+  /** Reads the name of the workspace that the latest editing access names (Req 14.9). */
+  private async workspaceName(signal: AbortSignal): Promise<string> {
+    const id = opaqueId(this.workspace ?? '');
+    const response = await this.authenticatedRequest(`${this.tenantUrl}/workspaces/${id}`, 'GET', undefined, signal);
+    const workspace = await response.json() as { id?: unknown; name?: unknown } | null;
+    if (workspace?.id !== id || !shownText(workspace.name, MAX_WORKSPACE_NAME))
+      throw new Error('The platform returned a different workspace.');
+    return workspace.name;
   }
 
   /**
@@ -725,6 +766,7 @@ export class PlatformModelSource implements ModelSource {
             ? manifest.assetBundle.id === BUNDLED_SET ? { adoptMetamodelSet: (set: PublishedSet) => this.openVersion(ref, undefined, set) }
               : SHA.test(manifest.assetBundle.id) ? { moveToRevision: (set: PublishedSet) => this.openVersion(ref, undefined, set) } : {}
             : {}),
+          ...(this.sessionUrl && this.config.access === undefined ? { workspaceName: () => this.workspaceName(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { members: this.members(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { servicePrincipals: this.servicePrincipals(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined && !scoped ? { sharedReports: this.sharedReports(signal) } : {}),
@@ -819,12 +861,10 @@ export class PlatformModelSource implements ModelSource {
               change.trig !== current.changeSet(change.id) || await digest(change.trig) !== change.sha256 ||
               change.trig !== current.changeSet(change.id))
             return { status: 'refused', reason: 'The proposal differs from the open draft.' };
-          const working = indexedQuads(current.serialize('trig'), graphs);
-          // Only user edits are sent. Opening an older file may add local layout or legacy repairs.
-          const removed = difference(normalized, working);
-          if (removed.some(quad => !exact.has(quadKey(quad))))
+          const changes = draftChanges(exact, normalized, indexedQuads(current.serialize('trig'), graphs));
+          if (!changes)
             return { status: 'refused', reason: 'This edit depends on a local normalization absent from the source version.' };
-          const added = difference(working, normalized).filter(quad => !exact.has(quadKey(quad)));
+          const { removed, added } = changes;
           // A move to another revision changes the pin, which the submission names: it may change nothing else.
           if (!removed.length && !added.length && !adoption?.from)
             return { status: 'refused', reason: 'The draft has no RDF changes to submit.' };

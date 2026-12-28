@@ -11,6 +11,7 @@ import {
 } from '../../sources/workspace-service-principals';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
+import { useFormFocus } from './form-focus';
 
 const NEW = 'new';
 // A field's name is its label; its help and its effect are its description (Req 15.1).
@@ -20,9 +21,11 @@ const lifetimeHelp = useId();
 const keyLifetimeHelp = useId();
 const effect = useId();
 const keyHelp = useId();
+const formTitle = useId();
 
 const session = useSessionStore();
 const { config, t } = useWorkspace();
+const { opened, fallback, enter, leave } = useFormFocus();
 const directory = computed(() => session.servicePrincipalDirectory);
 const editing = ref<string>();
 // The service principal a new key is being issued for.
@@ -58,30 +61,54 @@ watch(directory, shown => {
   if (key && !principals.some(principal => principal.keys.some(listed => listed.id === key.keyId))) issued.value = undefined;
 });
 
-/** Each form and confirmation replaces the one before, and the key shown so far is dropped. */
-function close() {
-  editing.value = undefined;
-  keying.value = undefined;
+/** Ends what a row asks to confirm, and drops the key shown so far. An open form keeps what was typed. */
+function clearRows() {
   removing.value = undefined;
   revoking.value = undefined;
   issued.value = undefined;
   copied.value = undefined;
 }
 
-function open(principal?: ServicePrincipal) {
-  close();
-  editing.value = principal?.id ?? NEW;
-  form.name = principal?.name ?? '';
-  form.role = principal?.role ?? 'viewer';
-  form.lifetime = DEFAULT_KEY_LIFETIME;
-  form.levels = Object.fromEntries((directory.value?.models ?? [])
-    .map(model => [model.id, servicePrincipalLevel(model.id, principal?.grants ?? [])]));
+/**
+ * Opens the form for a service principal or for a new one, in place of the form that was open. If that form is open
+ * already, it keeps what was typed and only takes the focus.
+ */
+function open(event: Event, principal?: ServicePrincipal) {
+  const wanted = principal?.id ?? NEW;
+  if (editing.value !== wanted) {
+    clearRows();
+    keying.value = undefined;
+    editing.value = wanted;
+    form.name = principal?.name ?? '';
+    form.role = principal?.role ?? 'viewer';
+    form.lifetime = DEFAULT_KEY_LIFETIME;
+    form.levels = Object.fromEntries((directory.value?.models ?? [])
+      .map(model => [model.id, servicePrincipalLevel(model.id, principal?.grants ?? [])]));
+  }
+  void enter(event);
 }
 
-function openKey(principal: ServicePrincipal) {
-  close();
-  keyLifetime.value = DEFAULT_KEY_LIFETIME;
-  keying.value = principal.id;
+/** Opens the form that issues a new key, in the same way. */
+function openKey(event: Event, principal: ServicePrincipal) {
+  if (keying.value !== principal.id) {
+    clearRows();
+    editing.value = undefined;
+    keying.value = principal.id;
+    keyLifetime.value = DEFAULT_KEY_LIFETIME;
+  }
+  void enter(event);
+}
+
+function cancel() {
+  editing.value = undefined;
+  keying.value = undefined;
+  void leave();
+}
+
+function closeKey() {
+  issued.value = undefined;
+  copied.value = undefined;
+  void leave();
 }
 
 function time(value: string): string {
@@ -121,6 +148,13 @@ function describe(model: MemberModel, role: ServicePrincipalRole, grants: readon
   return [held, t('admin.servicePrincipals.can', { operations: can.join(', ') })].join(' ');
 }
 
+/** Shows the key that a change issued and gives it the focus, because it is shown only now. Without one, goes back. */
+function show(name: string, key: IssuedKey | undefined) {
+  issued.value = key && { name, key };
+  copied.value = undefined;
+  void (key ? enter() : leave());
+}
+
 async function save() {
   const id = editing.value;
   const name = form.name.trim();
@@ -136,8 +170,7 @@ async function save() {
   });
   if (!accepted) return;
   editing.value = undefined;
-  issued.value = key && { name, key };
-  copied.value = undefined;
+  show(name, key);
 }
 
 async function issueKey(principal: ServicePrincipal) {
@@ -150,8 +183,7 @@ async function issueKey(principal: ServicePrincipal) {
   });
   if (!accepted) return;
   keying.value = undefined;
-  issued.value = key && { name: principal.name, key };
-  copied.value = undefined;
+  show(principal.name, key);
 }
 
 async function revokeKey(principal: ServicePrincipal, keyId: string) {
@@ -184,6 +216,90 @@ async function copyKey() {
     <p v-if="session.servicePrincipalStatus === 'loading' && !directory" role="status">{{ t('admin.servicePrincipals.loading') }}</p>
     <p v-if="session.servicePrincipalStatus === 'error'" class="law-alert" role="alert">{{ session.servicePrincipalError }}</p>
     <template v-if="directory">
+      <!-- Always shown, and above the list, where a long list does not push them out of sight (Req 14.8). -->
+      <div class="law-actions">
+        <button ref="fallback" type="button" :class="{ 'law-primary': !editing && !keyed && !issued }" :disabled="session.busy"
+          @click="open($event)">{{ t('admin.servicePrincipals.add') }}</button>
+        <button type="button" :disabled="session.busy || session.servicePrincipalStatus === 'loading'" @click="session.loadServicePrincipals()">
+          {{ t('admin.servicePrincipals.reload') }}
+        </button>
+      </div>
+      <form v-if="keyed" ref="opened" class="law-stack law-service-principals-form" :aria-labelledby="formTitle"
+        @submit.prevent="issueKey(keyed)">
+        <h3 :id="formTitle">{{ t('admin.servicePrincipals.newKeyOf', { name: keyed.name }) }}</h3>
+        <label>
+          {{ t('admin.servicePrincipals.lifetime') }}
+          <select v-model="keyLifetime" :aria-label="t('admin.servicePrincipals.lifetime')" :aria-describedby="keyLifetimeHelp">
+            <option v-for="days in keyLifetimes" :key="days" :value="days">{{ t(`admin.servicePrincipals.lifetime.${days}`) }}</option>
+          </select>
+          <span :id="keyLifetimeHelp" class="law-muted">{{ t('admin.servicePrincipals.lifetimeHelp') }}</span>
+        </label>
+        <div class="law-actions">
+          <button type="submit" class="law-primary" :disabled="session.busy">{{ t('admin.servicePrincipals.issueKey') }}</button>
+          <button type="button" :disabled="session.busy" @click="cancel">{{ t('action.cancel') }}</button>
+        </div>
+      </form>
+      <form v-else-if="editing" ref="opened" class="law-stack law-service-principals-form" :aria-labelledby="formTitle"
+        @submit.prevent="save">
+        <h3 :id="formTitle">{{ edited ? t('admin.servicePrincipals.editOf', { name: edited.name }) : t('admin.servicePrincipals.add') }}</h3>
+        <label>
+          {{ t('admin.servicePrincipals.name') }}
+          <input v-model="form.name" type="text" required :maxlength="SERVICE_PRINCIPAL_NAME_LENGTH" autocomplete="off"
+            :aria-label="t('admin.servicePrincipals.name')" :aria-describedby="nameHelp">
+          <span :id="nameHelp" class="law-muted">{{ t('admin.servicePrincipals.nameHelp') }}</span>
+        </label>
+        <label>
+          {{ t('admin.servicePrincipals.role') }}
+          <select v-model="form.role" :aria-label="t('admin.servicePrincipals.role')" :aria-describedby="roleHelp">
+            <option v-for="role in servicePrincipalRoles" :key="role" :value="role">{{ t(`admin.servicePrincipals.role.${role}`) }}</option>
+          </select>
+          <span :id="roleHelp" class="law-muted">{{ t(`admin.servicePrincipals.roleHelp.${form.role}`) }}</span>
+        </label>
+        <fieldset class="law-service-principals-grant">
+          <legend>{{ t('admin.servicePrincipals.models') }}</legend>
+          <p v-if="!directory.models.length" class="law-muted">{{ t('admin.members.noModels') }}</p>
+          <div v-for="(model, index) in directory.models" :key="model.id" class="law-service-principals-model">
+            <label>
+              {{ t('admin.servicePrincipals.modelAccess', { model: model.id }) }}
+              <select v-model="form.levels[model.id]" :aria-label="t('admin.servicePrincipals.modelAccess', { model: model.id })"
+                :aria-describedby="`${effect}-${index}`">
+                <option v-for="level in offered(model)" :key="level" :value="level">{{ t(`admin.servicePrincipals.level.${level}`) }}</option>
+              </select>
+            </label>
+            <p :id="`${effect}-${index}`" class="law-service-principals-effect">
+              {{ describe(model, form.role, formGrants()) }}
+              <span v-if="!model.editingEnabled" class="law-muted">{{ t('admin.members.readOnlyModel') }}</span>
+            </p>
+          </div>
+        </fieldset>
+        <label v-if="!edited">
+          {{ t('admin.servicePrincipals.lifetime') }}
+          <select v-model="form.lifetime" :aria-label="t('admin.servicePrincipals.lifetime')" :aria-describedby="lifetimeHelp">
+            <option v-for="days in keyLifetimes" :key="days" :value="days">{{ t(`admin.servicePrincipals.lifetime.${days}`) }}</option>
+          </select>
+          <span :id="lifetimeHelp" class="law-muted">{{ t('admin.servicePrincipals.lifetimeHelp') }}</span>
+        </label>
+        <div class="law-actions">
+          <button type="submit" class="law-primary" :disabled="session.busy || !validName">
+            {{ edited ? t('admin.servicePrincipals.save') : t('admin.servicePrincipals.create') }}
+          </button>
+          <button type="button" :disabled="session.busy" @click="cancel">{{ t('action.cancel') }}</button>
+        </div>
+      </form>
+      <div v-else-if="issued" ref="opened" class="law-service-principals-key law-stack" role="status">
+        <h3>{{ t('admin.servicePrincipals.issued.title', { name: issued.name }) }}</h3>
+        <label>
+          {{ t('admin.servicePrincipals.issued.label') }}
+          <input ref="keyField" type="text" readonly :value="issued.key.key" spellcheck="false" autocomplete="off"
+            :aria-label="t('admin.servicePrincipals.issued.label')" :aria-describedby="keyHelp" @focus="keyField?.select()">
+          <span :id="keyHelp" class="law-muted">{{ t('admin.servicePrincipals.issued.help', { date: time(issued.key.expiresAt) }) }}</span>
+        </label>
+        <div class="law-actions">
+          <button type="button" class="law-primary" @click="copyKey">{{ t('admin.servicePrincipals.issued.copy') }}</button>
+          <button type="button" @click="closeKey">{{ t('admin.servicePrincipals.issued.done') }}</button>
+          <span v-if="copied" class="law-muted">{{ t(`admin.servicePrincipals.issued.${copied}`) }}</span>
+        </div>
+      </div>
       <p v-if="!directory.servicePrincipals.length" class="law-muted">{{ t('admin.servicePrincipals.none') }}</p>
       <div v-else class="law-table-wrap">
         <table class="law-table">
@@ -229,7 +345,7 @@ async function copyKey() {
                     </span>
                     <button v-else type="button" :disabled="session.busy"
                       :aria-label="t('admin.servicePrincipals.revokeKeyOf', { hint: key.hint, name: principal.name })"
-                      @click="close(); revoking = key.id">{{ t('admin.servicePrincipals.revokeKey') }}</button>
+                      @click="clearRows(); revoking = key.id">{{ t('admin.servicePrincipals.revokeKey') }}</button>
                   </li>
                 </ul>
                 <p v-if="keysInForce(principal) >= KEYS_IN_FORCE" class="law-muted">{{ t('admin.servicePrincipals.keyLimit') }}</p>
@@ -243,98 +359,18 @@ async function copyKey() {
                 </div>
                 <div v-else class="law-actions">
                   <button type="button" :disabled="session.busy" :aria-label="t('admin.servicePrincipals.editOf', { name: principal.name })"
-                    @click="open(principal)">{{ t('admin.servicePrincipals.edit') }}</button>
+                    @click="open($event, principal)">{{ t('admin.servicePrincipals.edit') }}</button>
                   <button type="button" :disabled="session.busy || keysInForce(principal) >= KEYS_IN_FORCE"
                     :aria-label="t('admin.servicePrincipals.newKeyOf', { name: principal.name })"
-                    @click="openKey(principal)">{{ t('admin.servicePrincipals.newKey') }}</button>
+                    @click="openKey($event, principal)">{{ t('admin.servicePrincipals.newKey') }}</button>
                   <button type="button" :disabled="session.busy" :aria-label="t('admin.servicePrincipals.removeOf', { name: principal.name })"
-                    @click="close(); removing = principal.id">{{ t('action.remove') }}</button>
+                    @click="clearRows(); removing = principal.id">{{ t('action.remove') }}</button>
                 </div>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <div v-if="issued" class="law-service-principals-key law-stack" role="status">
-        <h3>{{ t('admin.servicePrincipals.issued.title', { name: issued.name }) }}</h3>
-        <label>
-          {{ t('admin.servicePrincipals.issued.label') }}
-          <input ref="keyField" type="text" readonly :value="issued.key.key" spellcheck="false" autocomplete="off"
-            :aria-label="t('admin.servicePrincipals.issued.label')" :aria-describedby="keyHelp" @focus="keyField?.select()">
-          <span :id="keyHelp" class="law-muted">{{ t('admin.servicePrincipals.issued.help', { date: time(issued.key.expiresAt) }) }}</span>
-        </label>
-        <div class="law-actions">
-          <button type="button" class="law-primary" @click="copyKey">{{ t('admin.servicePrincipals.issued.copy') }}</button>
-          <button type="button" @click="issued = undefined; copied = undefined">{{ t('admin.servicePrincipals.issued.done') }}</button>
-          <span v-if="copied" class="law-muted">{{ t(`admin.servicePrincipals.issued.${copied}`) }}</span>
-        </div>
-      </div>
-      <form v-if="keyed" class="law-stack law-service-principals-form" @submit.prevent="issueKey(keyed)">
-        <h3>{{ t('admin.servicePrincipals.newKeyOf', { name: keyed.name }) }}</h3>
-        <label>
-          {{ t('admin.servicePrincipals.lifetime') }}
-          <select v-model="keyLifetime" :aria-label="t('admin.servicePrincipals.lifetime')" :aria-describedby="keyLifetimeHelp">
-            <option v-for="days in keyLifetimes" :key="days" :value="days">{{ t(`admin.servicePrincipals.lifetime.${days}`) }}</option>
-          </select>
-          <span :id="keyLifetimeHelp" class="law-muted">{{ t('admin.servicePrincipals.lifetimeHelp') }}</span>
-        </label>
-        <div class="law-actions">
-          <button type="submit" class="law-primary" :disabled="session.busy">{{ t('admin.servicePrincipals.issueKey') }}</button>
-          <button type="button" :disabled="session.busy" @click="keying = undefined">{{ t('action.cancel') }}</button>
-        </div>
-      </form>
-      <div v-if="!editing && !keyed" class="law-actions">
-        <button type="button" class="law-primary" :disabled="session.busy" @click="open()">{{ t('admin.servicePrincipals.add') }}</button>
-        <button type="button" :disabled="session.busy || session.servicePrincipalStatus === 'loading'" @click="session.loadServicePrincipals()">
-          {{ t('admin.servicePrincipals.reload') }}
-        </button>
-      </div>
-      <form v-if="editing" class="law-stack law-service-principals-form" @submit.prevent="save">
-        <h3>{{ edited ? t('admin.servicePrincipals.editOf', { name: edited.name }) : t('admin.servicePrincipals.add') }}</h3>
-        <label>
-          {{ t('admin.servicePrincipals.name') }}
-          <input v-model="form.name" type="text" required :maxlength="SERVICE_PRINCIPAL_NAME_LENGTH" autocomplete="off"
-            :aria-label="t('admin.servicePrincipals.name')" :aria-describedby="nameHelp">
-          <span :id="nameHelp" class="law-muted">{{ t('admin.servicePrincipals.nameHelp') }}</span>
-        </label>
-        <label>
-          {{ t('admin.servicePrincipals.role') }}
-          <select v-model="form.role" :aria-label="t('admin.servicePrincipals.role')" :aria-describedby="roleHelp">
-            <option v-for="role in servicePrincipalRoles" :key="role" :value="role">{{ t(`admin.servicePrincipals.role.${role}`) }}</option>
-          </select>
-          <span :id="roleHelp" class="law-muted">{{ t(`admin.servicePrincipals.roleHelp.${form.role}`) }}</span>
-        </label>
-        <fieldset class="law-service-principals-grant">
-          <legend>{{ t('admin.servicePrincipals.models') }}</legend>
-          <p v-if="!directory.models.length" class="law-muted">{{ t('admin.members.noModels') }}</p>
-          <div v-for="(model, index) in directory.models" :key="model.id" class="law-service-principals-model">
-            <label>
-              {{ t('admin.servicePrincipals.modelAccess', { model: model.id }) }}
-              <select v-model="form.levels[model.id]" :aria-label="t('admin.servicePrincipals.modelAccess', { model: model.id })"
-                :aria-describedby="`${effect}-${index}`">
-                <option v-for="level in offered(model)" :key="level" :value="level">{{ t(`admin.servicePrincipals.level.${level}`) }}</option>
-              </select>
-            </label>
-            <p :id="`${effect}-${index}`" class="law-service-principals-effect">
-              {{ describe(model, form.role, formGrants()) }}
-              <span v-if="!model.editingEnabled" class="law-muted">{{ t('admin.members.readOnlyModel') }}</span>
-            </p>
-          </div>
-        </fieldset>
-        <label v-if="!edited">
-          {{ t('admin.servicePrincipals.lifetime') }}
-          <select v-model="form.lifetime" :aria-label="t('admin.servicePrincipals.lifetime')" :aria-describedby="lifetimeHelp">
-            <option v-for="days in keyLifetimes" :key="days" :value="days">{{ t(`admin.servicePrincipals.lifetime.${days}`) }}</option>
-          </select>
-          <span :id="lifetimeHelp" class="law-muted">{{ t('admin.servicePrincipals.lifetimeHelp') }}</span>
-        </label>
-        <div class="law-actions">
-          <button type="submit" class="law-primary" :disabled="session.busy || !validName">
-            {{ edited ? t('admin.servicePrincipals.save') : t('admin.servicePrincipals.create') }}
-          </button>
-          <button type="button" :disabled="session.busy" @click="editing = undefined">{{ t('action.cancel') }}</button>
-        </div>
-      </form>
     </template>
   </section>
 </template>

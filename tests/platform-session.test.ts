@@ -634,6 +634,39 @@ describe('branch review directory and policy', () => {
     } finally { await opened.close(); }
   });
 
+  it('reads the name of the workspace that the latest editing access names (Req 14.9)', async () => {
+    const { source, fetcher, access } = prepare();
+    const workspace: Record<string, unknown> = { id: 'architecture', name: 'Shop architecture', role: 'administrator', reviewPolicy: 'optional' };
+    const previous = fetcher.getMockImplementation()!;
+    const requests: RequestInit[] = [];
+    fetcher.mockImplementation(async (url, request) => {
+      if (new URL(url).pathname !== API + '/tenants/team/workspaces/architecture') return previous(url, request);
+      requests.push(request);
+      return Response.json(workspace);
+    });
+    const adapter = source();
+    await adapter.capabilities();
+    const opened = await adapter.open(modelRef);
+    try {
+      // An earlier platform does not name the workspace, and is not asked for one.
+      await expect(opened.platform!.workspaceName!()).rejects.toThrow('identifier is invalid');
+      expect(requests).toHaveLength(0);
+      Object.assign(access, settings);
+      await adapter.capabilities();
+      await expect(opened.platform!.workspaceName!()).resolves.toBe('Shop architecture');
+      expect(requests.map(request => [request.method, new Headers(request.headers).has('X-Test-CSRF')])).toEqual([['GET', false]]);
+      for (const answer of [{ id: 'another' }, { name: ' ' }, { name: 'n'.repeat(121) }, { name: 7 }]) {
+        Object.assign(workspace, { id: 'architecture', name: 'Shop architecture' }, answer);
+        await expect(opened.platform!.workspaceName!()).rejects.toThrow('different workspace');
+      }
+    } finally { await opened.close(); }
+    // A host that limits the element's access, and a bearer host, have no Administration of a workspace.
+    for (const limited of [{ access: 'propose' as const }, { authentication: 'bearer' as const }]) {
+      const model = await source(limited).open(modelRef);
+      try { expect(model.platform!.workspaceName).toBeUndefined(); } finally { await model.close(); }
+    }
+  });
+
   it('reads and changes workspace members against the list revision, with fresh CSRF (Req 14.4)', async () => {
     const { source, fetcher, access } = prepare();
     Object.assign(access, settings, { manageMembers: true });

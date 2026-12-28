@@ -43,7 +43,8 @@ serves the version's pinned assets. A version pinned to an extension of the meta
 opens with that extension: the workspace reads its documents for that version from the platform, checks them
 against the version's pin, and shows the extension's types and fields like any others. A version pinned to the
 bundled metamodels of an earlier kernel release opens on the host's own where the host says it reads them so. Graph-scoped versions
-with visible model metadata open for read-only inspection. Under **Administration → Review policy**, a workspace administrator can require a second
+with visible model metadata open for read-only inspection. **Administration** is for the workspace that the open
+model belongs to, and its title names that workspace. Under **Administration → Review policy**, a workspace administrator can require a second
 reviewer, allow curators to publish their own reviewed changes, or make review optional. With optional
 review, inspect your draft and choose **Submit to branch** to publish your validated changes yourself.
 Choose **Submit for review** to leave them pending for a curator. Review can also stage a hosted merge

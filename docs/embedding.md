@@ -201,6 +201,10 @@ in Review when the account may open it and the branch lists it. **Show older cha
 platform leaves out what the account may not read. A version that does not record what it changed is not listed,
 and History says when it passed one. History is offered also where the host sets an `access` limit, and not with
 bearer credentials.
+
+**Administration** is for the workspace that the open model belongs to. Its title names that workspace when the
+platform's editing access gives its `workspaceId` and the host sets no `access` limit.
+
 A workspace administrator manages **Administration → Review policy**. Optional review enables
 eligible editors to inspect their draft and choose **Submit to branch** to publish it themselves.
 **Submit for review** leaves the candidate pending for a curator. The server validates the candidate,
@@ -519,6 +523,8 @@ workspace offers:
 
 - with `write: 'none'` it is read only;
 - with `administer: false` there is no Administration;
+- with a `workspaceName()` function on the open model's `platform`, the title of Administration names the hosted
+  workspace that the model belongs to;
 - with `manageMembers: true` and a `members` API on the open model's `platform`, Administration manages the
   hosted workspace's members. The capability decides: the API may be present without it, and is used only
   while `capabilities()` reports it. Invitations are offered when the member list has an `invitations`

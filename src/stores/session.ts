@@ -117,6 +117,9 @@ export const useSessionStore=defineStore('session',()=>{
   const reviewSettings = computed(() => capabilities.value?.reviewSettings);
   const canManageReviewPolicy = computed(() => !!reviewSettings.value && !scoped.value &&
     (reviewSettings.value.manage ?? capabilities.value?.administer === true));
+  // The hosted workspace's name, for the title of Administration (Req 14.9).
+  const workspaceName = ref<string>();
+  let workspaceNameRequest = 0;
   // The hosted workspace's members (Req 14.4). The list is the platform's; nothing of it is kept between sessions.
   const memberDirectory = shallowRef<MemberDirectory>();
   const memberStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
@@ -1232,6 +1235,8 @@ export const useSessionStore=defineStore('session',()=>{
     gitStatus.value = undefined;
     gitStatusState.value = 'idle';
     gitError.value = '';
+    workspaceNameRequest++;
+    workspaceName.value = undefined;
     memberRequest++;
     memberDirectory.value = undefined;
     memberStatus.value = 'idle';
@@ -1334,6 +1339,18 @@ export const useSessionStore=defineStore('session',()=>{
         await refreshReviewSettings();
       }
     });
+  }
+  /**
+   * Reads the name of the open model's hosted workspace (Req 14.9). A source without one, or a name that cannot be
+   * read, leaves `workspaceName` as it is: the title of Administration does not need it.
+   */
+  async function loadWorkspaceName() {
+    const model = openModel.value;
+    const request = ++workspaceNameRequest;
+    try {
+      const name = await model?.platform?.workspaceName?.();
+      if (name && !stopped && model === openModel.value && request === workspaceNameRequest) workspaceName.value = name;
+    } catch { /* The title stays without the name. */ }
   }
   async function loadMembers() {
     const model = openModel.value;
@@ -2173,6 +2190,7 @@ export const useSessionStore=defineStore('session',()=>{
     elementRelations, elementHierarchy, relationChoices, elementDerivation, elementGraph, relateNew, reparentOptions, reparent, relationshipFields, setRelationshipValues,
     elementHistory,offersHistory,loadElementHistory,relationshipTypeLabel,isContactProperty,
     hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canManageReviewPolicy,canSaveDirect,setReviewPolicy,submittedChange,
+    workspaceName,loadWorkspaceName,
     canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,
     canManageServicePrincipals,servicePrincipalDirectory,servicePrincipalStatus,servicePrincipalError,loadServicePrincipals,
     changeServicePrincipals,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,

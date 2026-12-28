@@ -12,10 +12,12 @@ const { t } = useWorkspace();
 const policies: readonly ReviewPolicy[] = ['four-eyes', 'self-publish', 'optional'];
 const selectedPolicy = ref<ReviewPolicy>();
 watch(() => session.reviewSettings?.policy, policy => { selectedPolicy.value = policy; }, { immediate: true });
+// A hosted model belongs to one of the platform's workspaces, and this screen administers that one (Req 14.9).
+watch(() => session.openModel, () => { void session.loadWorkspaceName(); }, { immediate: true });
 </script>
 <template>
   <section class="law-screen law-wide">
-    <h1 tabindex="-1">{{ t('admin.title') }}</h1>
+    <h1 tabindex="-1">{{ session.workspaceName ? t('admin.titleOf', { workspace: session.workspaceName }) : t('admin.title') }}</h1>
     <section v-if="session.reviewSettings && session.canManageReviewPolicy" class="law-panel law-stack">
       <h2>{{ t('admin.reviewSettings') }}</h2>
       <p>{{ t('admin.policyScope') }}</p>
