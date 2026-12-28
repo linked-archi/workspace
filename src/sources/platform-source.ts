@@ -1,6 +1,6 @@
 import type { Quad } from '@rdfjs/types';
 import { parseModelText } from '@linked.archi/kernel/import-export/model-io.js';
-import { IRI } from '@linked.archi/kernel/model-manager/vocabulary.js';
+import { IRI, triple } from '@linked.archi/kernel/model-manager/vocabulary.js';
 import { quadKey } from '@linked.archi/kernel/rdf-engine/observable-store.js';
 import { EditableModel } from '../model/editor-session';
 import type { PlatformSourceConfig } from '../config';
@@ -163,6 +163,33 @@ function difference(before: ReadonlyMap<string, Quad>, after: ReadonlyMap<string
   const result: Quad[] = [];
   for (const [key, quad] of before) if (!after.has(key)) result.push(quad);
   return result;
+}
+
+/**
+ * Returns the statements that a draft removes from the stored version and adds to it. Returns `undefined` if the
+ * stored version has older forms of statements that the draft removes.
+ *
+ * Opening a model can change it before the draft begins: the kernel adds statements that the model lacks, and writes
+ * retired terms in their present form. Those changes are not the draft's, so `opened`, the model as it opened, is what
+ * the draft is compared with, and a change that opening made is not sent.
+ */
+function draftChanges(stored: ReadonlyMap<string, Quad>, opened: ReadonlyMap<string, Quad>, draft: ReadonlyMap<string, Quad>):
+  { readonly removed: Quad[]; readonly added: Quad[] } | undefined {
+  const dropped = difference(opened, draft);
+  // The platform refuses to remove a statement that its version does not have. If opening only added such a statement,
+  // there is nothing to remove. If opening wrote it in place of an older form, the older form would stay behind.
+  const removed = dropped.filter(quad => stored.has(quadKey(quad)));
+  if (removed.length < dropped.length && difference(stored, opened).length > 0) return undefined;
+  const added = difference(draft, opened).filter(quad => !stored.has(quadKey(quad)));
+  // A relationship stands for a direct statement, such as `billing accesses customers`, and the model has that
+  // statement while a relationship stands for it. Opening adds one that the stored version lost, so a relationship
+  // that the draft draws there finds it already in place. The stored version still needs it.
+  const reified = new Set(added.flatMap(({ object }) => object.termType === 'Quad' ? [quadKey(object)] : []));
+  for (const [key, quad] of opened) {
+    if (!stored.has(key) && draft.has(key) && reified.has(quadKey(triple(quad.subject, quad.predicate, quad.object))))
+      added.push(quad);
+  }
+  return { removed, added };
 }
 
 /** W05 uses the same workspace editor for each qualified backend. Storage identity stays in the source. */
@@ -819,12 +846,10 @@ export class PlatformModelSource implements ModelSource {
               change.trig !== current.changeSet(change.id) || await digest(change.trig) !== change.sha256 ||
               change.trig !== current.changeSet(change.id))
             return { status: 'refused', reason: 'The proposal differs from the open draft.' };
-          const working = indexedQuads(current.serialize('trig'), graphs);
-          // Only user edits are sent. Opening an older file may add local layout or legacy repairs.
-          const removed = difference(normalized, working);
-          if (removed.some(quad => !exact.has(quadKey(quad))))
+          const changes = draftChanges(exact, normalized, indexedQuads(current.serialize('trig'), graphs));
+          if (!changes)
             return { status: 'refused', reason: 'This edit depends on a local normalization absent from the source version.' };
-          const added = difference(working, normalized).filter(quad => !exact.has(quadKey(quad)));
+          const { removed, added } = changes;
           // A move to another revision changes the pin, which the submission names: it may change nothing else.
           if (!removed.length && !added.length && !adoption?.from)
             return { status: 'refused', reason: 'The draft has no RDF changes to submit.' };

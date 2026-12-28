@@ -262,6 +262,31 @@ describe('the workspace editable session', { timeout: 10_000 }, ()=>{
       new ModelSession(m.store,new OxigraphElementManager(m.store),new OxigraphViewManager(m.store),undefined,{relationships:new OxigraphRelationshipManager(m.store)}).adopt();});
     expect(m.snapshot()).toEqual(before);m.dispose();
   });
+  it('keeps the direct statement that two relationships share until neither of them stands for it', async () => {
+    const model = await EditableModel.open(seed);
+    try {
+      const billing = model.create(AM + 'ApplicationComponent', 'Billing');
+      const customers = model.create(AM + 'DataObject', 'Customers');
+      const orders = model.create(AM + 'DataObject', 'Orders');
+      const direct = (target: string) => `<${billing}> <${AM}accesses> <${target}> .`;
+      // Read Access and Write Access are two classes with one direct predicate, so one statement stands for both.
+      const reads = model.relate(billing, customers, AM + 'ReadAccess');
+      const writes = model.relate(billing, customers, AM + 'WriteAccess');
+      expect(model.snapshot()).toContain(direct(customers));
+
+      model.unrelate(reads);
+      expect(model.snapshot()).toContain(direct(customers));
+      model.undo();
+      model.reconnectRelationship(reads, billing, orders);
+      expect(model.snapshot()).toEqual(expect.arrayContaining([direct(customers), direct(orders)]));
+
+      model.unrelate(writes);
+      expect(model.snapshot()).not.toContain(direct(customers));
+      expect(model.snapshot()).toContain(direct(orders));
+    } finally {
+      model.dispose();
+    }
+  });
   it('recovers only a matching base and saves triple terms only in lossless formats',async()=>{
     const m=await EditableModel.open(seed);m.rename(ROOT+'web-shop','Edited');const saved=m.checkpoint();
     const restored=await EditableModel.open(seed);restored.recover(saved);expect(restored.snapshot()).toEqual(m.snapshot());
