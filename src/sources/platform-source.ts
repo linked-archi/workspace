@@ -39,6 +39,7 @@ const ACTOR_ID = /^(oidc|svc)-[a-f0-9]{64}$/;
 // The longest address, and the longest name of a service principal, that the platform accepts.
 const MAX_EMAIL = 254;
 const MAX_AUTHOR_NAME = 120;
+const MAX_WORKSPACE_NAME = 120;
 const SESSION_CHANGED = 'The platform sign-in changed. Reopen the workspace for the current account.';
 const SCOPED_READ_ONLY = 'This graph scope is read-only in Workspace.';
 const MAX_RESOLUTION_GROUPS = 128;
@@ -199,6 +200,8 @@ export class PlatformModelSource implements ModelSource {
   private readonly modelUrl: string;
   private readonly tenantUrl: string;
   private policyAdvertised = false;
+  /** The model's workspace, from the latest editing access. An earlier platform does not name it. */
+  private workspace?: string;
   private memberWorkspace?: string;
   private servicePrincipalWorkspace?: string;
   private gitAccess?: { readonly deliver: boolean; readonly submit: boolean };
@@ -257,6 +260,7 @@ export class PlatformModelSource implements ModelSource {
           (sets !== undefined && (typeof sets?.publish !== 'boolean' || typeof access.workspaceId !== 'string' ||
             (sets.adopt !== undefined && typeof sets.adopt !== 'boolean'))))
         throw new Error('The platform returned invalid editing access.');
+      this.workspace = access.workspaceId;
       // The sets are the workspace's: the platform names them where it keeps them. A host that limits this
       // element to proposing or publishing offers none, as it offers no members.
       this.setAccess = sets && this.config.access === undefined
@@ -360,6 +364,16 @@ export class PlatformModelSource implements ModelSource {
         request.method === undefined || request.method === 'GET');
     }
     return response;
+  }
+
+  /** Reads the name of the workspace that the latest editing access names (Req 14.9). */
+  private async workspaceName(signal: AbortSignal): Promise<string> {
+    const id = opaqueId(this.workspace ?? '');
+    const response = await this.authenticatedRequest(`${this.tenantUrl}/workspaces/${id}`, 'GET', undefined, signal);
+    const workspace = await response.json() as { id?: unknown; name?: unknown } | null;
+    if (workspace?.id !== id || !shownText(workspace.name, MAX_WORKSPACE_NAME))
+      throw new Error('The platform returned a different workspace.');
+    return workspace.name;
   }
 
   /**
@@ -752,6 +766,7 @@ export class PlatformModelSource implements ModelSource {
             ? manifest.assetBundle.id === BUNDLED_SET ? { adoptMetamodelSet: (set: PublishedSet) => this.openVersion(ref, undefined, set) }
               : SHA.test(manifest.assetBundle.id) ? { moveToRevision: (set: PublishedSet) => this.openVersion(ref, undefined, set) } : {}
             : {}),
+          ...(this.sessionUrl && this.config.access === undefined ? { workspaceName: () => this.workspaceName(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { members: this.members(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { servicePrincipals: this.servicePrincipals(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined && !scoped ? { sharedReports: this.sharedReports(signal) } : {}),

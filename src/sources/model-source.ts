@@ -357,6 +357,8 @@ export interface PlatformGit {
 
 export interface PlatformBranchSession {
   readonly branch: PlatformBranch;
+  /** Reads the name of the hosted workspace that the model belongs to. Administration shows it in its title (Req 14.9). */
+  workspaceName?(): Promise<string>;
   /** Present when the signed-in member manages the workspace's members (Req 14.4). */
   readonly members?: WorkspaceMembers;
   /** Present when the signed-in member manages the workspace's service principals (Req 14.8). */
