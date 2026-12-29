@@ -270,6 +270,25 @@
 .law-members-model + .law-members-model,.law-service-principals-model + .law-service-principals-model {margin-block-start:12px;}
 .law-members-model > label,.law-service-principals-model > label {max-width:24rem;}
 .law-members-effect,.law-service-principals-effect {margin:6px 0 0;}
+.law-members-all {display:flex;flex-direction:column;gap:4px;margin-block-end:12px;}
+.law-host .law-members-all label,.law-host .law-models-choices label {flex-direction:row;align-items:baseline;gap:8px;}
+.law-members-all input,.law-models-choices input {flex:none;margin:0;}
+.law-models-admin p,.law-models-admin .law-alert {margin:0;}
+.law-models-admin .law-table th[scope="row"] {background:none;font-size:inherit;color:inherit;font-weight:500;vertical-align:top;}
+.law-models-admin .law-table td {vertical-align:top;}
+.law-models-admin th code,.law-models-admin th .law-muted {display:block;font-size:11px;font-weight:400;overflow-wrap:anywhere;}
+.law-models-form {padding:12px 16px;border:1px solid var(--law-accent);border-radius:var(--law-radius);background:var(--law-surface-soft);}
+.law-models-form h3 {font-size:14px;margin:0;}
+.law-models-form > label {max-width:36rem;}
+.law-models-choices {min-width:0;margin:0;padding:12px 16px;border:1px solid var(--law-border);border-radius:var(--law-radius);background:var(--law-surface);}
+.law-models-choices legend {padding-inline:6px;font-weight:600;}
+.law-models-choices div + div {margin-block-start:8px;}
+.law-models-choices div > .law-muted {display:block;margin-inline-start:24px;}
+.law-models-found {margin:0;}
+.law-models-found dt {font-weight:600;}
+.law-models-found dd {margin:2px 0 8px;overflow-wrap:anywhere;}
+.law-models-findings {margin:6px 0 0;padding-inline-start:20px;}
+.law-models-findings li {overflow-wrap:anywhere;}
 .law-sets-names {margin:0;padding:0;list-style:none;}
 .law-sets-names li + li {margin-block-start:6px;}
 .law-sets-pinned {display:inline-block;margin-block-start:6px;padding:1px 8px;border:1px solid var(--law-accent);border-radius:var(--law-radius);font-size:11px;font-weight:600;}

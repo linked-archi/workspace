@@ -3,9 +3,12 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
 import { start, STUDIO_CSP } from './serve.mjs';
+import { serveHostedSession } from './hosted-session-fixture.mjs';
+import { chooseModelFile, describeEmptyModel, modelsSection, openAddition, readModelsSection, submitAddition } from './model-addition-checks.mjs';
 import { checkReportImages, checkReportSvg } from './report-image-checks.mjs';
 import { checkShopDiagramComparison, stageShopDiagramMove } from './review-diagram-checks.mjs';
 
@@ -1875,6 +1878,75 @@ mg:semantic {
       assert.deepEqual(kept, { local: 0, session: 0, cookie: '' });
     } finally {
       await framing.close();
+    }
+  });
+
+  await check('adds a model from a file, and an empty one, in Administration of a hosted session (Req 14.10)', async () => {
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    const turtle = await readFile(new URL('../node_modules/@linked.archi/kernel/fixtures/interoperability/shop-seed.ttl', import.meta.url), 'utf8');
+    const hostedPage = await browser.newPage();
+    hostedPage.on('pageerror', error => errors.push(`hosted session: ${error.message}`));
+    hostedPage.on('console', message => {
+      // This check has one request refused and another one lost, and the browser reports both.
+      if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) errors.push(`hosted session: ${message.text()}`);
+    });
+    try {
+      const hosted = await serveHostedSession(hostedPage, { root, turtle });
+      await hostedPage.goto(`${origin}/host-test/`);
+      const workspace = hostedPage.locator('#first');
+      await workspace.evaluate(element => new Promise((resolve, reject) => {
+        element.addEventListener('la-ready', resolve, { once: true });
+        element.addEventListener('la-error', event => reject(new Error(event.detail.message)), { once: true });
+        element.config = {
+          assetBase: new URL('/dist/', location.href).href,
+          modelAddress: ({ id }) => `/models/${id}`,
+          source: { kind: 'platform', url: '/platform/api/v1', tenantId: 'team', modelId: 'shop', authentication: 'session',
+            assetManifestUrl: '/platform-assets.json', assetBase: '/dist/' },
+        };
+      }));
+      await workspace.getByRole('link', { name: 'Administration', exact: true }).click();
+      assert.deepEqual(await readModelsSection(workspace), [{ name: 'Acme online shop', id: 'shop', editing: true }]);
+
+      // The file is read in the browser. The platform gets the canonical form, in the graphs of a stored model.
+      await openAddition(workspace);
+      const found = await chooseModelFile(workspace, { name: 'shop.ttl', mimeType: 'text/turtle', buffer: Buffer.from(turtle) });
+      assert.deepEqual([found.Name, found.Language, found.Contents],
+        ['Acme online shop', 'ArchiMate 4.0', 'Elements: 10 · Relationships: 13 · Diagrams: 2']);
+      assert.equal(hosted.additions.length, 0);
+      const { answer } = hosted;
+      hosted.answer = () => ({ status: 422, json: { code: 'validation_failed', message: 'The model breaks a rule of its metamodel.',
+        findings: [{ severity: 'Violation', message: 'An invented finding.', focusNode: 'https://example.org/acme/shop/card-payment' }] } });
+      // The finding names the element, which the platform sends as an address.
+      await assert.rejects(submitAddition(workspace), /breaks a rule of its metamodel\.\s+Violation · Card payment · An invented finding\./);
+      hosted.answer = answer;
+      const added = await submitAddition(workspace);
+      assert.deepEqual(added, { text: 'Stored acme-online-shop is in this workspace now. Open Stored acme-online-shop',
+        address: `${origin}/models/acme-online-shop` });
+      const [refused, stored] = hosted.additions;
+      assert.deepEqual(stored, refused);
+      assert.deepEqual([stored.id, stored.access, Object.keys(stored).sort().join()], ['acme-online-shop', 'members', 'access,id,rdf']);
+      assert.deepEqual(stored.rdf.match(/^\S+(?= \{$)/gm), ['mg:model', 'mg:semantic', 'mg:views']);
+      const focused = () => workspace.evaluate(element => element.shadowRoot.activeElement?.textContent.trim());
+      assert.equal(await focused(), 'Add model');
+
+      // The answer to an empty model is lost. Sending the form again sends the same model.
+      await openAddition(workspace);
+      await describeEmptyModel(workspace, { name: 'Payments platform', namespace: 'https://architecture.example.com/models/' });
+      hosted.answer = () => undefined;
+      await assert.rejects(submitAddition(workspace, { access: 'Only this account' }), /did not say whether it added the model/);
+      // The form fits a narrow window.
+      await hostedPage.setViewportSize({ width: 380, height: 900 });
+      assert.ok(await modelsSection(workspace).evaluate(section => section.scrollWidth <= section.clientWidth &&
+        section.getBoundingClientRect().right <= innerWidth));
+      hosted.answer = answer;
+      assert.equal((await submitAddition(workspace)).address, `${origin}/models/payments-platform`);
+      const [lost, again] = hosted.additions.slice(2);
+      assert.deepEqual(again, lost);
+      assert.equal(again.access, 'self');
+      assert.match(again.rdf, /https:\/\/architecture\.example\.com\/models\//);
+      assert.deepEqual((await readModelsSection(workspace)).map(({ id }) => id).sort(), ['acme-online-shop', 'payments-platform', 'shop']);
+    } finally {
+      await hostedPage.close();
     }
   });
 

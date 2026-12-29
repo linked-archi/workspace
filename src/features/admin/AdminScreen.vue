@@ -5,6 +5,7 @@ import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
 import MembersPanel from './MembersPanel.vue';
 import MetamodelSetsPanel from './MetamodelSetsPanel.vue';
+import ModelsPanel from './ModelsPanel.vue';
 import ServicePrincipalsPanel from './ServicePrincipalsPanel.vue';
 
 const session = useSessionStore();
@@ -34,6 +35,7 @@ watch(() => session.openModel, () => { void session.loadWorkspaceName(); }, { im
         </button></div>
       </form>
     </section>
+    <ModelsPanel v-if="session.listsWorkspaceModels" />
     <MembersPanel v-if="session.canManageMembers" />
     <ServicePrincipalsPanel v-if="session.canManageServicePrincipals" />
     <MetamodelSetsPanel v-if="session.listsMetamodelSets" />

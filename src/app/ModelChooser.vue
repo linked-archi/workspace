@@ -2,6 +2,7 @@
 import { computed, ref, useId } from 'vue';
 import { useSessionStore } from '../stores/session';
 import { useWorkspace } from './context';
+import { modelAddressOf } from './model-address';
 
 /** The text of the button that opens the list: the name and the version of the open model. */
 defineProps<{ readonly text: string }>();
@@ -17,21 +18,6 @@ const query = ref('');
 // A list with more models than this has a search field.
 const MOST_WITHOUT_SEARCH = 10;
 
-/**
- * Returns the address that the host gives for a model. Returns `undefined` if the host's function throws, or if the
- * address is not an http or https address, because the workspace links to no other kind of page.
- */
-function addressOf(id: string, workspaceId: string): string | undefined {
-  try {
-    const address: unknown = config.modelAddress?.({ id, workspaceId });
-    if (typeof address !== 'string' || address.trim() === '') return undefined;
-    const url = new URL(address, document.baseURI);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 const byName = (a: { name: string; id: string }, b: { name: string; id: string }) =>
   a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 
@@ -43,7 +29,7 @@ const workspaces = computed(() => session.modelChoices.map(workspace => ({
     // The open model is listed under the name that the top bar shows. That name comes from the model itself, so it is
     // known also when the source has none.
     const name = (open && session.openModel?.label) || model.label || model.id;
-    return { id: model.id, name, open, address: addressOf(model.id, workspace.id) };
+    return { id: model.id, name, open, address: modelAddressOf(config, model.id, workspace.id) };
   }).sort(byName),
 })).sort(byName));
 

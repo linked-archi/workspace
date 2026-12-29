@@ -16,7 +16,9 @@ import {
 import { makePlatformAssetSource, readPinnedDocuments, type PinnedBundleReader } from './platform-assets';
 import { readGitStatus } from './platform-git';
 import { readVersionHistory } from './version-history';
-import { readWorkspaceModels, readWorkspaceNames } from './workspace-models';
+import {
+  readWorkspaceModel, readWorkspaceModelList, readWorkspaceModels, readWorkspaceNames, type WorkspaceModelRegister,
+} from './workspace-models';
 import {
   readSharedReportList, sameReportDefinition, SHARED_REPORT_ID, type SharedReportAccess, type SharedReportList, type SharedReports,
 } from './shared-reports';
@@ -71,7 +73,9 @@ interface PlatformSession {
 }
 
 class PlatformError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly read: boolean) { super(message); }
+  constructor(readonly status: number, readonly code: string, message: string, readonly read: boolean,
+    /** What the platform found in a model that it refused, as it sent it. */
+    readonly findings?: unknown) { super(message); }
 }
 
 export class PlatformScopeError extends Error {}
@@ -366,9 +370,9 @@ export class PlatformModelSource implements ModelSource {
   private async fetchPlatform(url: string, request: RequestInit): Promise<Response> {
     const response = await fetch(url, { ...request, redirect: 'error', cache: 'no-store' });
     if (!response.ok) {
-      const error = await response.json().catch(() => undefined) as { code?: string; message?: string } | undefined;
+      const error = await response.json().catch(() => undefined) as { code?: string; message?: string; findings?: unknown } | undefined;
       throw new PlatformError(response.status, error?.code ?? '', error?.message ?? `The platform returned HTTP ${response.status}.`,
-        request.method === undefined || request.method === 'GET');
+        request.method === undefined || request.method === 'GET', error?.findings);
     }
     return response;
   }
@@ -436,6 +440,34 @@ export class PlatformModelSource implements ModelSource {
       revokeInvitation: async (revision, id) => {
         if (!INVITATION_ID.test(id)) throw new Error('The platform identifier is invalid.');
         return mutate('DELETE', revision, url('invitations', id));
+      },
+    };
+  }
+
+  /**
+   * The models of the workspace that the latest editing access names, for a member who manages its members (Req 14.10,
+   * WD-93). The platform decides each request, and its list says whether the account can add a model.
+   */
+  private modelRegister(signal: AbortSignal): WorkspaceModelRegister {
+    const workspace = () => {
+      if (!this.memberWorkspace) throw new Error('This account does not administer this workspace.');
+      return opaqueId(this.memberWorkspace);
+    };
+    const url = () => `${this.tenantUrl}/workspaces/${workspace()}/models`;
+    return {
+      list: async () =>
+        readWorkspaceModelList(await (await this.authenticatedRequest(url(), 'GET', undefined, signal)).json(), workspace(), this.locale),
+      assets: set => makePlatformAssetSource(set && { id: set.id, sha256: set.sha256 }, {
+        assetManifestUrl: this.assetManifestUrl, assetBase: this.assetBase, signal,
+        ...(set ? { extension: this.publishedBundle(set.id, signal) } : {}),
+      }),
+      add: async ({ id, rdf, access, set }) => {
+        const response = await this.authenticatedRequest(url(), 'POST', {
+          id: opaqueId(id), rdf, access, ...(set ? { assetBundle: { id: set.id, sha256: set.sha256 } } : {}),
+        }, signal);
+        const model = readWorkspaceModel(await response.json(), workspace(), this.locale);
+        if (model.id !== id) throw new Error('The platform returned a different model.');
+        return { model, created: response.status === 201 };
       },
     };
   }
@@ -790,6 +822,7 @@ export class PlatformModelSource implements ModelSource {
             : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { workspaceName: () => this.workspaceName(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { members: this.members(signal) } : {}),
+          ...(this.sessionUrl && this.config.access === undefined ? { models: this.modelRegister(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { servicePrincipals: this.servicePrincipals(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined && !scoped ? { sharedReports: this.sharedReports(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { metamodelSets: this.metamodelSets(signal) } : {}),

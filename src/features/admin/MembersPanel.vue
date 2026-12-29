@@ -2,7 +2,7 @@
 import { computed, reactive, ref, useId, watch } from 'vue';
 import type { PlatformGraphRole } from '../../sources/model-source';
 import {
-  accessLevel, accessLevels, effectiveGrant, levelGrants, memberAccess, workspaceRoles,
+  accessLevel, accessLevels, effectiveGrant, levelGrants, memberAccess, roleLevel, workspaceRoles,
   type AccessLevel, type CreatedInvitation, type MemberModel, type MemberSettings, type ModelGrant, type WorkspaceMember,
   type WorkspaceRole,
 } from '../../sources/workspace-members';
@@ -18,6 +18,7 @@ const emailHelp = useId();
 const roleHelp = useId();
 const effect = useId();
 const linkHelp = useId();
+const allModelsHelp = useId();
 const formTitle = useId();
 
 const session = useSessionStore();
@@ -32,8 +33,12 @@ const created = ref<CreatedInvitation>();
 const copied = ref<'copied' | 'select'>();
 const linkField = ref<HTMLInputElement>();
 // Access is chosen per model (Req 14.4). The platform's grants per graph stay as they are underneath.
-const form = reactive<{ subject: string; email: string; role: WorkspaceRole; levels: Record<string, AccessLevel> }>({
-  subject: '', email: '', role: 'viewer', levels: {},
+const form = reactive<{
+  subject: string; email: string; role: WorkspaceRole;
+  /** Gives access to each model as the role allows, in place of `levels`. */
+  allModels: boolean; levels: Record<string, AccessLevel>;
+}>({
+  subject: '', email: '', role: 'viewer', allModels: false, levels: {},
 });
 const edited = computed(() => directory.value?.members.find(member => member.id === editing.value));
 
@@ -65,6 +70,7 @@ function open(event: Event, member?: WorkspaceMember, mode: typeof NEW | typeof 
     form.subject = '';
     form.email = '';
     form.role = member?.role ?? 'viewer';
+    form.allModels = false;
     form.levels = Object.fromEntries((directory.value?.models ?? []).map(model => [model.id, accessLevel(model.id, member?.grants ?? [])]));
   }
   void enter(event);
@@ -89,8 +95,11 @@ function time(value: string): string {
   return new Date(value).toLocaleString(config.locale);
 }
 
+const formLevels = computed((): Readonly<Record<string, AccessLevel>> => form.allModels
+  ? Object.fromEntries(Object.keys(form.levels).map(id => [id, roleLevel(form.role)])) : form.levels);
+
 function formGrants(): ModelGrant[] {
-  return levelGrants(form.levels, edited.value?.grants ?? []);
+  return levelGrants(formLevels.value, edited.value?.grants ?? []);
 }
 
 /** The levels offered for a model: a partial grant only where the member has one. */
@@ -208,10 +217,19 @@ async function copyLink() {
         <fieldset class="law-members-grant">
           <legend>{{ t('admin.members.models') }}</legend>
           <p v-if="!directory.models.length" class="law-muted">{{ t('admin.members.noModels') }}</p>
+          <!-- With one model this choice would say the same as the model's own. -->
+          <div v-if="directory.models.length > 1" class="law-members-all">
+            <label>
+              <input v-model="form.allModels" type="checkbox" :aria-describedby="allModelsHelp">
+              {{ t('admin.members.allModels') }}
+            </label>
+            <span :id="allModelsHelp" class="law-muted">{{ t('admin.members.allModelsHelp', { count: directory.models.length }) }}</span>
+          </div>
           <div v-for="(model, index) in directory.models" :key="model.id" class="law-members-model">
             <label>
               {{ t('admin.members.modelAccess', { model: model.id }) }}
-              <select v-model="form.levels[model.id]" :aria-label="t('admin.members.modelAccess', { model: model.id })"
+              <select :value="formLevels[model.id]" :disabled="form.allModels"
+                @change="form.levels[model.id] = ($event.target as HTMLSelectElement).value as AccessLevel" :aria-label="t('admin.members.modelAccess', { model: model.id })"
                 :aria-describedby="`${effect}-${index}`">
                 <option v-for="level in offered(model)" :key="level" :value="level">{{ levelName(model, level) }}</option>
               </select>

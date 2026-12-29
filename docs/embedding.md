@@ -212,8 +212,32 @@ eligible editors to inspect their draft and choose **Submit to branch** to publi
 **Submit for review** leaves the candidate pending for a curator. The server validates the candidate,
 rechecks permission and policy, and compares the branch head before publication.
 
+A workspace administrator also sees **Administration → Models**: the models of the workspace, each with its
+identifier and whether editing is on. A model that is added here can be edited at once; editing is off for a
+model that an operator imported until the operator turns it on. A model that the administrator cannot open is
+listed by its identifier. If the host gives [`modelAddress`](#the-list-of-models), each other model that the
+administrator can open is a link. Where the platform's list says that the account can add a model, **Add model**
+opens a form:
+
+- **From a file.** The workspace reads the file in the browser, as it reads a local file, and shows the model's
+  name, its language, the number of its elements, relationships and diagrams, and how many statements reading it
+  added or removed. A model in the language of a published metamodel set is read with the set's latest revision.
+  The form says why a file cannot be added: it has blank nodes, is in a language that the workspace does not have,
+  uses metamodels from more than one published set, has more than 32 MiB as TriG, or cannot be read.
+- **Empty model.** The administrator gives a name, a language and the web address that the addresses of the model's
+  contents begin with. The form proposes `/models/` at the platform's own address, or `https://example.org/` on a
+  computer that only its user can reach, such as `localhost`. The model has one empty diagram.
+- **For both**, the administrator chooses the model's identifier, which is proposed from its name, and who can open
+  it: every member of the workspace, as their role allows, or only the account that adds it.
+
+Nothing is sent before **Add to workspace**. The platform then checks the model against its metamodel, and its
+reason for a refusal is shown with what it found. If the answer is lost, for example because a proxy stopped
+waiting, sending the same form again adds the model once. The section appears under the same conditions as
+**Members and access**.
+
 A workspace administrator also manages **Administration → Members and access**: the accounts in the
-workspace, their roles, and each one's access to each model: none, read, or read and change. Each member is shown
+workspace, their roles, and each one's access to each model: none, read, or read and change. In a workspace with
+more than one model, one choice gives access to all the models that it has at that time, as the role allows. Each member is shown
 by the e-mail address its identity provider verified at its last sign-in, with that time, once the platform has
 recorded them. An account is invited by e-mail address, or added by the subject its identity provider issues.
 An invitation's link is shown once, to copy and send: the platform keeps a digest of it, and the invitee
@@ -454,6 +478,7 @@ workspace.config = {
   model, because the workspace does not change the model of a page that is already open.
 - **Choosing a model.** Each entry is a link, so the browser loads the page at its address, or opens it in a new
   tab. If there is unsaved work, the browser asks before it leaves the page.
+- **In Administration.** The section **Models** links to the same addresses, also for a model that was just added.
 - **Reading the list.** The workspace reads the list each time it is opened. If that fails, the list says why and
   has a **Try again** button.
 - **Which sources have a list.** The platform source has one with [hosted sign-in](#hosted-sign-in), also when the
@@ -567,6 +592,11 @@ workspace offers:
   hosted workspace's members. The capability decides: the API may be present without it, and is used only
   while `capabilities()` reports it. Invitations are offered when the member list has an `invitations`
   array;
+- with `manageMembers: true` and both a `members` and a `models` API on the open model's `platform`, Administration
+  lists the workspace's models (`src/sources/workspace-models.ts`), and offers **Add model** where the list's `add`
+  is true. The API's `assets` answers the metamodels that a new model is read with. `add` answers the stored model
+  and whether it is new. To be sent again safely, a request for a model that the workspace has already under the
+  same identifier answers that model, with `created: false`;
 - with `manageServicePrincipals: true` and a `servicePrincipals` API on the open model's `platform`,
   Administration manages the hosted workspace's service principals and their keys
   (`src/sources/workspace-service-principals.ts`). As for members, the capability decides. Creating a

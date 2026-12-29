@@ -129,15 +129,18 @@ export async function readPinnedDocuments(pin: { id: string; sha256: string }, r
  * to a bundle of its own also gets that bundle's documents, from a source that stores bundles. A version
  * pinned to the bundled set of an earlier kernel release opens on the page's set where the host names that
  * earlier set in `earlier`: the host reads such a version with the set it has, and says so (WD-77).
+ *
+ * Without a pin, the page's own bundled set is loaded. A model that is being added has no version yet, and the
+ * platform pins it to its bundled set when it stores the model (Req 14.10).
  */
 export async function makePlatformAssetSource(
-  pin: { id: string; sha256: string },
+  pin: { id: string; sha256: string } | undefined,
   { assetManifestUrl, assetBase, signal, extension, earlier = [] }: {
     assetManifestUrl: string; assetBase: string; signal?: AbortSignal; extension?: PinnedBundleReader;
     earlier?: readonly string[];
   },
 ): Promise<AssetSource> {
-  if (!SHA256.test(pin.sha256)) throw new Error('The metamodel bundle pin has an invalid SHA-256 digest.');
+  if (pin && !SHA256.test(pin.sha256)) throw new Error('The metamodel bundle pin has an invalid SHA-256 digest.');
   const manifestUrl = sameOriginUrl(assetManifestUrl);
   const base = sameOriginUrl(assetBase);
   if (!base.pathname.endsWith('/') || base.search || base.hash) {
@@ -162,8 +165,8 @@ export async function makePlatformAssetSource(
 
   let documents: ReadonlyMap<string, BundleDocument> | undefined;
   // The bundled set by another digest than the page's own is the set of an earlier kernel the host reads with this one.
-  const earlierSet = pin.id === BUNDLED_SET && bundled !== pin.sha256 && earlier.includes(pin.sha256);
-  if (bundled !== pin.sha256 && !earlierSet) {
+  const earlierSet = pin?.id === BUNDLED_SET && bundled !== pin.sha256 && earlier.includes(pin.sha256);
+  if (pin && bundled !== pin.sha256 && !earlierSet) {
     // Another pin than the page's own set: the bundle of this version, where the source stores bundles.
     if (!extension || pin.id === BUNDLED_SET || !BUNDLE_ID.test(pin.id))
       throw new Error(`The metamodel manifest does not match the pinned bundle "${pin.id}".`);

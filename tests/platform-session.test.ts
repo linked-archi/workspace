@@ -739,6 +739,62 @@ describe('branch review directory and policy', () => {
     }
   });
 
+  it('lists the workspace\'s models and adds one, with fresh CSRF (Req 14.10)', async () => {
+    const { source, fetcher, access } = prepare();
+    Object.assign(access, settings, { manageMembers: true });
+    const modelsPath = API + '/tenants/team/workspaces/architecture/models';
+    const stored = (id: string) => ({ id, workspaceId: 'architecture', modelIri: `https://example.test/${id}/model`, names: [{ value: 'Payments' }] });
+    const previous = fetcher.getMockImplementation()!;
+    const requests: RequestInit[] = [];
+    let answer = () => Response.json(stored('payments'), { status: 201 });
+    fetcher.mockImplementation(async (url, request) => {
+      if (new URL(url).pathname !== modelsPath) return previous(url, request);
+      requests.push(request);
+      return request.method === 'GET' ? Response.json({ add: true, models: [stored('shop')] }) : answer();
+    });
+    const adapter = source();
+    await adapter.capabilities();
+    const opened = await adapter.open(modelRef);
+    try {
+      const models = opened.platform!.models!;
+      expect(await models.list()).toEqual({ workspaceId: 'architecture', add: true,
+        models: [{ id: 'shop', iri: 'https://example.test/shop/model', label: 'Payments' }] });
+      const model = { id: 'payments', iri: 'https://example.test/payments/model', label: 'Payments' };
+      const request = { id: 'payments', rdf: '# the model', access: 'members' as const };
+      expect(await models.add(request)).toEqual({ model, created: true });
+      answer = () => Response.json(stored('payments'));
+      const set = { id: 'a'.repeat(64), sha256: 'b'.repeat(64) };
+      expect(await models.add({ ...request, access: 'self', set })).toEqual({ model, created: false });
+      expect(requests.map(({ method }) => method)).toEqual(['GET', 'POST', 'POST']);
+      expect(new Headers(requests[0]!.headers).has('X-Test-CSRF')).toBe(false);
+      expect(new Headers(requests[1]!.headers).get('X-Test-CSRF')).toMatch(/^token-/);
+      expect(requests[1]).toMatchObject({ mode: 'same-origin', credentials: 'same-origin' });
+      // The platform refuses a field that it does not know, so the request has these and no others.
+      expect(JSON.parse(String(requests[1]!.body))).toEqual(request);
+      expect(JSON.parse(String(requests[2]!.body))).toEqual({ ...request, access: 'self', assetBundle: set });
+
+      const findings = [{ severity: 'Violation', message: 'A name is missing.' }];
+      answer = () => Response.json({ code: 'validation_failed', message: 'The model breaks a rule.', findings }, { status: 422 });
+      await expect(models.add(request)).rejects.toMatchObject({ status: 422, code: 'validation_failed', message: 'The model breaks a rule.', findings });
+      answer = () => Response.json(stored('another'), { status: 201 });
+      await expect(models.add(request)).rejects.toThrow('a different model');
+      const sent = requests.length;
+      await expect(models.add({ ...request, id: '../models' })).rejects.toThrow('identifier');
+      // Once the account no longer manages the members, nothing is sent.
+      Object.assign(access, { manageMembers: false });
+      await adapter.capabilities();
+      await expect(models.list()).rejects.toThrow('does not administer');
+      await expect(models.add(request)).rejects.toThrow('does not administer');
+      expect(requests).toHaveLength(sent);
+    } finally { await opened.close(); }
+    // A host that limits the element's access, and a bearer host, add no models.
+    Object.assign(access, { manageMembers: true });
+    for (const limit of [{ access: 'propose' as const }, { authentication: 'bearer' as const }]) {
+      const limited = await source(limit).open(modelRef);
+      try { expect(limited.platform!.models).toBeUndefined(); } finally { await limited.close(); }
+    }
+  });
+
   it('reads and changes workspace members against the list revision, with fresh CSRF (Req 14.4)', async () => {
     const { source, fetcher, access } = prepare();
     Object.assign(access, settings, { manageMembers: true });
