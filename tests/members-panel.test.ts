@@ -30,13 +30,13 @@ async function settle() {
 }
 
 /** Administration for a hosted session, with the members and invitations that the platform would keep. */
-async function hosted() {
+async function hosted(models: readonly MemberModel[] = [SHOP]) {
   const source = createStubSource();
   const state: { revision: number; members: WorkspaceMember[]; invitations: MemberInvitation[] } = {
     revision: 0, members: [ADMIN, CURATOR], invitations: [],
   };
   const list = (): MemberDirectory => ({
-    revision: String(state.revision).padStart(64, '0'), models: [SHOP], members: [...state.members], invitations: [...state.invitations],
+    revision: String(state.revision).padStart(64, '0'), models: [...models], members: [...state.members], invitations: [...state.invitations],
   });
   const changed = () => {
     state.revision++;
@@ -241,4 +241,39 @@ it('leaves an open form as it is while a row asks to confirm (Req 14.4)', async 
   expect(formTitle()).toBe('Change admin@example.test');
   await press('Remove member');
   expect(formTitle()).toBeUndefined();
+});
+
+it('gives access to every model with one choice, as the role allows (Req 14.4)', async () => {
+  const { fill, labelled, members, press, root } = await hosted([SHOP, { ...SHOP, id: 'billing' }]);
+  const all = () => root.querySelector<HTMLInputElement>('.law-members-all input')!;
+  const level = (model: string) => labelled(`Access to ${model}`) as HTMLSelectElement;
+  await press('Add member');
+  await fill('Account subject', 'account-3');
+  await fill('Access to shop', 'none');
+  all().click();
+  await settle();
+  // The choice of each model shows what it gives, and cannot be changed beside it.
+  expect([level('shop').value, level('billing').value, level('shop').disabled]).toEqual(['read', 'read', true]);
+  await fill('Role', 'editor');
+  expect([level('shop').value, level('billing').value]).toEqual(['change', 'change']);
+  // Without it, each model has its own choice again.
+  all().click();
+  await settle();
+  expect([level('shop').value, level('billing').value, level('shop').disabled]).toEqual(['none', 'default', false]);
+  all().click();
+  await settle();
+  await press('Add to workspace');
+  const whole = ['model', 'semantic', 'views', 'provenance'];
+  expect(members.add).toHaveBeenCalledWith(expect.any(String), 'account-3', { role: 'editor', grants: [
+    { modelId: 'shop', readRoles: whole, writeRoles: whole }, { modelId: 'billing', readRoles: whole, writeRoles: whole },
+  ] });
+  // The next form does not begin with it.
+  await press('Add member');
+  expect(all().checked).toBe(false);
+});
+
+it('offers no choice for all models while the workspace has one', async () => {
+  const { press, root } = await hosted();
+  await press('Add member');
+  expect(root.querySelector('.law-members-all')).toBeNull();
 });

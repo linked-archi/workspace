@@ -1,4 +1,5 @@
 import type { WorkspaceMembers } from './workspace-members';
+import type { WorkspaceModelRegister } from './workspace-models';
 import type { WorkspaceServicePrincipals } from './workspace-service-principals';
 import type { SharedReportAccess, SharedReports } from './shared-reports';
 import type { MetamodelSetAccess, MetamodelSets, PublishedSet } from './metamodel-sets';
@@ -380,6 +381,8 @@ export interface PlatformBranchSession {
   readonly members?: WorkspaceMembers;
   /** Present when the signed-in member manages the workspace's service principals (Req 14.8). */
   readonly servicePrincipals?: WorkspaceServicePrincipals;
+  /** The models of the hosted workspace, present when the signed-in member manages the workspace's members (Req 14.10). */
+  readonly models?: WorkspaceModelRegister;
   /** The model's shared report definitions, where the platform keeps them and the session reads the whole model (Req 12.15). */
   readonly sharedReports?: SharedReports;
   /** The metamodel sets the model's workspace published, where the platform keeps them (Req 14.5). */

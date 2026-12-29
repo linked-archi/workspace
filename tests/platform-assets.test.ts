@@ -71,7 +71,7 @@ function serve(files: ReadonlyMap<string, Uint8Array> = bundledFiles) {
   return fetcher;
 }
 
-const open = (pin: { id: string; sha256: string }, extension?: PinnedBundleReader, earlier?: readonly string[]) =>
+const open = (pin: { id: string; sha256: string } | undefined, extension?: PinnedBundleReader, earlier?: readonly string[]) =>
   makePlatformAssetSource(pin, {
     assetManifestUrl: MANIFEST, assetBase: BASE, ...(extension ? { extension } : {}), ...(earlier ? { earlier } : {}),
   });
@@ -98,6 +98,14 @@ describe('the pinned assets of a platform version (Req 2.3)', () => {
     // Only the page's own files were asked for, without credentials.
     expect(fetcher.mock.calls.map(call => String(call[0])).every(url => url.startsWith(ORIGIN + '/workspace/'))).toBe(true);
     expect(fetcher.mock.calls.every(call => (call as unknown as [string, RequestInit])[1].credentials === 'omit')).toBe(true);
+  });
+
+  it('gives the page\'s own bundled set to a model that has no version yet (Req 14.10)', async () => {
+    serve();
+    const source = await open(undefined);
+    expect(source.kind).toBe('bundled');
+    expect((await source.fetch(CORE.ontologyIri))?.text).toBe('# The core ontology\n');
+    expect(await source.fetch(EXTENSION + 'onto#')).toBeNull();
   });
 
   it('answers the documents of the bundle a version pins, each checked against the index', async () => {

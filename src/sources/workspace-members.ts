@@ -150,6 +150,11 @@ export function accessLevel(modelId: string, grants: readonly ModelGrant[]): Acc
   return grant.writeRoles.length ? whole(grant.writeRoles) ? 'change' : 'partial' : 'read';
 }
 
+/** The access to a model that a role can use in full: an editor, a curator and an administrator also change it. */
+export function roleLevel(role: WorkspaceRole): AccessLevel {
+  return role === 'viewer' || role === 'analyst' ? 'read' : 'change';
+}
+
 /** The grants a member form stands for. A model left at `partial` keeps the grant the member already has. */
 export function levelGrants(levels: Readonly<Record<string, AccessLevel>>, current: readonly ModelGrant[]): ModelGrant[] {
   return Object.entries(levels).flatMap(([modelId, level]): ModelGrant[] => {

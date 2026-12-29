@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useSessionStore } from '../stores/session';
 import { useWorkspace } from './context';
+import { MODEL_FILE_TYPES } from '../model/new-model';
 import { MODEL_FORMATS, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
 const session=useSessionStore(),{t}=useWorkspace(),format=ref<ModelFormat>('trig');
 const branchLocked = computed(() => session.dirty || session.busy || session.stagedEditOpen);
@@ -43,7 +44,7 @@ async function switchBranch(event: Event) {
         </form>
       </template>
     </template>
-    <label v-else class="law-button">{{t('file.open')}}<input class="law-file-input" type="file" accept=".ttl,.trig,.nt,.nq,.jsonld,.json,.rdf,.xml,.owl" :disabled="session.busy||session.dirty" @change="open"></label>
+    <label v-else class="law-button">{{t('file.open')}}<input class="law-file-input" type="file" :accept="MODEL_FILE_TYPES" :disabled="session.busy||session.dirty" @change="open"></label>
     <button type="button" :disabled="!session.canUndo||session.busy" @click="session.undo">{{t('action.undo')}}</button>
     <button type="button" :disabled="!session.canRedo||session.busy" @click="session.redo">{{t('action.redo')}}</button>
     <RouterLink :to="{name:'review'}" class="law-button">{{t('action.review')}} <span class="law-count">{{session.draftChanges}}</span></RouterLink>

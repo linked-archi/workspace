@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readWorkspaceModels, readWorkspaceNames } from '../src/sources/workspace-models';
+import { failedAddition, readWorkspaceModel, readWorkspaceModelList, readWorkspaceModels, readWorkspaceNames } from '../src/sources/workspace-models';
 
 // The checks of the platform's two lists: the account's workspaces, and the models in one that the account can read
 // (Req 2.7, PD-27).
@@ -48,5 +48,44 @@ describe('the models of a workspace', () => {
       null, {}, { models: {} }, { models: [null] }, { models: [model('shop'), model('shop')] }, { models: [model('../shop')] },
       { models: [model('shop', { workspaceId: 'sales' })] }, { models: [model('shop', { workspaceId: undefined })] },
     ]) expect(() => readWorkspaceModels(answer, 'architecture')).toThrow('invalid list of models');
+  });
+});
+
+describe('the models that Administration lists (Req 14.10)', () => {
+  it('gives each model with its address, and whether the account can add one', () => {
+    const names = [{ value: 'Kundenverwaltung', language: 'de' }, { value: 'Customer management', language: 'en' }];
+    const models = [model('crm', { names }), model('shop')];
+    expect(readWorkspaceModelList({ add: true, models }, 'architecture', 'de')).toEqual({ workspaceId: 'architecture', add: true, models: [
+      { id: 'crm', iri: 'https://example.test/crm/model', label: 'Kundenverwaltung' }, { id: 'shop', iri: 'https://example.test/shop/model' },
+    ] });
+    // An earlier platform does not say whether models can be added, and adds none.
+    expect(readWorkspaceModelList({ models: [] }, 'architecture')).toEqual({ workspaceId: 'architecture', add: false, models: [] });
+  });
+
+  it('refuses an answer that is not a list of models of this workspace', () => {
+    for (const answer of [null, {}, { models: {} }, { add: 'yes', models: [] }, { models: [model('shop'), model('shop')] }])
+      expect(() => readWorkspaceModelList(answer, 'architecture')).toThrow('invalid list of models');
+    for (const fields of [{ id: '../shop' }, { workspaceId: 'sales' }, { modelIri: undefined }, { modelIri: '' }])
+      expect(() => readWorkspaceModel(model('shop', fields), 'architecture')).toThrow('invalid model');
+  });
+
+  it('tells a refusal from an answer that leaves open whether the model was added', () => {
+    const answer = (status: number, code = '', findings?: unknown) => failedAddition(Object.assign(new Error('The reason.'), { status, code, findings }));
+    for (const status of [400, 409, 422]) expect(answer(status)).toEqual({ outcome: 'refused', reason: 'The reason.', findings: [] });
+    expect(answer(403)).toEqual({ outcome: 'forbidden' });
+    expect(answer(404)).toEqual({ outcome: 'gone' });
+    expect(answer(503, 'unavailable')).toEqual({ outcome: 'unavailable', reason: 'The reason.' });
+    // A proxy that stopped waiting answers without the platform's code.
+    for (const lost of [answer(503), answer(502), answer(504), answer(500), failedAddition(new TypeError('Failed to fetch')), failedAddition(undefined)])
+      expect(lost).toEqual({ outcome: 'failed' });
+  });
+
+  it('keeps the findings that can be shown', () => {
+    const finding = { severity: 'Violation', message: 'A name is missing.', focusNode: 'https://example.test/a', resultPath: 'https://example.test/name' };
+    expect(failedAddition({ status: 422, message: 'The reason.', findings: [
+      { ...finding, sourceShape: 'https://example.test/shape', advisory: false }, { severity: 'Warning', message: 'Odd.', focusNode: 7 },
+      null, { severity: 'Violation' }, { message: 'No severity.' },
+    ] })).toEqual({ outcome: 'refused', reason: 'The reason.', findings: [finding, { severity: 'Warning', message: 'Odd.' }] });
+    expect(failedAddition({ status: 422, message: 'The reason.', findings: 'none' })).toMatchObject({ findings: [] });
   });
 });

@@ -1,8 +1,8 @@
 # linked-archi-workspace
 
-An enterprise architecture workspace being built for [Linked.Archi](https://meta.linked.archi/) models. Its target
-is an inventory, element pages, reports and diagrams over the same RDF data
-[la-gram](https://github.com/linked-archi/la-gram) edits, using the metamodel declared by the model.
+An enterprise architecture workspace for [Linked.Archi](https://meta.linked.archi/) models. It has an inventory,
+element pages, reports and diagrams over the same RDF data that [la-gram](https://github.com/linked-archi/la-gram)
+edits, and uses the metamodel that the model declares.
 
 The intended product:
 
@@ -51,10 +51,13 @@ model belongs to, and its title names that workspace. Under **Administration →
 reviewer, allow curators to publish their own reviewed changes, or make review optional. With optional
 review, inspect your draft and choose **Submit to branch** to publish your validated changes yourself.
 Choose **Submit for review** to leave them pending for a curator. Review can also stage a hosted merge
-resolution from server-provided branch choices. Under **Administration → Members and access**, a workspace
+resolution from server-provided branch choices. Under **Administration → Models**, a workspace administrator sees
+the workspace's models and adds one, where the platform offers it: from a file, or an empty model in a language
+of the installation or of a published metamodel set. The file is read in the browser first, and the form shows its
+name, its language and what it contains before anything is sent. Under **Administration → Members and access**, a workspace
 administrator sees each member's role, access to each model, verified e-mail address and last sign-in. The
 administrator invites an address or adds an account, changes a role or the access to a model (none, read, or
-read and change), and removes a member. An invitation's link is shown once, to copy and send; pending
+read and change) or to all of its models at once, and removes a member. An invitation's link is shown once, to copy and send; pending
 invitations can be revoked. A change applies to the member's next request. Under **Administration →
 Service principals**, the administrator gives a program its own key to the platform's API for the
 workspace: a service principal has a name, a role (viewer, analyst or editor) and access to each model,

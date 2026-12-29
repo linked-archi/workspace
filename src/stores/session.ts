@@ -14,7 +14,12 @@ import {
   latestRevision, setRefusal, type PublishedSet, type PublishedSetList, type SetAdoption, type SetCheck, type SetCheckRun,
   type SetDocument, type SetPublication, type StudioStart,
 } from '../sources/metamodel-sets';
+import { failedAddition, type ModelAddition, type NewModelAccess, type WorkspaceModelList } from '../sources/workspace-models';
 import type { EditableModel, EditableSnapshot } from '../model/editor-session';
+import {
+  NewModelError, makeEmptyModel, newModelLanguages as languagesFor, proposeNamespace, readNewModel,
+  type NewModelDraft, type NewModelLanguage, type NewModelProblem,
+} from '../model/new-model';
 import { formChanges, formTypes, readForms, type FormChange } from '../model/revision-forms';
 import type { SessionOpen, SessionSnapshot } from '@linked.archi/la-gram-session';
 import { stagedEditDiff, stagedEditInput } from '../model/staged-edit';
@@ -132,6 +137,13 @@ export const useSessionStore=defineStore('session',()=>{
   const memberStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const memberError = ref('');
   let memberRequest = 0;
+  // The hosted workspace's models, for its administrators (Req 14.10). The list is the platform's; nothing of it is
+  // kept between sessions.
+  const workspaceModels = shallowRef<WorkspaceModelList>();
+  const workspaceModelStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const workspaceModelError = ref('');
+  const addingModel = ref(false);
+  let workspaceModelRequest = 0;
   // The hosted workspace's service principals (Req 14.8). The list is the platform's, and a key it issues is the
   // caller's to show: neither is kept here or between sessions (Req 16.2).
   const servicePrincipalDirectory = shallowRef<ServicePrincipalDirectory>();
@@ -204,6 +216,8 @@ export const useSessionStore=defineStore('session',()=>{
   const git = computed(() => scoped.value ? undefined : openModel.value?.platform?.git);
   const canManageMembers = computed(() => capabilities.value?.manageMembers === true && !scoped.value &&
     !!openModel.value?.platform?.members);
+  /** Whether Administration lists the workspace's models (Req 14.10). The list says whether the account can add one. */
+  const listsWorkspaceModels = computed(() => canManageMembers.value && !!openModel.value?.platform?.models);
   const canManageServicePrincipals = computed(() => capabilities.value?.manageServicePrincipals === true && !scoped.value &&
     !!openModel.value?.platform?.servicePrincipals);
   const canSaveDirect = computed(() => canWrite.value && reviewSettings.value?.directSave === true);
@@ -1251,6 +1265,10 @@ export const useSessionStore=defineStore('session',()=>{
     memberDirectory.value = undefined;
     memberStatus.value = 'idle';
     memberError.value = '';
+    workspaceModelRequest++;
+    workspaceModels.value = undefined;
+    workspaceModelStatus.value = 'idle';
+    workspaceModelError.value = '';
     servicePrincipalRequest++;
     servicePrincipalDirectory.value = undefined;
     servicePrincipalStatus.value = 'idle';
@@ -1436,6 +1454,83 @@ export const useSessionStore=defineStore('session',()=>{
       }
     });
     return accepted;
+  }
+  async function loadWorkspaceModels() {
+    const model = openModel.value;
+    const register = model?.platform?.models;
+    const request = ++workspaceModelRequest;
+    if (!register || !listsWorkspaceModels.value) return;
+    const current = () => !stopped && model === openModel.value && request === workspaceModelRequest;
+    workspaceModelStatus.value = 'loading';
+    workspaceModelError.value = '';
+    try {
+      const list = await register.list();
+      if (!current()) return;
+      workspaceModels.value = list;
+      workspaceModelStatus.value = 'ready';
+    } catch (error) {
+      if (!current()) return;
+      workspaceModels.value = undefined;
+      workspaceModelStatus.value = 'error';
+      workspaceModelError.value = error instanceof Error ? error.message : String(error);
+      // The account's own role may be what changed.
+      await refreshReviewSettings().catch(() => undefined);
+    }
+  }
+  /** The languages that an empty model can have: the installation's, and those of the workspace's published sets. */
+  const newModelLanguages = computed(() => languagesFor(metamodelSets.value));
+  /**
+   * The namespace that the form proposes for an empty model (Req 14.10). The platform names its public address in the
+   * list of its sets. Without it, the address of this page is the installation's.
+   */
+  const newModelNamespace = computed(() => proposeNamespace(metamodelSets.value?.namespace ?? location.href));
+  /**
+   * Reads a file, or makes an empty model, for Administration to add to the workspace (Req 14.10). Nothing is sent. The
+   * caller closes the draft. Returns the problem instead when the file cannot be added.
+   */
+  async function prepareNewModel(from: { readonly file: File } | {
+    readonly label: string; readonly language: NewModelLanguage; readonly base: string;
+  }): Promise<NewModelDraft | { readonly problem: NewModelProblem }> {
+    const register = openModel.value?.platform?.models;
+    const locale = editor.value?.locale;
+    try {
+      if (!register || !listsWorkspaceModels.value) throw new Error('This account does not administer this workspace.');
+      const assets = (set?: PublishedSet) => register.assets(set);
+      if (!('file' in from)) return await makeEmptyModel(from, { assets, locale });
+      // The section of the published sets reads their list too. The file can be chosen before that list is there.
+      const sets = metamodelSets.value ?? (listsMetamodelSets.value
+        ? await openModel.value?.platform?.metamodelSets?.list().catch(() => undefined) : undefined);
+      return await readNewModel(await from.file.text(), from.file.name, { assets, sets, locale });
+    } catch (error) {
+      return { problem: error instanceof NewModelError ? error.problem
+        : { kind: 'unreadable', reason: error instanceof Error ? error.message : String(error) } };
+    }
+  }
+  /**
+   * Adds a model that `prepareNewModel` returned (Req 14.10, WD-93). The platform checks it and decides. The list is
+   * read again unless the platform gave its reason for refusing the model, and with it the members' access.
+   */
+  async function addWorkspaceModel(draft: NewModelDraft, id: string, access: NewModelAccess): Promise<ModelAddition> {
+    const model = openModel.value;
+    const register = model?.platform?.models;
+    if (!register || !listsWorkspaceModels.value || !workspaceModels.value?.add) return { outcome: 'forbidden' };
+    if (addingModel.value) return { outcome: 'failed' };
+    addingModel.value = true;
+    let result: ModelAddition;
+    try {
+      const added = await register.add({ id, rdf: draft.trig, access,
+        ...(draft.set ? { set: { id: draft.set.id, sha256: draft.set.sha256 } } : {}) });
+      result = { outcome: added.created ? 'added' : 'present', model: added.model };
+    } catch (error) {
+      result = failedAddition(error);
+    } finally {
+      addingModel.value = false;
+    }
+    if (result.outcome !== 'refused' && !stopped && model === openModel.value) {
+      // Each member's access is given by model, so the members' forms need the new model too.
+      await Promise.all([loadWorkspaceModels(), loadMembers()]);
+    }
+    return result;
   }
   async function loadServicePrincipals() {
     const model = openModel.value;
@@ -2232,6 +2327,8 @@ export const useSessionStore=defineStore('session',()=>{
     workspaceName,loadWorkspaceName,
     offersModelChoices,modelChoices,modelChoicesStatus,modelChoicesError,loadModelChoices,
     canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,
+    listsWorkspaceModels,workspaceModels,workspaceModelStatus,workspaceModelError,loadWorkspaceModels,
+    newModelLanguages,newModelNamespace,prepareNewModel,addingModel,addWorkspaceModel,
     canManageServicePrincipals,servicePrincipalDirectory,servicePrincipalStatus,servicePrincipalError,loadServicePrincipals,
     changeServicePrincipals,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
     canResolveHostedMerge,platformResolutionOptions,resolveHostedMerge,

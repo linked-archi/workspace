@@ -1,5 +1,7 @@
 import { selectLocalizedLiteral } from '@linked.archi/kernel/rdf-engine/localized-text.js';
-import type { ModelChoice } from './model-source';
+import type { AssetSource } from '@linked.archi/kernel/metamodel-manager/asset-sources.js';
+import type { PublishedSet } from './metamodel-sets';
+import type { ModelChoice, PlatformFinding } from './model-source';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 // The longest name of a workspace and the longest name of a model that the platform sends.
@@ -9,6 +11,86 @@ const MAX_MODEL_NAME = 200;
 const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value);
 const isName = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.trim() !== '' && value.length <= max;
+
+/** A model of the hosted workspace that the account can read, as Administration lists it (Req 14.10). */
+export interface WorkspaceModel {
+  readonly id: string;
+  readonly iri: string;
+  /** The model's name, in the language of the workspace when it has one. */
+  readonly label?: string;
+}
+
+export interface WorkspaceModelList {
+  readonly workspaceId: string;
+  /** Whether the account can add a model, as the platform said with the list. */
+  readonly add: boolean;
+  readonly models: readonly WorkspaceModel[];
+}
+
+/** Who can open a model once it is added: every member of the workspace, or the administrator who adds it. */
+export const newModelAccess = ['members', 'self'] as const;
+export type NewModelAccess = typeof newModelAccess[number];
+
+/** A model to add to the workspace. */
+export interface NewModelRequest {
+  /** The model's identifier, which is part of its address and cannot be changed later. */
+  readonly id: string;
+  readonly rdf: string;
+  readonly access: NewModelAccess;
+  /** The published set that has the model's language. Absent for a language of the installation. */
+  readonly set?: { readonly id: string; readonly sha256: string };
+}
+
+/** The models of the open model's workspace, for its administrators (Req 14.10). */
+export interface WorkspaceModelRegister {
+  list(): Promise<WorkspaceModelList>;
+  /** Returns the metamodels for reading a new model: the installation's, with those of `set` when it is given. */
+  assets(set?: PublishedSet): Promise<AssetSource>;
+  /**
+   * Adds a model. `created` is false if the workspace has the same model under this identifier already, for example
+   * because the answer to the first request was lost. The same request can be sent again.
+   */
+  add(request: NewModelRequest): Promise<{ readonly model: WorkspaceModel; readonly created: boolean }>;
+}
+
+/**
+ * How adding a model ended.
+ * - `added`: the workspace has the model now.
+ * - `present`: the workspace had the same model under this identifier already.
+ * - `refused`: the platform gave a `reason`, and `findings` if the model breaks a rule of its metamodel.
+ * - `forbidden` and `gone`: the account no longer administers the workspace, or no longer sees it.
+ * - `unavailable`: the platform cannot add the model now, for the `reason` it gave.
+ * - `failed`: the platform did not answer, or the answer does not say what happened. It can have added the model.
+ */
+export type ModelAddition =
+  | { readonly outcome: 'added' | 'present'; readonly model: WorkspaceModel }
+  | { readonly outcome: 'refused'; readonly reason: string; readonly findings: readonly PlatformFinding[] }
+  | { readonly outcome: 'forbidden' | 'gone' | 'failed' }
+  | { readonly outcome: 'unavailable'; readonly reason: string };
+
+/** Returns how adding a model ended when it ended with `error`. */
+export function failedAddition(error: unknown): ModelAddition {
+  const { status, message, findings, code } = (error ?? {}) as { status?: unknown; message?: unknown; findings?: unknown; code?: unknown };
+  // The reason is the platform's own sentence, and is shown as text.
+  const reason = typeof message === 'string' ? message : '';
+  if (status === 400 || status === 409 || status === 422) return { outcome: 'refused', reason, findings: readFindings(findings) };
+  if (status === 403) return { outcome: 'forbidden' };
+  if (status === 404) return { outcome: 'gone' };
+  // A proxy in front of the platform answers 503 too, without the platform's code. Only the platform says why.
+  if (status === 503 && code === 'unavailable') return { outcome: 'unavailable', reason };
+  return { outcome: 'failed' };
+}
+
+function readFindings(findings: unknown): readonly PlatformFinding[] {
+  if (!Array.isArray(findings)) return [];
+  const text = (value: unknown) => typeof value === 'string' && value !== '' ? value : undefined;
+  return findings.flatMap((item: unknown): PlatformFinding[] => {
+    const { severity, message, focusNode, resultPath } = (item ?? {}) as Record<string, unknown>;
+    if (!text(severity) || !text(message)) return [];
+    return [{ severity: text(severity)!, message: text(message)!, ...(text(focusNode) ? { focusNode: text(focusNode)! } : {}),
+      ...(text(resultPath) ? { resultPath: text(resultPath)! } : {}) }];
+  });
+}
 
 /**
  * Reads the platform's list of the workspaces that the account belongs to, and returns their identifiers and names
@@ -45,12 +127,39 @@ export function readWorkspaceModels(answer: unknown, workspaceId: string, locale
     const { id, workspaceId: owner, names } = (item ?? {}) as Record<string, unknown>;
     if (!isId(id) || ids.has(id) || owner !== workspaceId) throw invalid();
     ids.add(id);
-    const literals = (Array.isArray(names) ? names : []).flatMap((entry: unknown) => {
-      const { value, language } = (entry ?? {}) as Record<string, unknown>;
-      return isName(value, MAX_MODEL_NAME)
-        ? [{ termType: 'Literal', value, language: typeof language === 'string' ? language : '' }] : [];
-    });
-    const label = selectLocalizedLiteral(literals, locale)?.value;
+    const label = shownName(names, locale);
     return label === undefined ? { id } : { id, label };
   });
+}
+
+/** Returns the name to show for `locale` among the names that a model gives itself. The kernel chooses it. */
+function shownName(names: unknown, locale?: string): string | undefined {
+  const literals = (Array.isArray(names) ? names : []).flatMap((entry: unknown) => {
+    const { value, language } = (entry ?? {}) as Record<string, unknown>;
+    return isName(value, MAX_MODEL_NAME)
+      ? [{ termType: 'Literal', value, language: typeof language === 'string' ? language : '' }] : [];
+  });
+  return selectLocalizedLiteral(literals, locale)?.value;
+}
+
+/** Reads one model of the workspace `workspaceId`, as the platform describes it in its list and when it adds one. */
+export function readWorkspaceModel(answer: unknown, workspaceId: string, locale?: string): WorkspaceModel {
+  const { id, workspaceId: owner, modelIri, names } = (answer ?? {}) as Record<string, unknown>;
+  if (!isId(id) || owner !== workspaceId || typeof modelIri !== 'string' || !modelIri)
+    throw new Error('The platform returned an invalid model.');
+  const label = shownName(names, locale);
+  return { id, iri: modelIri, ...(label === undefined ? {} : { label }) };
+}
+
+/**
+ * Reads the platform's list of a workspace's models for Administration (Req 14.10). A platform that says nothing about
+ * adding models adds none. Throws when the answer is not a list of models of this workspace.
+ */
+export function readWorkspaceModelList(answer: unknown, workspaceId: string, locale?: string): WorkspaceModelList {
+  const { models, add } = (answer ?? {}) as { models?: unknown; add?: unknown };
+  const invalid = () => new Error('The platform returned an invalid list of models.');
+  if (!Array.isArray(models) || (add !== undefined && typeof add !== 'boolean')) throw invalid();
+  const read = models.map(model => readWorkspaceModel(model, workspaceId, locale));
+  if (new Set(read.map(({ id }) => id)).size !== read.length) throw invalid();
+  return { workspaceId, add: add === true, models: read };
 }

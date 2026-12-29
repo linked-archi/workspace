@@ -283,6 +283,16 @@ export class EditableModel {
     // As at opening: the kernel's pending writes are finished before the inventory reads the model again.
     this.store.giveAll();
   }
+  /**
+   * Returns the languages of the installation that the loaded metamodels extend. An extension names each one in its
+   * manifest as a requirement: `dcterms:requires`, with `dcterms:isVersionOf` for the metamodel.
+   */
+  extendedLanguages(): string[] {
+    const found = this.loaded.flatMap(({ metamodelIri }) => this.store.getQuads(nn(metamodelIri), nn(NAMESPACES.dcterms + 'requires'), null))
+      .flatMap(({ object }) => object.termType === 'Literal' ? [] : this.store.getQuads(object as NamedNode, nn(NAMESPACES.dcterms + 'isVersionOf'), null))
+      .flatMap(({ object }) => getBundledMetamodel(object.value)?.metamodelIri ?? []);
+    return [...new Set(found)];
+  }
   async loadMetamodel(iri: string): Promise<void> {
     this.resetValidation();
     const bundled = getBundledMetamodel(iri);
