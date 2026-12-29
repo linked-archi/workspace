@@ -15,9 +15,28 @@ const xmlLimit = 24 * 1024 * 1024;
 const rowLimit = 10_001; // One header and the 10,000 elements of the local inventory target (Req 6.8).
 const columnLimit = 256;
 
+/**
+ * Returns the character between the cells of a CSV file: a comma, a semicolon or a tab. Excel saves semicolons where
+ * the comma is the decimal mark, as in most of Europe. The first line that has one of the three outside quotation marks
+ * decides, by the one it has most often. Returns a comma if no line has one.
+ */
+function csvSeparator(text: string): string {
+  const counts = new Map([[',', 0], [';', 0], ['\t', 0]]);
+  let quoted = false;
+  for (const character of text) {
+    if (character === '"') quoted = !quoted;
+    if (quoted) continue;
+    const count = counts.get(character);
+    if (count !== undefined) counts.set(character, count + 1);
+    else if ((character === '\n' || character === '\r') && [...counts.values()].some(Boolean)) break;
+  }
+  return [...counts].reduce((most, next) => next[1] > most[1] ? next : most)[0];
+}
+
 function readCsv(text: string): SpreadsheetRow[] {
   const rows: SpreadsheetRow[] = [];
-  const field = /"(?:[^"]|"")*"|[^",\r\n]*/y;
+  const separator = csvSeparator(text);
+  const field = new RegExp('"(?:[^"]|"")*"|[^"' + separator + '\\r\\n]*', 'y');
   let offset = 0;
   while (offset < text.length) {
     const cells: string[] = [];
@@ -28,7 +47,7 @@ function readCsv(text: string): SpreadsheetRow[] {
       cells.push(value.startsWith('"') ? value.slice(1, -1).replaceAll('""', '"') : value);
       if (cells.length > columnLimit) throw new Error('The spreadsheet has more than 256 columns.');
       const delimiter = text[offset++];
-      if (delimiter === ',') continue;
+      if (delimiter === separator) continue;
       if (delimiter === '\r' && text[offset] === '\n') offset++;
       if (delimiter !== undefined && delimiter !== '\r' && delimiter !== '\n') {
         throw new Error('Invalid CSV quoting on row ' + (rows.length + 1) + '.');

@@ -7,9 +7,13 @@ export function csvCellText(value: string): string {
   return /^[\t\r\n]|^\s*[=+@-]/.test(value) ? "'" + value : value;
 }
 
+/**
+ * Returns the text of a CSV file with one line for each row. The text starts with a byte order mark, because Excel
+ * reads accented letters wrongly in a CSV file without one (Req 6.6).
+ */
 export function tableCsv(rows: Rows): string {
   const cell = (value: string) => '"' + csvCellText(value).replaceAll('"', '""') + '"';
-  return rows.map(row => row.map(cell).join(',')).join('\r\n');
+  return '\ufeff' + rows.map(row => row.map(cell).join(',')).join('\r\n');
 }
 
 export { tableCsv as inventoryCsv };

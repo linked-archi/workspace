@@ -86,6 +86,8 @@ async function downloadedFile(page,button){
   return {name:file.suggestedFilename(),text:await readFile(await file.path(),'utf8')};
 }
 async function downloaded(page,button){return (await downloadedFile(page,button)).text;}
+/** The text of the CSV file that the workspace writes for `rows`, with the byte order mark that Excel needs. */
+const csvOf = rows => '\ufeff' + rows.map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n');
 
 async function qualifyFactSheet(page, work, gram, canonical) {
   const customer = SHOP + 'customer';
@@ -847,7 +849,7 @@ async function qualifyDependencyMatrix(workspaceUrl, modellerUrl) {
         rows.map(row => [...row.cells].map(entry => entry.textContent.trim())));
       assert.ok(cells.length > 1);
       const exported = await downloaded(page, work.getByRole('button', { name: 'Download CSV', exact: true }));
-      assert.equal(exported, cells.map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n'));
+      assert.equal(exported, csvOf(cells));
       await work.getByRole('button', { name: 'Show dependency matrix', exact: true }).click();
       await matrix.waitFor();
       if (questionNamespace === 'archimate4') {
@@ -950,8 +952,7 @@ async function qualifyInterfaceFlow(workspaceUrl, modellerUrl, original) {
       assert.deepEqual(rawRows, fromModeller.map(row => headers.map(column => row[column] ?? '')));
       assert.ok(rawRows.some(row => row.includes(root + 'create-order')));
       const csv = await downloaded(page, work.getByRole('button', { name: 'Download CSV', exact: true }));
-      assert.equal(csv, [headers, ...rawRows].map(row =>
-        row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n'));
+      assert.equal(csv, csvOf([headers, ...rawRows]));
       await work.getByRole('button', { name: 'Show interface flow', exact: true }).click();
       await table.waitFor();
       if (namespace === 'archimate4') {
@@ -1157,7 +1158,8 @@ async function qualifySpreadsheetImport(workspaceUrl, modellerUrl, original) {
     const dialog = work.getByRole('dialog', { name: 'Import spreadsheet', exact: true });
     const newPayments = 'Process card payments, then confirm';
     const newShop = 'Online ordering for customers';
-    const csv = ['IRI,Definition', payments + ',"' + newPayments + '"', shop + ',' + newShop].join('\r\n');
+    // As Excel saves it where the comma is the decimal mark, as in most of Europe.
+    const csv = '\ufeff' + ['IRI;Definition', payments + ';' + newPayments, shop + ';' + newShop, ''].join('\r\n');
     await dialog.getByLabel('Spreadsheet file', { exact: true }).setInputFiles({
       name: 'updates.csv', mimeType: 'text/csv', buffer: Buffer.from(csv),
     });
@@ -1312,7 +1314,7 @@ async function qualifyViewCreation(workspaceUrl, modellerUrl, original) {
     const cells = await table.locator('tr').evaluateAll(rows =>
       rows.map(row => [...row.cells].map(cell => cell.textContent.trim())));
     const csv = await downloaded(page, work.getByRole('button', { name: 'Download CSV', exact: true }));
-    assert.equal(csv, cells.map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n'));
+    assert.equal(csv, csvOf(cells));
     assert.ok(csv.includes('"' + SHOP + 'web-shop"'));
     await paymentLink.press('Enter');
     await work.getByRole('heading', { level: 1, name: 'Payments', exact: true }).waitFor();
@@ -1686,7 +1688,7 @@ async function qualifyPortfolio(workspaceUrl, modellerUrl, original, extension) 
       rows.map(row => [...row.cells].map(cell => cell.textContent.trim())));
     const csv = await downloadedFile(page, csvButton);
     assert.equal(csv.name, 'portfolio.csv');
-    assert.equal(csv.text, cells.map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n'));
+    assert.equal(csv.text, csvOf(cells));
 
     await x.selectOption(hours.path);
     await table.getByRole('link', { name: 'Customer', exact: true }).waitFor();
@@ -2303,7 +2305,7 @@ async function qualifyStudioExtension(workspaceUrl, modellerUrl, original, exten
       [...row.cells].map(cell => cell.textContent.trim()).map(value => value === '—' ? '' : value)));
     const csv = await downloadedFile(page, work.getByRole('button', { name: 'Download CSV', exact: true }));
     assert.equal(csv.name, 'lifecycle-roadmap.csv');
-    assert.equal(csv.text, tableRows.map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n'));
+    assert.equal(csv.text, csvOf(tableRows));
     const savedReports = work.getByRole('region', { name: 'Saved reports', exact: true });
     await savedReports.getByRole('textbox', { name: 'Report name', exact: true }).fill('Phase dates');
     await savedReports.getByRole('button', { name: 'Save definition', exact: true }).click();
