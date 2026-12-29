@@ -287,6 +287,25 @@ describe('the workspace editable session', { timeout: 10_000 }, ()=>{
       model.dispose();
     }
   });
+  it('leaves the boxes inside a deleted element where they are, and inside nothing', async () => {
+    const inside = `<${ROOT}node-customer> <https://meta.linked.archi/core-vis#inNode> <${ROOT}node-shop-team> .`;
+    const model = await EditableModel.open(`${seed}\n${inside}\n`);
+    try {
+      const before = model.snapshot();
+      const box = () => model.snapshot().filter(line => line.startsWith(`<${ROOT}node-customer> `));
+      const boxBefore = box();
+      expect(boxBefore).toContain(inside);
+
+      model.delete(ROOT + 'shop-team');
+      expect(box()).toEqual(boxBefore.filter(line => line !== inside));
+      expect(model.snapshot().filter(line => line.includes(`<${ROOT}node-shop-team>`))).toEqual([]);
+
+      model.undo();
+      expect(model.snapshot()).toEqual(before);
+    } finally {
+      model.dispose();
+    }
+  });
   it('recovers only a matching base and saves triple terms only in lossless formats',async()=>{
     const m=await EditableModel.open(seed);m.rename(ROOT+'web-shop','Edited');const saved=m.checkpoint();
     const restored=await EditableModel.open(seed);restored.recover(saved);expect(restored.snapshot()).toEqual(m.snapshot());
