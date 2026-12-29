@@ -4,6 +4,7 @@ import type { RouteLocationRaw } from 'vue-router';
 import { useWorkspace } from './context';
 import { useSessionStore } from '../stores/session';
 import JumpTo from './JumpTo.vue';
+import ModelChooser from './ModelChooser.vue';
 
 const { t, config } = useWorkspace();
 const session = useSessionStore();
@@ -102,7 +103,9 @@ async function signOut(): Promise<void> {
     </nav>
     <JumpTo />
     <div class="law-status">
-      <span class="law-chip law-chip--model" :title="t('model.title')">{{ modelText }}</span>
+      <!-- The name opens the list of models when the source has one and the host can open what it lists (Req 4.6, WD-92). -->
+      <ModelChooser v-if="config.modelAddress && session.offersModelChoices" :text="modelText" />
+      <span v-else class="law-chip law-chip--model" :title="t('model.title')">{{ modelText }}</span>
       <span v-if="session.capabilities && !session.canWrite" class="law-chip law-chip--quiet">{{ t('source.readOnly') }}</span>
       <span class="law-chip" :class="{ 'law-chip--draft': session.draftChanges > 0 }" aria-live="polite">{{ draftText }}</span>
       <span v-if="accountName" class="law-avatar" role="img" :aria-label="accountName" :title="accountName">{{ initials }}</span>

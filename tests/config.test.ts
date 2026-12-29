@@ -85,4 +85,12 @@ describe('resolveConfig', () => {
     expect(() => resolveConfig({ signOut: '/logout' as unknown as () => void }, {})).toThrow(/signOut must be a function/);
     expect(() => resolveConfig({ signOut: null as unknown as () => void }, {})).toThrow(WorkspaceError);
   });
+
+  it('keeps the host\'s function for a model\'s address, and refuses one that is not a function (Req 4.6, WD-92)', () => {
+    const modelAddress = ({ id }: { readonly id: string }) => `/ea/?model=${id}`;
+    expect(resolveConfig({ modelAddress }, {}).modelAddress).toBe(modelAddress);
+    expect('modelAddress' in resolveConfig(undefined, {})).toBe(false);
+    for (const given of ['/ea/?model=', null])
+      expect(() => resolveConfig({ modelAddress: given as unknown as typeof modelAddress }, {})).toThrow(/modelAddress must be a function/);
+  });
 });

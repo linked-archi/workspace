@@ -28,6 +28,23 @@ export interface ModelSummary {
   readonly latest?: VersionRef;
 }
 
+/** A model that the account can open, as the list behind the model's name in the top bar shows it (Req 2.7). */
+export interface ModelChoice {
+  /** The source's identifier of the model. The list shows it under the name, because two models can have the same name. */
+  readonly id: string;
+  /** The model's name, in the language of the workspace when it has one. Absent when the source does not know a name. */
+  readonly label?: string;
+  /** `true` for the model that this source opens. */
+  readonly current?: boolean;
+}
+
+/** A workspace of the source, with the models in it that the account can open (Req 2.7). */
+export interface WorkspaceModels {
+  readonly id: string;
+  readonly name: string;
+  readonly models: readonly ModelChoice[];
+}
+
 /**
  * The signed-in account, as far as the source knows it. A hosted platform knows the account's id and, when the
  * identity provider verified one, its address. A source that maps the account to a resource of the model gives
@@ -434,7 +451,14 @@ export interface ModelSource {
   readonly sourceId?: string;
   importFile?(text: string, name: string): Promise<OpenModel>;
   capabilities(): Promise<SourceCapabilities>;
+  /** Lists the models that this source can open itself. The session starts with the first one, or with the host's. */
   listModels(): Promise<readonly ModelSummary[]>;
+  /**
+   * Lists the models that the account can open, each on a page of its own (Req 2.7). The top bar calls this method each
+   * time a person opens the list of models. A source without the method has no such list, and the model's name in the
+   * top bar is then only a text.
+   */
+  modelChoices?(): Promise<readonly WorkspaceModels[]>;
   /** Transfer one model session to the caller. Each successful open has its own close lifecycle. */
   open(model: ModelRef, version?: VersionRef): Promise<OpenModel>;
 }

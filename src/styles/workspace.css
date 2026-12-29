@@ -89,6 +89,13 @@
   color: var(--law-topbar-text); background: var(--law-topbar-bg); border-color: var(--law-topbar-line);
 }
 .law-host .law-signout:hover:not(:disabled) { color: var(--law-topbar-text-strong); border-color: var(--law-topbar-text); }
+/* The open model's name as a button that shows the list of models, where the host supplies their addresses (Req 4.6, WD-92). */
+.law-host .law-models-trigger {
+  min-width: 0; max-width: 360px; padding: 3px 8px;
+  color: var(--law-topbar-text); background: var(--law-topbar-bg); border-color: var(--law-topbar-line);
+}
+.law-host .law-models-trigger:hover { color: var(--law-topbar-text-strong); border-color: var(--law-topbar-text); }
+.law-models-trigger-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* screens */
 .law-main { flex: 1; min-width: 0; outline: none; }
@@ -642,17 +649,17 @@
   color: var(--law-topbar-text); background: var(--law-topbar-bg); border-color: var(--law-topbar-line);
 }
 .law-jump-trigger kbd { font-family: var(--law-font-mono); font-size: .82em; }
-.law-jump-dialog {
+.law-jump-dialog, .law-models-dialog {
   width: min(34rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); padding: 16px;
   color: var(--law-text); background: var(--law-surface);
   border: 1px solid var(--law-border); border-radius: var(--law-radius);
 }
-.law-jump-dialog::backdrop { background: rgb(16 31 46 / 55%); }
-.law-jump-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.law-jump-header h2 { margin: 0; font-size: 1.2em; }
-.law-jump-dialog input { width: 100%; }
-.law-jump-message { margin: 10px 0 0; color: var(--law-text-muted); }
-.law-jump-message:empty { margin: 0; }
+.law-jump-dialog::backdrop, .law-models-dialog::backdrop { background: rgb(16 31 46 / 55%); }
+.law-jump-header, .law-models-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.law-jump-header h2, .law-models-header h2 { margin: 0; font-size: 1.2em; }
+.law-jump-dialog input, .law-models-dialog input { width: 100%; }
+.law-jump-message, .law-models-message { margin: 10px 0 0; color: var(--law-text-muted); }
+.law-jump-message:empty, .law-models-message:empty { margin: 0; }
 .law-jump-results { list-style: none; padding: 0; margin: 8px 0 0; }
 .law-host .law-jump-result {
   width: 100%; padding: 8px; gap: 8px; justify-content: start; white-space: normal; overflow-wrap: anywhere;
@@ -661,3 +668,17 @@
 .law-jump-result img { flex: none; object-fit: contain; }
 .law-jump-result small { color: var(--law-text-muted); margin-inline-start: auto; text-align: end; }
 .law-host .law-jump-result:hover, .law-host .law-jump-result:focus-visible { background: var(--law-accent-soft); }
+
+/* The list of models: each entry has the model's name, its identifier under it, and at the end which one is open (Req 4.6). */
+.law-models-dialog h3 { margin: 14px 0 4px; font-size: 1em; color: var(--law-text-muted); }
+.law-models-list { list-style: none; padding: 0; margin: 0; }
+.law-models-choice {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 8px;
+  border-radius: var(--law-radius); overflow-wrap: anywhere;
+}
+.law-models-choice[href] { color: var(--law-link); text-decoration: none; }
+.law-models-choice[href]:hover, .law-models-choice[href]:focus-visible { background: var(--law-accent-soft); }
+.law-models-name { font-weight: 600; }
+.law-models-now { color: var(--law-text-muted); }
+.law-models-choice small { grid-column: 1; color: var(--law-text-muted); }
+.law-models-dialog .law-alert p { margin: 0 0 8px; }

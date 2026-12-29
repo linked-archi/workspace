@@ -16,6 +16,7 @@ import {
 import { makePlatformAssetSource, readPinnedDocuments, type PinnedBundleReader } from './platform-assets';
 import { readGitStatus } from './platform-git';
 import { readVersionHistory } from './version-history';
+import { readWorkspaceModels, readWorkspaceNames } from './workspace-models';
 import {
   readSharedReportList, sameReportDefinition, SHARED_REPORT_ID, type SharedReportAccess, type SharedReportList, type SharedReports,
 } from './shared-reports';
@@ -24,7 +25,7 @@ import {
   type HistoryPage, type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGit,
   type PlatformGraphRole,
   type PlatformReview, type PlatformReviewSummary, type ReviewPolicy, type WorkspaceReviewSettings, type SourceCapabilities, type VersionRef,
-  type SourceIdentity,
+  type SourceIdentity, type WorkspaceModels,
 } from './model-source';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -197,6 +198,11 @@ function draftChanges(stored: ReadonlyMap<string, Quad>, opened: ReadonlyMap<str
 export class PlatformModelSource implements ModelSource {
   readonly interfaceVersion = MODEL_SOURCE_INTERFACE_VERSION;
   readonly sourceId?: string;
+  /**
+   * Present with the platform's own sign-in, whose account decides which models are listed (Req 2.7). A host's `access`
+   * setting limits what the account does with a model, so the list is offered with it too.
+   */
+  readonly modelChoices?: () => Promise<readonly WorkspaceModels[]>;
   private readonly modelUrl: string;
   private readonly tenantUrl: string;
   private policyAdvertised = false;
@@ -232,6 +238,7 @@ export class PlatformModelSource implements ModelSource {
     if (config.authentication === 'session') {
       this.sessionUrl = new URL('session', apiBase).href;
       this.invitationBase = invitationLinkBase(apiBase);
+      this.modelChoices = () => this.readModelChoices();
     } else if (config.authentication === 'bearer' || config.authentication === undefined) {
       this.sourceId = config.sourceId && JSON.stringify([this.modelUrl, config.sourceId]);
     } else {
@@ -364,6 +371,21 @@ export class PlatformModelSource implements ModelSource {
         request.method === undefined || request.method === 'GET');
     }
     return response;
+  }
+
+  /**
+   * Reads the account's workspaces and the models that it can read in each (Req 2.7, PD-27). A workspace without such a
+   * model is left out.
+   */
+  private async readModelChoices(): Promise<readonly WorkspaceModels[]> {
+    const url = `${this.tenantUrl}/workspaces`;
+    const read = async (target: string): Promise<unknown> => (await this.authenticatedRequest(target, 'GET')).json();
+    const lists = await Promise.all(readWorkspaceNames(await read(url)).map(async ({ id, name }) => ({
+      id, name,
+      models: readWorkspaceModels(await read(`${url}/${id}/models`), id, this.locale)
+        .map(model => model.id === this.config.modelId ? { ...model, current: true } : model),
+    })));
+    return lists.filter(workspace => workspace.models.length > 0);
   }
 
   /** Reads the name of the workspace that the latest editing access names (Req 14.9). */

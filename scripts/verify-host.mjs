@@ -480,6 +480,83 @@ try {
     }
   });
 
+  await check("lists the models behind the model's name, and loads the page of the one that is chosen (Req 4.6, WD-92)", async () => {
+    const hostPage = await open('/host-test/');
+    const host = hostPage.locator('#first');
+    const focused = locator => locator.evaluate(element => element.getRootNode().activeElement === element);
+    try {
+      await host.evaluate(async element => {
+        const { createStubSource } = await import('/dist/testing.js');
+        const models = Array.from({ length: 9 }, (_, index) => ({ id: `region-${index}`, label: `Region ${index}` }));
+        const ready = new Promise(resolve => element.addEventListener('la-ready', resolve, { once: true }));
+        element.config = {
+          source: {
+            ...createStubSource(),
+            modelChoices: async () => [
+              { id: 'regions', name: 'Regions', models },
+              { id: 'architecture', name: 'Architecture', models: [
+                { id: 'demo', current: true }, { id: 'web-shop', label: 'Web shop with a name that is much longer than the names of the other models' },
+              ] },
+            ],
+          },
+          modelAddress: ({ id, workspaceId }) => `?workspace=${workspaceId}&model=${id}`,
+        };
+        await ready;
+      });
+      const name = host.locator('.law-topbar').getByRole('button', { name: / · stub/ });
+      const look = await name.evaluate(button => {
+        const bar = getComputedStyle(button.closest('.law-topbar'));
+        const own = getComputedStyle(button);
+        return { onBar: own.backgroundColor === bar.backgroundColor, text: own.color === bar.color };
+      });
+      assert.deepEqual(look, { onBar: true, text: true });
+
+      // The keyboard opens the list, reaches its entries in order and closes it again.
+      await name.press('Enter');
+      const list = host.getByRole('dialog', { name: 'Models', exact: true });
+      await list.getByRole('link', { name: 'Region 0 region-0', exact: true }).waitFor();
+      assert.deepEqual(await list.getByRole('heading', { level: 3 }).allTextContents(), ['Architecture', 'Regions']);
+      assert.equal(await list.getByRole('list', { name: 'Regions', exact: true }).getByRole('link').count(), 9);
+      assert.equal(await focused(list.getByRole('button', { name: 'Close', exact: true })), true);
+      await hostPage.keyboard.press('Tab');
+      assert.equal(await focused(list.getByRole('searchbox', { name: 'Search models', exact: true })), true);
+      await hostPage.keyboard.press('Tab');
+      const open = list.locator('a[aria-current=page]');
+      assert.equal(await focused(open), true);
+      assert.match(await open.textContent(), /Open now/);
+      // Choosing the model that is open closes the list and stays on the page.
+      await hostPage.keyboard.press('Enter');
+      await list.waitFor({ state: 'hidden' });
+      assert.equal(await focused(name), true);
+      assert.equal(new URL(hostPage.url()).search, '');
+
+      // The dialog fits a narrow window, and a long name wraps in it.
+      await hostPage.setViewportSize({ width: 360, height: 640 });
+      await name.click();
+      const long = list.getByRole('link', { name: /^Web shop with a name/ });
+      await long.waitFor();
+      const fit = await list.evaluate(dialog => {
+        const box = dialog.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && dialog.scrollWidth <= dialog.clientWidth;
+      });
+      assert.equal(fit, true);
+      await hostPage.keyboard.press('Escape');
+      await list.waitFor({ state: 'hidden' });
+      assert.equal(await focused(name), true);
+      await hostPage.setViewportSize({ width: 1280, height: 720 });
+
+      // Another model is a link to the host's address for it, and the browser loads that page.
+      await name.click();
+      await list.getByRole('searchbox', { name: 'Search models', exact: true }).fill('web');
+      await list.getByText('Showing 1 of 11', { exact: true }).waitFor();
+      await long.click();
+      await hostPage.waitForURL(url => url.search === '?workspace=architecture&model=web-shop');
+      await hostPage.waitForLoadState();
+    } finally {
+      await hostPage.close();
+    }
+  });
+
   await check('opens a deep link (Req 4.3)', async () => {
     const deep = await open('/host-test/#/admin');
     await deep.locator('#first').getByRole('heading', { level: 1, name: 'Administration' }).waitFor();

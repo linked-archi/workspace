@@ -478,6 +478,78 @@ describe('the signed-in account', () => {
   });
 });
 
+describe('the models that the account can open (Req 2.7, PD-27)', () => {
+  const WORKSPACES = API + '/tenants/team/workspaces';
+  const model = (id: string, workspaceId: string, names?: object[]) =>
+    ({ id, workspaceId, modelIri: `https://example.test/${id}/model`, ...(names ? { names } : {}) });
+
+  /** Adds three workspaces to the platform's answers and records the requests for them. The archive has no model. */
+  function serveWorkspaces(fetcher: ReturnType<typeof prepare>['fetcher']) {
+    const answers: Record<string, unknown> = {
+      [WORKSPACES]: { workspaces: [
+        { id: 'sales', name: 'Sales', role: 'viewer', reviewPolicy: 'four-eyes' },
+        { id: 'archive', name: 'Archive', role: 'viewer', reviewPolicy: 'optional' },
+        { id: 'architecture', name: 'Shop architecture', role: 'editor', reviewPolicy: 'optional' },
+      ] },
+      [WORKSPACES + '/sales/models']: { models: [
+        model('crm', 'sales', [{ value: 'Kundenverwaltung', language: 'de' }, { value: 'Customer management', language: 'en' }]),
+      ] },
+      [WORKSPACES + '/archive/models']: { models: [] },
+      [WORKSPACES + '/architecture/models']: { models: [model('earlier', 'architecture'), model('shop', 'architecture', [{ value: 'Shop' }])] },
+    };
+    const previous = fetcher.getMockImplementation()!;
+    const requests: { readonly path: string; readonly request: RequestInit }[] = [];
+    fetcher.mockImplementation(async (url, request) => {
+      const { pathname } = new URL(url);
+      if (!pathname.startsWith(WORKSPACES)) return previous(url, request);
+      requests.push({ path: pathname, request });
+      const answer = answers[pathname];
+      return answer instanceof Response ? answer : Response.json(answer);
+    });
+    return { answers, requests };
+  }
+
+  it('lists them by workspace when asked, and marks the one that this source opens', async () => {
+    const { fetcher, source } = prepare();
+    const { requests } = serveWorkspaces(fetcher);
+    const adapter = source();
+    await adapter.capabilities();
+    await adapter.listModels();
+    // Opening the workspace does not wait for the list.
+    expect(requests).toEqual([]);
+
+    await expect(adapter.modelChoices!()).resolves.toEqual([
+      { id: 'sales', name: 'Sales', models: [{ id: 'crm', label: 'Customer management' }] },
+      { id: 'architecture', name: 'Shop architecture', models: [{ id: 'earlier' }, { id: 'shop', label: 'Shop', current: true }] },
+    ]);
+    expect(requests.map(({ path }) => path).sort()).toEqual([
+      WORKSPACES, WORKSPACES + '/architecture/models', WORKSPACES + '/archive/models', WORKSPACES + '/sales/models',
+    ]);
+    expect(requests.every(({ request }) => request.method === 'GET' && !new Headers(request.headers).has('X-Test-CSRF'))).toBe(true);
+    const german = await new PlatformModelSource(config, async () => null, 'de').modelChoices!();
+    expect(german[0].models).toEqual([{ id: 'crm', label: 'Kundenverwaltung' }]);
+  });
+
+  it('offers the list with the platform\'s sign-in, also under a host limit, and never to a bearer host', () => {
+    const { source } = prepare();
+    expect(source().modelChoices).toBeDefined();
+    expect(source({ access: 'read' }).modelChoices).toBeDefined();
+    expect(source({ authentication: 'bearer' }).modelChoices).toBeUndefined();
+  });
+
+  it('gives no part of the list when one workspace cannot be read, or when the signed-in account changed', async () => {
+    const { fetcher, identity, source } = prepare();
+    const { answers } = serveWorkspaces(fetcher);
+    const adapter = source();
+    answers[WORKSPACES + '/sales/models'] = Response.json({ message: 'The model store is not available.' }, { status: 503 });
+    await expect(adapter.modelChoices!()).rejects.toThrow('The model store is not available.');
+    answers[WORKSPACES + '/sales/models'] = { models: [model('crm', 'architecture')] };
+    await expect(adapter.modelChoices!()).rejects.toThrow('invalid list of models');
+    identity.subject = 'another-user';
+    await expect(adapter.modelChoices!()).rejects.toThrow(PlatformScopeError);
+  });
+});
+
 describe("an element's History (Req 7.7, PD-24)", () => {
   const element = 'https://example.test/shop/payments';
   const serves = 'https://example.test/shop/serves-payments';
