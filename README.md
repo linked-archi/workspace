@@ -140,7 +140,8 @@ the before and after values, then apply the whole batch as one undoable draft ed
 relationships and diagram placements remain available. [OSLC archived resources](https://docs.oasis-open-projects.org/oslc-op/core/v3.0/os/core-vocab.html#archived)
 
 For a local spreadsheet edit, keep the **Identity** column in the export, or name it **IRI**, and choose
-**Spreadsheet → Import…** in Inventory. Import a UTF-8 comma-separated CSV or a single-worksheet XLSX file. Use the
+**Spreadsheet → Import…** in Inventory. Import a single-worksheet XLSX file, or a UTF-8 CSV file with commas,
+semicolons or tabs between the cells. In Excel, choose **CSV UTF-8** when you save. Use the
 loaded metamodel's field labels or property IRIs as headings. Enter scalar literal values and replace
 Excel formulas with their values. Blank cells keep existing values. The **Type** column is a reference.
 Preview the before and after values and the SHACL findings, then apply the whole file as one undoable draft

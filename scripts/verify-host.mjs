@@ -1120,7 +1120,7 @@ mg:semantic {
       const csv = await download('Export CSV');
       assert.equal(csv.name, 'inventory.csv');
       const csvRows = csv.bytes.toString('utf8').split('\r\n');
-      assert.equal(csvRows[0], '"Definition","Name","Type","Identity"');
+      assert.equal(csvRows[0], '\ufeff"Definition","Name","Type","Identity"');
       assert.equal(csvRows.length, 3);
       assert.match(csvRows[1], /"Payments"/);
       assert.match(csvRows[2], /"Card payment"/);
@@ -1744,7 +1744,7 @@ mg:semantic {
       const [download] = await Promise.all([localPage.waitForEvent('download'), csv.press('Enter')]);
       assert.equal(download.suggestedFilename(), 'data-quality.csv');
       assert.equal(await readFile(await download.path(), 'utf8'),
-        '"Severity","Resource","Finding","Shape","Resource IRI"\r\n"Violation","—","A contact detail has a validation finding.","—","—"');
+        '\ufeff"Severity","Resource","Finding","Shape","Resource IRI"\r\n"Violation","—","A contact detail has a validation finding.","—","—"');
       const image = await checkReportImages(localPage, local, 'data-quality');
       assert.ok(image.labels.includes('A contact detail has a validation finding.'));
       assert.ok(!image.labels.includes(address));

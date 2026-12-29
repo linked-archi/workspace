@@ -30,14 +30,38 @@ function workbook(sheet: string) {
 }
 
 describe('inventory spreadsheet readers', () => {
-  it('reads the workspace CSV with a BOM, quoted commas, embedded quotes and newlines', async () => {
+  it('reads the workspace CSV with its byte order mark, quoted commas, embedded quotes and newlines', async () => {
     const rows = [['Identity', 'Name'], ['urn:item', 'Entrée, "sud"\r\nBruxelles']];
-    const file = fromBytes('shop.CSV', strToU8('\ufeff' + inventoryCsv(rows)));
+    const bytes = strToU8(inventoryCsv(rows));
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const file = fromBytes('shop.CSV', bytes);
     expect(await readInventorySpreadsheet(file)).toEqual({
       format: 'csv', rows: rows.map((cells, index) => ({ cells, number: index + 1 })),
     });
     await expect(readInventorySpreadsheet(fromBytes('bad.csv', strToU8('IRI,Name\nurn:item,"unclosed'))))
       .rejects.toThrow(/row 2/);
+  });
+
+  it('reads a CSV without a byte order mark', async () => {
+    expect((await readInventorySpreadsheet(fromBytes('plain.csv', strToU8('IRI,Name\nurn:item,Entrée')))).rows)
+      .toEqual([{ number: 1, cells: ['IRI', 'Name'] }, { number: 2, cells: ['urn:item', 'Entrée'] }]);
+  });
+
+  it.each([['semicolons', ';'], ['tabs', '\t']])('reads a CSV whose cells are separated by %s', async (_, separator) => {
+    // Excel puts quotation marks only around a cell that has the separator, a quotation mark or a line break.
+    const text = [['Identity', 'Name', '"Definition; short\tand long"'], ['urn:item', 'Shop, web', '"Sells ""a"";\tand b"']]
+      .map(row => row.join(separator) + '\r\n').join('');
+    expect((await readInventorySpreadsheet(fromBytes('excel.csv', strToU8('\ufeff' + text)))).rows).toEqual([
+      { number: 1, cells: ['Identity', 'Name', 'Definition; short\tand long'] },
+      { number: 2, cells: ['urn:item', 'Shop, web', 'Sells "a";\tand b'] },
+    ]);
+  });
+
+  it('takes the separator from the first line that has one outside quotation marks', async () => {
+    const cells = async (text: string) => (await readInventorySpreadsheet(fromBytes('a.csv', strToU8(text)))).rows.map(row => row.cells);
+    expect(await cells('\n\nIRI;Name\nurn:item;a, b, c')).toEqual([['IRI', 'Name'], ['urn:item', 'a, b, c']]);
+    expect(await cells('IRI,"Name; Title; Label"\nurn:item,a')).toEqual([['IRI', 'Name; Title; Label'], ['urn:item', 'a']]);
+    expect(await cells('IRI\nurn:item')).toEqual([['IRI'], ['urn:item']]);
   });
 
   it('reads the workspace XLSX inline strings without changing whitespace, Unicode or escaped text', async () => {
