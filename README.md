@@ -54,7 +54,9 @@ Choose **Submit for review** to leave them pending for a curator. Review can als
 resolution from server-provided branch choices. Under **Administration → Models**, a workspace administrator sees
 the workspace's models and adds one, where the platform offers it: from a file, or an empty model in a language
 of the installation or of a published metamodel set. The file is read in the browser first, and the form shows its
-name, its language and what it contains before anything is sent. Under **Administration → Members and access**, a workspace
+name, its language and what it contains before anything is sent. The administrator also turns editing on for a model that
+an operator imported, and removes a model, which hides it from everybody. **Rename** on Home gives the open model another
+name, as a change in the draft. Under **Administration → Members and access**, a workspace
 administrator sees each member's role, access to each model, verified e-mail address and last sign-in. The
 administrator invites an address or adds an account, changes a role or the access to a model (none, read, or
 read and change) or to all of its models at once, and removes a member. An invitation's link is shown once, to copy and send; pending

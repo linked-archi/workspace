@@ -1,4 +1,4 @@
-// The Models section of Administration (Req 14.10), as a person reads and uses it.
+// The Models section of Administration (Req 14.10, 14.11) and renaming on Home, as a person reads and uses them.
 
 /** The section, for a workspace whose Administration is open. */
 export const modelsSection = workspace => workspace.locator('.law-models-admin');
@@ -59,4 +59,37 @@ export async function submitAddition(workspace, { id, access } = {}) {
   await link.or(refused).first().waitFor({ timeout: 90_000 });
   if (await refused.count()) throw new Error((await refused.innerText()).trim());
   return { text: (await link.locator('..').innerText()).trim(), address: await link.getAttribute('href') };
+}
+
+/**
+ * Presses the button `name` in the row of a model, and the button `answer` below the question that then opens. Returns the
+ * question and the sentence that the section shows afterwards. Throws with that sentence if the platform refused.
+ */
+async function manageModel(workspace, name, answer) {
+  const section = modelsSection(workspace);
+  await section.locator('tbody').getByRole('button', { name, exact: true }).click();
+  const group = section.getByRole('group', { name, exact: true });
+  const question = (await group.locator('p').allInnerTexts()).join(' ');
+  await group.getByRole('button', { name: answer, exact: true }).click();
+  const done = section.locator(':scope > [role="status"]');
+  const refused = section.locator(':scope > [role="alert"]');
+  await group.waitFor({ state: 'detached' });
+  await done.or(refused).first().waitFor();
+  if (await refused.count()) throw new Error((await refused.innerText()).trim());
+  return { question, text: (await done.innerText()).trim() };
+}
+
+/** Turns editing on for the model with this name. If several have it, the section adds the identifier: `Shop (shop-2)`. */
+export const enableModelEditing = (workspace, name) => manageModel(workspace, `Turn on editing of ${name}`, 'Turn on editing');
+
+/** Removes the model with this name, given as for `enableModelEditing`. */
+export const removeModel = (workspace, name) => manageModel(workspace, `Remove ${name}`, 'Remove');
+
+/** Gives the open model another name on Home, which changes the draft only. Home has to be open. */
+export async function renameOpenModel(workspace, name) {
+  await workspace.getByRole('button', { name: 'Rename the model', exact: true }).click();
+  const field = workspace.getByRole('textbox', { name: 'New name of the model', exact: true });
+  await field.fill(name);
+  await workspace.getByRole('button', { name: 'Rename', exact: true }).click();
+  await field.waitFor({ state: 'detached' });
 }

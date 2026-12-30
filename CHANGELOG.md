@@ -11,7 +11,9 @@ changelog says which build each of its releases holds.
 ### Added
 
 - **Models of a workspace, in Administration.** On the platform, an administrator sees the workspace's models and adds
-  one from a file or as an empty model.
+  one from a file or as an empty model. The administrator also turns editing on for a model that was imported on the
+  server, and removes a model.
+- **Another name for a model.** **Rename** on Home changes the name of the open model, in the draft like any other edit.
 - **A list of models behind the model's name** in the top bar, if your page gives the function `modelAddress`.
 - **Your name and mark in the top bar** (`branding`), **screens of your own** (`screens`) and a **Sign out** button that
   calls your function (`signOut`). The theme property `--law-accent-strong` colours the primary buttons.

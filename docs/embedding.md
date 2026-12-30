@@ -214,7 +214,7 @@ rechecks permission and policy, and compares the branch head before publication.
 
 A workspace administrator also sees **Administration → Models**: the models of the workspace, each with its
 identifier and whether editing is on. A model that is added here can be edited at once; editing is off for a
-model that an operator imported until the operator turns it on. A model that the administrator cannot open is
+model that an operator imported until somebody turns it on. A model that the administrator cannot open is
 listed by its identifier. If the host gives [`modelAddress`](#the-list-of-models), each other model that the
 administrator can open is a link. Where the platform's list says that the account can add a model, **Add model**
 opens a form:
@@ -232,8 +232,23 @@ opens a form:
 
 Nothing is sent before **Add to workspace**. The platform then checks the model against its metamodel, and its
 reason for a refusal is shown with what it found. If the answer is lost, for example because a proxy stopped
-waiting, sending the same form again adds the model once. The section appears under the same conditions as
+waiting, sending the same form again adds the model once. If a server in front of the platform does not let a
+model of this size through (HTTP 413), the form says so. The section appears under the same conditions as
 **Members and access**.
+
+Where the platform's list says that the account can manage the models, each row has two more buttons. Both first
+say what will happen, and send nothing until the administrator confirms.
+
+- **Turn on editing** is there for a model whose editing is off. If every member can open the model, the members keep
+  that access, and editors, curators and administrators can then also change it. If the model is open only to those who
+  were given access, nobody's access changes. Only the platform operator can turn editing off again.
+- **Remove** hides the model from everybody. The platform keeps its versions, and an operator can bring it back. The
+  open model has no such button, because the page would be left without a model: open another one first. The
+  platform can refuse a removal, and its reason is shown.
+
+**A model is renamed on Home**, with **Rename** beside its name, by everybody who can change the model. This works for a
+local file too. The new name is a change in the draft like any other, so on the platform other people see it after
+the draft has been published. It replaces the name that is shown; the model's names in other languages stay.
 
 A workspace administrator also manages **Administration → Members and access**: the accounts in the
 workspace, their roles, and each one's access to each model: none, read, or read and change. In a workspace with
@@ -596,7 +611,9 @@ workspace offers:
   lists the workspace's models (`src/sources/workspace-models.ts`), and offers **Add model** where the list's `add`
   is true. The API's `assets` answers the metamodels that a new model is read with. `add` answers the stored model
   and whether it is new. To be sent again safely, a request for a model that the workspace has already under the
-  same identifier answers that model, with `created: false`;
+  same identifier answers that model, with `created: false`. Where the list's `manage` is true, the section also
+  offers **Turn on editing** and **Remove**, which call `enableEditing` and `remove` with the model's identifier. An
+  error with a `status` of 400, 409 or 422 counts as a refusal, and its `message` is shown;
 - with `manageServicePrincipals: true` and a `servicePrincipals` API on the open model's `platform`,
   Administration manages the hosted workspace's service principals and their keys
   (`src/sources/workspace-service-principals.ts`). As for members, the capability decides. Creating a

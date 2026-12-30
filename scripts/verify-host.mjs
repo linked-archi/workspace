@@ -8,7 +8,9 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
 import { start, STUDIO_CSP } from './serve.mjs';
 import { serveHostedSession } from './hosted-session-fixture.mjs';
-import { chooseModelFile, describeEmptyModel, modelsSection, openAddition, readModelsSection, submitAddition } from './model-addition-checks.mjs';
+import {
+  chooseModelFile, describeEmptyModel, enableModelEditing, modelsSection, openAddition, readModelsSection, removeModel, renameOpenModel, submitAddition,
+} from './model-addition-checks.mjs';
 import { checkReportImages, checkReportSvg } from './report-image-checks.mjs';
 import { checkShopDiagramComparison, stageShopDiagramMove } from './review-diagram-checks.mjs';
 
@@ -1881,17 +1883,18 @@ mg:semantic {
     }
   });
 
-  await check('adds a model from a file, and an empty one, in Administration of a hosted session (Req 14.10)', async () => {
+  /** Opens a hosted session that a test page answers (`serveHostedSession`). The caller closes the page. */
+  async function openHostedSession(options = {}) {
     const root = fileURLToPath(new URL('../', import.meta.url));
     const turtle = await readFile(new URL('../node_modules/@linked.archi/kernel/fixtures/interoperability/shop-seed.ttl', import.meta.url), 'utf8');
     const hostedPage = await browser.newPage();
     hostedPage.on('pageerror', error => errors.push(`hosted session: ${error.message}`));
     hostedPage.on('console', message => {
-      // This check has one request refused and another one lost, and the browser reports both.
+      // The checks have requests refused and lost on purpose, and the browser reports both.
       if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) errors.push(`hosted session: ${message.text()}`);
     });
     try {
-      const hosted = await serveHostedSession(hostedPage, { root, turtle });
+      const hosted = await serveHostedSession(hostedPage, { root, turtle, ...options });
       await hostedPage.goto(`${origin}/host-test/`);
       const workspace = hostedPage.locator('#first');
       await workspace.evaluate(element => new Promise((resolve, reject) => {
@@ -1904,6 +1907,16 @@ mg:semantic {
             assetManifestUrl: '/platform-assets.json', assetBase: '/dist/' },
         };
       }));
+      return { hosted, hostedPage, turtle, workspace };
+    } catch (error) {
+      await hostedPage.close();
+      throw error;
+    }
+  }
+
+  await check('adds a model from a file, and an empty one, in Administration of a hosted session (Req 14.10)', async () => {
+    const { hosted, hostedPage, turtle, workspace } = await openHostedSession();
+    try {
       await workspace.getByRole('link', { name: 'Administration', exact: true }).click();
       assert.deepEqual(await readModelsSection(workspace), [{ name: 'Acme online shop', id: 'shop', editing: true }]);
 
@@ -1945,6 +1958,50 @@ mg:semantic {
       assert.equal(again.access, 'self');
       assert.match(again.rdf, /https:\/\/architecture\.example\.com\/models\//);
       assert.deepEqual((await readModelsSection(workspace)).map(({ id }) => id).sort(), ['acme-online-shop', 'payments-platform', 'shop']);
+    } finally {
+      await hostedPage.close();
+    }
+  });
+
+  await check('turns editing on for a model, removes one, and renames the open one in a hosted session (Req 14.11)', async () => {
+    const { hosted, hostedPage, workspace } = await openHostedSession({ imported: ['billing', 'archive'] });
+    try {
+      const administration = workspace.getByRole('link', { name: 'Administration', exact: true });
+      await administration.click();
+      const editing = async () => Object.fromEntries((await readModelsSection(workspace)).map(model => [model.id, model.editing]));
+      assert.deepEqual(await editing(), { shop: true, billing: false, archive: false });
+      const focused = () => workspace.evaluate(element => element.shadowRoot.activeElement?.textContent.trim());
+
+      const enabled = await enableModelEditing(workspace, 'Imported billing');
+      assert.match(enabled.question, /^Every member of this workspace can open this model now/);
+      assert.equal(enabled.text, 'Editing is on for Imported billing.');
+      assert.equal(await focused(), 'Reload models');
+      const removed = await removeModel(workspace, 'Imported archive');
+      assert.match(removed.question, /^Nobody can open this model any more/);
+      assert.equal(removed.text, 'Imported archive was removed from this workspace.');
+      assert.deepEqual(await editing(), { shop: true, billing: true });
+      assert.deepEqual(hosted.changes, ['PATCH billing', 'DELETE archive']);
+      assert.equal(await modelsSection(workspace).getByRole('button', { name: 'Remove Acme online shop', exact: true }).count(), 0);
+      // The list and its buttons fit a narrow window. The table scrolls in its own frame.
+      await hostedPage.setViewportSize({ width: 380, height: 900 });
+      await modelsSection(workspace).getByRole('button', { name: 'Remove Imported billing', exact: true }).click();
+      assert.ok(await modelsSection(workspace).evaluate(section => section.scrollWidth <= section.clientWidth &&
+        section.getBoundingClientRect().right <= innerWidth));
+      await modelsSection(workspace).getByRole('button', { name: 'Cancel', exact: true }).click();
+
+      // The new name is in the draft, and Review shows it as a change of the model.
+      await workspace.getByRole('link', { name: 'Home', exact: true }).click();
+      await renameOpenModel(workspace, 'Acme web shop');
+      await workspace.locator('.law-topbar').getByText('Acme web shop').first().waitFor();
+      assert.ok(await workspace.evaluate(element => element.shadowRoot.querySelector('.law-facts').scrollWidth <= innerWidth));
+      await hostedPage.setViewportSize({ width: 1280, height: 720 });
+      await workspace.getByRole('link', { name: /^Review/ }).first().click();
+      const change = workspace.locator('.law-review-change').filter({ has: hostedPage.getByRole('heading', { name: 'Acme web shop', exact: true }) });
+      assert.match(await change.innerText(), /Acme online shop[^]*Acme web shop/);
+      // The open model has the draft's name in the list too. The other model keeps its row.
+      await administration.click();
+      assert.deepEqual((await readModelsSection(workspace)).map(({ name }) => name), ['Acme web shop', 'Imported billing']);
+      assert.deepEqual(hosted.changes.length, 2);
     } finally {
       await hostedPage.close();
     }

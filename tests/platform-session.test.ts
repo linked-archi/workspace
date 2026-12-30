@@ -757,7 +757,7 @@ describe('branch review directory and policy', () => {
     const opened = await adapter.open(modelRef);
     try {
       const models = opened.platform!.models!;
-      expect(await models.list()).toEqual({ workspaceId: 'architecture', add: true,
+      expect(await models.list()).toEqual({ workspaceId: 'architecture', add: true, manage: false,
         models: [{ id: 'shop', iri: 'https://example.test/shop/model', label: 'Payments' }] });
       const model = { id: 'payments', iri: 'https://example.test/payments/model', label: 'Payments' };
       const request = { id: 'payments', rdf: '# the model', access: 'members' as const };
@@ -793,6 +793,52 @@ describe('branch review directory and policy', () => {
       const limited = await source(limit).open(modelRef);
       try { expect(limited.platform!.models).toBeUndefined(); } finally { await limited.close(); }
     }
+  });
+
+  it('turns editing on for a model of the workspace and removes one, with fresh CSRF (Req 14.11)', async () => {
+    const { source, fetcher, access } = prepare();
+    Object.assign(access, settings, { manageMembers: true });
+    const billing = API + '/tenants/team/workspaces/architecture/models/billing';
+    const previous = fetcher.getMockImplementation()!;
+    const requests: RequestInit[] = [];
+    const enabled = { id: 'billing', workspaceId: 'architecture', modelIri: 'https://example.test/billing/model', editingEnabled: true, requireGraphGrants: true };
+    let answer = () => Response.json(enabled);
+    fetcher.mockImplementation(async (url, request) => {
+      if (new URL(url).pathname !== billing) return previous(url, request);
+      requests.push(request);
+      return answer();
+    });
+    const adapter = source();
+    await adapter.capabilities();
+    const opened = await adapter.open(modelRef);
+    try {
+      const models = opened.platform!.models!;
+      await models.enableEditing('billing');
+      expect(requests[0]).toMatchObject({ method: 'PATCH', mode: 'same-origin', credentials: 'same-origin' });
+      expect(new Headers(requests[0]!.headers).get('X-Test-CSRF')).toMatch(/^token-/);
+      expect(JSON.parse(String(requests[0]!.body))).toEqual({ editingEnabled: true });
+      for (const wrong of [{ ...enabled, id: 'shop' }, { ...enabled, editingEnabled: false }, null]) {
+        answer = () => Response.json(wrong);
+        await expect(models.enableEditing('billing')).rejects.toThrow('invalid model');
+      }
+      answer = () => new Response(null, { status: 204 });
+      const sent = requests.length;
+      await models.remove('billing');
+      expect(requests[sent]).toMatchObject({ method: 'DELETE' });
+      expect(requests[sent]!.body).toBeUndefined();
+      expect(new Headers(requests[sent]!.headers).get('X-Test-CSRF')).toMatch(/^token-/);
+      answer = () => Response.json({ code: 'last_model', message: 'Add another model first.' }, { status: 409 });
+      await expect(models.remove('billing')).rejects.toMatchObject({ status: 409, code: 'last_model', message: 'Add another model first.' });
+      const before = requests.length;
+      await expect(models.remove('../members')).rejects.toThrow('identifier');
+      await expect(models.enableEditing('')).rejects.toThrow('identifier');
+      // Once the account no longer manages the members, nothing is sent.
+      Object.assign(access, { manageMembers: false });
+      await adapter.capabilities();
+      await expect(models.remove('billing')).rejects.toThrow('does not administer');
+      await expect(models.enableEditing('billing')).rejects.toThrow('does not administer');
+      expect(requests).toHaveLength(before);
+    } finally { await opened.close(); }
   });
 
   it('reads and changes workspace members against the list revision, with fresh CSRF (Req 14.4)', async () => {

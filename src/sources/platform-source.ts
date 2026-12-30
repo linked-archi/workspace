@@ -446,7 +446,7 @@ export class PlatformModelSource implements ModelSource {
 
   /**
    * The models of the workspace that the latest editing access names, for a member who manages its members (Req 14.10,
-   * WD-93). The platform decides each request, and its list says whether the account can add a model.
+   * WD-93). The platform decides each request, and its list says what the account can do.
    */
   private modelRegister(signal: AbortSignal): WorkspaceModelRegister {
     const workspace = () => {
@@ -469,6 +469,13 @@ export class PlatformModelSource implements ModelSource {
         if (model.id !== id) throw new Error('The platform returned a different model.');
         return { model, created: response.status === 201 };
       },
+      // Async, so that a refused identifier rejects like a refused request.
+      enableEditing: async id => {
+        const response = await this.authenticatedRequest(`${url()}/${opaqueId(id)}`, 'PATCH', { editingEnabled: true }, signal);
+        const answer = await response.json() as { id?: unknown; editingEnabled?: unknown } | null;
+        if (answer?.id !== id || answer.editingEnabled !== true) throw new Error('The platform returned an invalid model.');
+      },
+      remove: async id => { await this.authenticatedRequest(`${url()}/${opaqueId(id)}`, 'DELETE', undefined, signal); },
     };
   }
 

@@ -14,7 +14,9 @@ import {
   latestRevision, setRefusal, type PublishedSet, type PublishedSetList, type SetAdoption, type SetCheck, type SetCheckRun,
   type SetDocument, type SetPublication, type StudioStart,
 } from '../sources/metamodel-sets';
-import { failedAddition, type ModelAddition, type NewModelAccess, type WorkspaceModelList } from '../sources/workspace-models';
+import {
+  failedAddition, failedManagement, type ModelAddition, type ModelManagement, type NewModelAccess, type WorkspaceModelList, type WorkspaceModelRegister,
+} from '../sources/workspace-models';
 import type { EditableModel, EditableSnapshot } from '../model/editor-session';
 import {
   NewModelError, makeEmptyModel, newModelLanguages as languagesFor, proposeNamespace, readNewModel,
@@ -143,6 +145,7 @@ export const useSessionStore=defineStore('session',()=>{
   const workspaceModelStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const workspaceModelError = ref('');
   const addingModel = ref(false);
+  const managingModel = ref(false);
   let workspaceModelRequest = 0;
   // The hosted workspace's service principals (Req 14.8). The list is the platform's, and a key it issues is the
   // caller's to show: neither is kept here or between sessions (Req 16.2).
@@ -259,6 +262,9 @@ export const useSessionStore=defineStore('session',()=>{
   const stagedEdit = shallowRef<{ input: SessionOpen; target: DraftTarget }>();
   const stagedEditOpen = computed(() => !!stagedEdit.value);
   const editor=computed(()=>openModel.value?.editor),canWrite=computed(()=>capabilities.value?.write!=='none' && capabilities.value!==null && !openModel.value?.readOnly && !scoped.value && (editor.value?.writable??true));
+  /** The open model's name as the draft has it, or an empty text while no model is open. */
+  const modelLabel = computed(() => { revision.value; return openModel.value?.label ?? ''; });
+  const canRenameModel = computed(() => canWrite.value && editor.value?.canRenameModel === true);
   const canSaveInventoryCatalog = computed(() => !!editor.value && canWrite.value);
   const savedInventoryViews = shallowRef<readonly SavedInventoryView[]>([]);
   const activeInventoryViewId = ref('');
@@ -992,6 +998,13 @@ export const useSessionStore=defineStore('session',()=>{
   function select(iri:string){selected.value=iri;}
   async function create(type:string,label:string){await act(()=>{if(!label.trim())throw new Error('Enter a name for the element.');selected.value=editor.value!.create(type,label);});}
   async function rename(iri:string,label:string,language?:string){await act(()=>editor.value!.rename(iri,label,language));}
+  /** Renames the open model, as a change in the draft (Req 14.11). Resolves to whether the model has the name now. */
+  async function renameModel(name: string): Promise<boolean> {
+    if (!canRenameModel.value || busy.value) return false;
+    let renamed = false;
+    await act(() => { editor.value!.renameModel(name); renamed = true; });
+    return renamed;
+  }
   async function setValues(path: string, values: RdfValue[], trail?: NestedTrail) {
     await act(() => trail?.length
       ? setNestedValues(editor.value!, selected.value, trail, path, values)
@@ -1526,11 +1539,57 @@ export const useSessionStore=defineStore('session',()=>{
     } finally {
       addingModel.value = false;
     }
-    if (result.outcome !== 'refused' && !stopped && model === openModel.value) {
-      // Each member's access is given by model, so the members' forms need the new model too.
-      await Promise.all([loadWorkspaceModels(), loadMembers()]);
-    }
+    if (result.outcome !== 'refused' && !stopped && model === openModel.value) await loadModelSettings();
     return result;
+  }
+  /**
+   * Reads the workspace's models again, with the members and the service principals. Access is given by model, so their
+   * forms list the models too.
+   */
+  async function loadModelSettings() {
+    await Promise.all([loadWorkspaceModels(), loadMembers(), loadServicePrincipals()]);
+  }
+  /**
+   * Sends a request about one of the workspace's models, and returns how it ended. The lists are read again unless the
+   * platform refused the request with a reason, because only then is it certain that they are still right.
+   */
+  async function manageModel(send: (register: WorkspaceModelRegister) => Promise<void>, done?: () => Promise<void>): Promise<ModelManagement> {
+    const model = openModel.value;
+    const register = model?.platform?.models;
+    if (!register || !listsWorkspaceModels.value || !workspaceModels.value?.manage) return { outcome: 'forbidden' };
+    if (managingModel.value) return { outcome: 'failed' };
+    managingModel.value = true;
+    let result: ModelManagement = { outcome: 'done' };
+    try {
+      try {
+        await send(register);
+      } catch (error) {
+        result = failedManagement(error);
+      }
+      if (result.outcome === 'refused' || stopped || model !== openModel.value) return result;
+      if (result.outcome === 'done') await done?.();
+      await loadModelSettings();
+      return result;
+    } finally {
+      managingModel.value = false;
+    }
+  }
+  /**
+   * Turns editing on for a model of the workspace (Req 14.11). The open model is opened again, because the session has
+   * read what the account can do with it.
+   */
+  async function enableModelEditing(id: string): Promise<ModelManagement> {
+    return manageModel(register => register.enableEditing(id), async () => {
+      if (openModel.value?.platform?.branch.modelId === id) await refreshVersion();
+    });
+  }
+  /**
+   * Removes a model from the workspace (Req 14.11). The open model cannot be removed, because this page would be left
+   * without a model, and an unsent draft would be lost.
+   */
+  async function removeWorkspaceModel(id: string): Promise<ModelManagement> {
+    if (openModel.value?.platform?.branch.modelId === id) return { outcome: 'refused', reason: '' };
+    return manageModel(register => register.remove(id));
   }
   async function loadServicePrincipals() {
     const model = openModel.value;
@@ -2329,6 +2388,7 @@ export const useSessionStore=defineStore('session',()=>{
     canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,
     listsWorkspaceModels,workspaceModels,workspaceModelStatus,workspaceModelError,loadWorkspaceModels,
     newModelLanguages,newModelNamespace,prepareNewModel,addingModel,addWorkspaceModel,
+    managingModel,loadModelSettings,enableModelEditing,removeWorkspaceModel,modelLabel,canRenameModel,renameModel,
     canManageServicePrincipals,servicePrincipalDirectory,servicePrincipalStatus,servicePrincipalError,loadServicePrincipals,
     changeServicePrincipals,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
     canResolveHostedMerge,platformResolutionOptions,resolveHostedMerge,
