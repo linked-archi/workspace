@@ -3,7 +3,8 @@
 The GitHub workflow builds and tests the source at the release tag. It packs one npm archive,
 checks it in a clean consumer and records SHA-256 and npm integrity. The staging job downloads
 that archive and uses npm trusted publishing with provenance. The reviewer approves the GitHub
-job and a maintainer approves publication on npm with 2FA.
+job and a maintainer approves publication on npm with 2FA. The workflow also drafts the release on GitHub,
+with the version's entry in `CHANGELOG.md` as its text.
 
 ## Set up the first release
 
@@ -45,7 +46,9 @@ staged. Set `bootstrap_stage_id` to the ID for `0.1.0-alpha.0` and run
 
 ## Publish a version
 
-1. Set the version in `package.json` and `package-lock.json`. Merge the release source into
+1. Set the version in `package.json` and `package-lock.json`. In `CHANGELOG.md`, turn `## Unreleased` into
+   `## <version> — <date>`, with a date such as 2027-01-31, and leave an empty `## Unreleased` above it. Read the
+   entry as its release will show it with `node scripts/release-notes.mjs <version>`. Merge the release source into
    `main` and wait for CI on that commit. A version is released only while `package.json` has no
    `overrides`: a project installing the archive would not get them, so the release script refuses
    to pack one (PD-22).
@@ -58,7 +61,9 @@ staged. Set `bootstrap_stage_id` to the ID for `0.1.0-alpha.0` and run
    artifact. Approve with 2FA when the files match.
 5. Download the published version and compare it with the same artifact. Check the registry
    integrity against the Actions summary and confirm provenance on npm.
-6. Run Platform's pinned Workspace qualification with the registry archive and its recorded
+6. Publish the draft of the release on GitHub. The workflow made it when it staged the package:
+   `gh release edit v<version> -R linked-archi/workspace --draft=false`.
+7. Run Platform's pinned Workspace qualification with the registry archive and its recorded
    SHA-256. Keep that archive and its release evidence for deployment.
    [Platform qualification](https://github.com/linked-archi/platform/blob/main/docs/hosted-foundation.md#serve-a-pinned-workspace-build)
 

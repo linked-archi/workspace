@@ -274,7 +274,8 @@ the workspace in a page or a Vue application: [docs/embedding.md](docs/embedding
 
 [GitHub CI](.github/workflows/ci.yml) runs the locked install, builds, unit tests and Chromium host checks
 on pull requests and pushes to `main`. The `workspace-builds` artifact holds `dist/` and `dist-site/` for one week.
-Release tags run the same checks and stage a checksummed npm archive for maintainer approval.
+Release tags run the same checks, stage a checksummed npm archive for maintainer approval and draft the release on
+GitHub. [`CHANGELOG.md`](CHANGELOG.md) says what changed.
 See [Releasing Workspace](RELEASING.md) for the setup, approval and registry checks.
 
 For `npm run test:interop`, set `LA_GRAM_DIST` to the extracted web build of the la-gram release whose

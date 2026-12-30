@@ -73,4 +73,6 @@ plus a standalone site. It has no backend of its own, and all model logic comes 
    styles look unchanged.
 3. **`README.md`**: the feature's line, when the change alters what the workspace offers.
 4. **`docs/embedding.md`**, when the change alters what a host configures, receives or styles.
-5. **Build.** `npm run build`.
+5. **`CHANGELOG.md`**, when the change matters to those who use or embed the workspace: a line under
+   *Unreleased*, written for them. What they have to do goes under *To do when upgrading*.
+6. **Build.** `npm run build`.
