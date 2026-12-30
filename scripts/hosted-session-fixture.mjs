@@ -1,6 +1,6 @@
 // A hosted session for the host test page, without a platform: this file answers the workspace's requests in the browser
-// test. It has the one model of the kernel's fixture, and its administrator can add models. Only what the checks of
-// Administration need is here. The platform repository's own runs use the real service.
+// test. It has the one model of the kernel's fixture, and its administrator can add, change and remove models. Only what the
+// checks of Administration need is here. The platform repository's own runs use the real service.
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
@@ -27,8 +27,11 @@ async function bundledSet(assets) {
 /**
  * Answers the requests of `page` as a platform whose workspace has the model `turtle`. Returns the bodies of the additions that it
  * got. `answer` can be replaced to refuse or to lose one. It gets the body, and returns a status and a JSON answer.
+ *
+ * `imported` has the identifiers of further models, as an operator imports them: editing is off, and every member can open
+ * them. `changes` has the requests that turned editing on or removed a model, as their method and the model's identifier.
  */
-export async function serveHostedSession(page, { root, turtle }) {
+export async function serveHostedSession(page, { root, turtle, imported = [] }) {
   const { files, pin } = await bundledSet(join(root, 'dist/assets'));
   const quads = new Parser().parse(turtle);
   const modelIri = quads.find(quad => quad.object.value === 'https://meta.linked.archi/core#Model').subject.value;
@@ -41,11 +44,15 @@ export async function serveHostedSession(page, { root, turtle }) {
   const branch = { id: 'main', modelId: 'shop', name: 'main', headVersion: 'first' };
   const version = { id: 'first', modelId: 'shop', modelIri, sha256: sha256(trig), complete: true, assetBundle: pin,
     graphs: roles.map(role => ({ role, iri: graph(role) })) };
-  const stored = [{ id: 'shop', workspaceId: 'architecture', modelIri, names: [{ value: 'Shop', language: 'en' }] }];
+  const describe = (id, name) => ({ id, workspaceId: 'architecture', modelIri: `https://example.org/${id}/model`, names: [{ value: name }] });
+  const stored = [{ id: 'shop', workspaceId: 'architecture', modelIri, names: [{ value: 'Shop', language: 'en' }] },
+    ...imported.map(id => describe(id, `Imported ${id}`))];
+  const readOnly = new Set(imported);
   const session = {
     additions: [],
+    changes: [],
     answer: ({ id }) => {
-      const added = { id, workspaceId: 'architecture', modelIri: `https://example.org/${id}/model`, names: [{ value: `Stored ${id}` }] };
+      const added = describe(id, `Stored ${id}`);
       stored.push(added);
       return { status: 201, json: added };
     },
@@ -61,18 +68,31 @@ export async function serveHostedSession(page, { root, turtle }) {
     [`${TENANT}/models/shop/versions/first/rdf`]: () => ({ contentType: 'application/trig', body: trig }),
     [`${TENANT}/models/shop/branches/main/reviews`]: () => ({ json: { reviews: [] } }),
     [`${TENANT}/workspaces/architecture`]: () => ({ json: { id: 'architecture', name: 'Shop architecture', reviewPolicy: 'optional' } }),
-    [`${TENANT}/workspaces/architecture/members`]: () => ({ json: { revision: sha256(String(stored.length)), invitations: [],
-      models: stored.map(({ id }) => ({ id, editingEnabled: true, requireGraphGrants: true })),
+    [`${TENANT}/workspaces/architecture/members`]: () => ({ json: { revision: sha256(JSON.stringify([stored, [...readOnly]])), invitations: [],
+      models: stored.map(({ id }) => ({ id, editingEnabled: !readOnly.has(id), requireGraphGrants: !readOnly.has(id) })),
       members: [{ id: `oidc-${'1'.repeat(64)}`, issuer: 'https://identity.example.org', subject: 'admin', self: true, role: 'administrator', grants: [] }] } }),
     [MODELS]: async request => {
-      if (request.method() === 'GET') return { json: { add: true, models: stored } };
+      if (request.method() === 'GET') return { json: { add: true, manage: true, models: stored } };
       const body = request.postDataJSON();
       session.additions.push(body);
       return session.answer(body);
     },
   };
+  const manage = request => {
+    const id = new URL(request.url()).pathname.slice(MODELS.length + 1);
+    const index = stored.findIndex(model => model.id === id);
+    if (index < 0) return { status: 404, json: { code: 'not_found', message: 'The model is not available.' } };
+    session.changes.push(`${request.method()} ${id}`);
+    if (request.method() === 'DELETE') {
+      stored.splice(index, 1);
+      return { status: 204 };
+    }
+    readOnly.delete(id);
+    return { json: { id, workspaceId: 'architecture', modelIri: stored[index].modelIri, editingEnabled: true, requireGraphGrants: true } };
+  };
   await page.route(url => url.pathname.startsWith(API) || url.pathname === '/platform-assets.json', async route => {
-    const answer = answers[new URL(route.request().url()).pathname];
+    const { pathname } = new URL(route.request().url());
+    const answer = answers[pathname] ?? (pathname.startsWith(`${MODELS}/`) ? manage : undefined);
     if (!answer) return route.fulfill({ status: 404, json: { code: 'not_found', message: 'The hosted session of this test has no such address.' } });
     const result = await answer(route.request());
     return result === undefined ? route.abort() : route.fulfill(result);

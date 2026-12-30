@@ -496,6 +496,23 @@ export class EditableModel {
   rename(iri: string, text: string, language=this.locale): void {
     this.setValues(iri,IRI.prefLabel,[...this.values(iri,IRI.prefLabel).filter(v=>v.language!==language),{kind:'literal',value:text,language}]);
   }
+  /** Whether the model can get another name with the metamodels that are loaded. */
+  get canRenameModel(): boolean {
+    return this.writable && this.fields(this.iri).some(field => field.path === IRI.prefLabel && !field.unsupported.length);
+  }
+  /**
+   * Gives the model the name `text`, in the language of the name that is shown now. Its names in other languages stay.
+   * Does nothing if the model has this name already. Throws if `text` is blank.
+   *
+   * The kernel's `renameModel` is not used, because it replaces the names in all languages by one in English.
+   */
+  renameModel(text: string): void {
+    const name = text.trim();
+    if (!name) throw new Error('Enter a name for the model.');
+    const names = this.store.getQuads(nn(this.iri), T.prefLabel, null, MODEL_GRAPH).map(quad => quad.object as Literal);
+    const shown = selectLocalizedLiteral(names, this.locale);
+    if (shown?.value !== name) this.rename(this.iri, name, shown ? shown.language : this.locale);
+  }
   setValues(iri: string,path: string, values: RdfValue[]): void {
     if (iri !== this.iri) this.assertEditableElement(iri);
     this.setPropertyValues(iri, path, values, this.fields(iri));

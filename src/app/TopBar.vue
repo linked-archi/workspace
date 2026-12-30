@@ -36,7 +36,7 @@ const modelText = computed(() => {
   if (session.status === 'opening') return t('model.opening');
   const model = session.openModel;
   if (!model) return t('model.none');
-  return t('model.indicator', { model: model.label, version: model.base.label ?? model.base.id });
+  return t('model.indicator', { model: session.modelLabel, version: model.base.label ?? model.base.id });
 });
 
 const draftText = computed(() => {

@@ -28,7 +28,7 @@ const workspaces = computed(() => session.modelChoices.map(workspace => ({
     const open = model.current === true && session.openModel !== null;
     // The open model is listed under the name that the top bar shows. That name comes from the model itself, so it is
     // known also when the source has none.
-    const name = (open && session.openModel?.label) || model.label || model.id;
+    const name = (open && session.modelLabel) || model.label || model.id;
     return { id: model.id, name, open, address: modelAddressOf(config, model.id, workspace.id) };
   }).sort(byName),
 })).sort(byName));

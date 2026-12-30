@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, useId, watch } from 'vue';
 import { MODEL_FILE_TYPES, isNamespaceBase, proposeModelId, type NewModelDraft, type NewModelProblem } from '../../model/new-model';
-import { newModelAccess, type ModelAddition, type NewModelAccess, type WorkspaceModel } from '../../sources/workspace-models';
+import {
+  newModelAccess, type ModelAddition, type ModelManagement, type NewModelAccess, type WorkspaceModel,
+} from '../../sources/workspace-models';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
 import { modelAddressOf } from '../../app/model-address';
@@ -15,10 +17,14 @@ const namespaceHelp = useId();
 const idHelp = useId();
 const startName = useId();
 const accessName = useId();
+const questionTitle = useId();
+const questionText = useId();
 
 const session = useSessionStore();
 const { config, t } = useWorkspace();
 const { opened, fallback, enter, leave } = useFormFocus();
+// The question before a model is changed or removed can be open beside the form that adds one.
+const { opened: questioned, fallback: reloadButton, enter: enterQuestion, leave: leaveQuestion } = useFormFocus();
 const list = computed(() => session.workspaceModels);
 const adding = ref(false);
 const form = reactive<{
@@ -41,6 +47,11 @@ let made: { readonly key: string; readonly draft: NewModelDraft } | undefined;
 /** How the last addition ended, and the draft that was sent, which names what the findings are about. */
 const outcome = shallowRef<{ readonly result: ModelAddition; readonly draft: NewModelDraft }>();
 let choice = 0;
+type ManagedAction = 'enable' | 'remove';
+/** The model that the person is asked about, before anything is sent. */
+const question = shallowRef<{ readonly action: ManagedAction; readonly id: string; readonly name: string; readonly byGrant: boolean }>();
+/** How the last request about a model ended. */
+const managed = shallowRef<{ readonly action: ManagedAction; readonly name: string; readonly result: ModelManagement }>();
 
 // The list is the open model's workspace's. It is read for each model the session opens, as the members are.
 watch(() => session.openModel, () => { void session.loadWorkspaceModels(); }, { immediate: true });
@@ -51,17 +62,48 @@ const usedIds = computed(() => new Set([...list.value?.models ?? [], ...session.
 const rows = computed(() => {
   const readable = new Map((list.value?.models ?? []).map(model => [model.id, model]));
   const settings = new Map((session.memberDirectory?.models ?? []).map(model => [model.id, model]));
-  return [...new Set([...readable.keys(), ...settings.keys()])].map(id => {
+  const listed = [...new Set([...readable.keys(), ...settings.keys()])].map(id => {
     const model = readable.get(id);
     const open = session.openModel?.platform?.branch.modelId === id;
     return {
-      id, open, readable: !!model, editing: settings.get(id)?.editingEnabled,
+      id, open, readable: !!model, editing: settings.get(id)?.editingEnabled, byGrant: settings.get(id)?.requireGraphGrants === true,
       // As in the list behind the model's name: the open model's name comes from the model itself.
-      name: (open && session.openModel?.label) || model?.label || id,
+      name: (open && session.modelLabel) || model?.label || id,
       address: model && !open ? addressOf(id) : undefined,
     };
   }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  // Models can have the same name. A button, a question and an outcome then name the identifier too, so that nobody
+  // removes the wrong one.
+  return listed.map(row => ({ ...row,
+    title: listed.some(({ id, name }) => id !== row.id && name === row.name) ? `${row.name} (${row.id})` : row.name }));
 });
+
+// A list that was read again can show that the question no longer applies to the model.
+watch(rows, shown => {
+  const asked = question.value && shown.find(({ id }) => id === question.value!.id);
+  if (question.value && !session.managingModel && list.value && (!asked || (question.value.action === 'enable' ? asked.editing : asked.open)))
+    question.value = undefined;
+});
+
+function ask(event: Event, action: ManagedAction, { id, title, byGrant }: typeof rows.value[number]) {
+  managed.value = undefined;
+  question.value = { action, id, name: title, byGrant };
+  void enterQuestion(event);
+}
+
+function dismiss() {
+  question.value = undefined;
+  void leaveQuestion();
+}
+
+async function confirm() {
+  if (!question.value || session.managingModel) return;
+  const { action, id, name } = question.value;
+  const result = await (action === 'enable' ? session.enableModelEditing(id) : session.removeWorkspaceModel(id));
+  question.value = undefined;
+  managed.value = { action, name, result };
+  void leaveQuestion();
+}
 
 const language = computed(() => session.newModelLanguages.find(({ iri }) => iri === form.language) ?? session.newModelLanguages[0]);
 const namespace = computed(() => (form.namespace ?? session.newModelNamespace).trim());
@@ -207,7 +249,7 @@ onBeforeUnmount(forget);
       <button v-if="list?.add" ref="fallback" type="button" :class="{ 'law-primary': !adding }" :disabled="busy" @click="open">
         {{ t('admin.models.add') }}
       </button>
-      <button type="button" :disabled="busy || session.workspaceModelStatus === 'loading'" @click="session.loadWorkspaceModels()">
+      <button ref="reloadButton" type="button" :disabled="busy || session.workspaceModelStatus === 'loading'" @click="session.loadModelSettings()">
         {{ t('admin.models.reload') }}
       </button>
     </div>
@@ -314,12 +356,43 @@ onBeforeUnmount(forget);
       <a v-if="addressOf(outcome.result.model.id)" :href="addressOf(outcome.result.model.id)">{{
         t('admin.models.openOf', { model: nameOf(outcome.result.model) }) }}</a>
     </p>
+    <!-- Above the list, as the forms are, because a long list would push it out of sight (Req 14.8). -->
+    <section v-if="question" ref="questioned" class="law-stack law-models-form" tabindex="-1" role="group"
+      :aria-labelledby="questionTitle" :aria-describedby="questionText">
+      <h3 :id="questionTitle">{{ t(question.action === 'enable' ? 'admin.models.enableOf' : 'admin.models.removeOf', { model: question.name }) }}</h3>
+      <div :id="questionText" class="law-stack">
+        <template v-if="question.action === 'enable'">
+          <p>{{ t(question.byGrant ? 'admin.models.enable.byGrant' : 'admin.models.enable.openToAll') }}</p>
+          <p>{{ t('admin.models.enable.operator') }}</p>
+        </template>
+        <template v-else>
+          <p>{{ t('admin.models.remove.effect') }}</p>
+          <p>{{ t('admin.models.remove.kept') }}</p>
+        </template>
+      </div>
+      <div class="law-actions">
+        <button type="button" :class="question.action === 'enable' ? 'law-primary' : 'law-danger'"
+          :disabled="session.managingModel || session.busy" @click="confirm">
+          {{ t(question.action === 'enable' ? 'admin.models.enable' : 'action.remove') }}
+        </button>
+        <button type="button" :disabled="session.managingModel" @click="dismiss">{{ t('action.cancel') }}</button>
+      </div>
+    </section>
+    <p v-if="managed?.result.outcome === 'done'" role="status">
+      {{ t(`admin.models.${managed.action}.outcome.done`, { model: managed.name }) }}
+    </p>
+    <div v-else-if="managed" class="law-alert" role="alert">
+      {{ t(`admin.models.${managed.action}.outcome.${managed.result.outcome}`, { model: managed.name }) }}
+      <!-- The reason is the platform's: text, never markup. -->
+      <span v-if="'reason' in managed.result" class="law-sets-reason">{{ managed.result.reason }}</span>
+    </div>
     <p v-if="list && !rows.length" class="law-muted">{{ t('admin.models.none') }}</p>
     <div v-else-if="list" class="law-table-wrap">
       <table class="law-table">
         <thead><tr>
           <th scope="col">{{ t('admin.models.model') }}</th>
           <th scope="col">{{ t('admin.models.editing') }}</th>
+          <th v-if="list.manage" scope="col">{{ t('admin.models.actions') }}</th>
         </tr></thead>
         <tbody>
           <tr v-for="row in rows" :key="row.id">
@@ -331,7 +404,17 @@ onBeforeUnmount(forget);
               <span v-if="!row.readable" class="law-muted">{{ t('admin.models.noAccess') }}</span>
             </th>
             <td>
-              <template v-if="row.editing !== undefined">{{ t(row.editing ? 'admin.models.editing.on' : 'admin.models.editing.off') }}</template>
+              <template v-if="row.editing">{{ t('admin.models.editing.on') }}</template>
+              <template v-else-if="row.editing === false">{{ t(list.manage ? 'admin.models.editing.off' : 'admin.models.editing.offOperator') }}</template>
+            </td>
+            <td v-if="list.manage">
+              <div class="law-actions">
+                <button v-if="row.editing === false" type="button" :aria-label="t('admin.models.enableOf', { model: row.title })"
+                  :disabled="session.managingModel || session.busy" @click="ask($event, 'enable', row)">{{ t('admin.models.enable') }}</button>
+                <span v-if="row.open" class="law-muted">{{ t('admin.models.remove.open') }}</span>
+                <button v-else type="button" :aria-label="t('admin.models.removeOf', { model: row.title })"
+                  :disabled="session.managingModel || session.busy" @click="ask($event, 'remove', row)">{{ t('action.remove') }}</button>
+              </div>
             </td>
           </tr>
         </tbody>

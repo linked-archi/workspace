@@ -24,6 +24,8 @@ export interface WorkspaceModelList {
   readonly workspaceId: string;
   /** Whether the account can add a model, as the platform said with the list. */
   readonly add: boolean;
+  /** Whether the account can turn editing on for a model and remove one, as the platform said with the list. */
+  readonly manage: boolean;
   readonly models: readonly WorkspaceModel[];
 }
 
@@ -51,6 +53,13 @@ export interface WorkspaceModelRegister {
    * because the answer to the first request was lost. The same request can be sent again.
    */
   add(request: NewModelRequest): Promise<{ readonly model: WorkspaceModel; readonly created: boolean }>;
+  /**
+   * Lets members change the model `id`, as their access to it allows. Does nothing if editing is on already. Editing
+   * cannot be turned off again here (PD-30).
+   */
+  enableEditing(id: string): Promise<void>;
+  /** Hides the model `id` from everybody. The platform keeps its data, and an operator can bring it back (PD-30). */
+  remove(id: string): Promise<void>;
 }
 
 /**
@@ -59,14 +68,39 @@ export interface WorkspaceModelRegister {
  * - `present`: the workspace had the same model under this identifier already.
  * - `refused`: the platform gave a `reason`, and `findings` if the model breaks a rule of its metamodel.
  * - `forbidden` and `gone`: the account no longer administers the workspace, or no longer sees it.
+ * - `too-large`: a server between the browser and the platform does not let a model of this size through.
  * - `unavailable`: the platform cannot add the model now, for the `reason` it gave.
  * - `failed`: the platform did not answer, or the answer does not say what happened. It can have added the model.
  */
 export type ModelAddition =
   | { readonly outcome: 'added' | 'present'; readonly model: WorkspaceModel }
   | { readonly outcome: 'refused'; readonly reason: string; readonly findings: readonly PlatformFinding[] }
-  | { readonly outcome: 'forbidden' | 'gone' | 'failed' }
+  | { readonly outcome: 'forbidden' | 'gone' | 'too-large' | 'failed' }
   | { readonly outcome: 'unavailable'; readonly reason: string };
+
+/**
+ * How turning editing on for a model, or removing one, ended.
+ * - `done`: the platform did it, or it had been done before.
+ * - `refused`: the platform gave a `reason`, and nothing changed.
+ * - `forbidden`: the account no longer administers the workspace.
+ * - `gone`: the workspace no longer has the model, or the account no longer sees the workspace.
+ * - `unavailable`: the platform cannot do it now, for the `reason` it gave.
+ * - `failed`: the platform did not answer, or the answer does not say what happened. It can have done it.
+ */
+export type ModelManagement =
+  | { readonly outcome: 'done' | 'forbidden' | 'gone' | 'failed' }
+  | { readonly outcome: 'refused' | 'unavailable'; readonly reason: string };
+
+/** Returns how turning editing on for a model, or removing one, ended when it ended with `error`. */
+export function failedManagement(error: unknown): ModelManagement {
+  // The platform refuses these requests with the same statuses as an addition.
+  const ended = failedAddition(error);
+  switch (ended.outcome) {
+    case 'refused': case 'unavailable': return { outcome: ended.outcome, reason: ended.reason };
+    case 'forbidden': case 'gone': return { outcome: ended.outcome };
+    default: return { outcome: 'failed' };
+  }
+}
 
 /** Returns how adding a model ended when it ended with `error`. */
 export function failedAddition(error: unknown): ModelAddition {
@@ -76,6 +110,8 @@ export function failedAddition(error: unknown): ModelAddition {
   if (status === 400 || status === 409 || status === 422) return { outcome: 'refused', reason, findings: readFindings(findings) };
   if (status === 403) return { outcome: 'forbidden' };
   if (status === 404) return { outcome: 'gone' };
+  // The platform itself never answers 413. It answers 422 with a reason when a model is too large for it.
+  if (status === 413) return { outcome: 'too-large' };
   // A proxy in front of the platform answers 503 too, without the platform's code. Only the platform says why.
   if (status === 503 && code === 'unavailable') return { outcome: 'unavailable', reason };
   return { outcome: 'failed' };
@@ -153,13 +189,13 @@ export function readWorkspaceModel(answer: unknown, workspaceId: string, locale?
 
 /**
  * Reads the platform's list of a workspace's models for Administration (Req 14.10). A platform that says nothing about
- * adding models adds none. Throws when the answer is not a list of models of this workspace.
+ * adding or managing models does not offer it. Throws when the answer is not a list of models of this workspace.
  */
 export function readWorkspaceModelList(answer: unknown, workspaceId: string, locale?: string): WorkspaceModelList {
-  const { models, add } = (answer ?? {}) as { models?: unknown; add?: unknown };
+  const { models, add, manage } = (answer ?? {}) as { models?: unknown; add?: unknown; manage?: unknown };
   const invalid = () => new Error('The platform returned an invalid list of models.');
-  if (!Array.isArray(models) || (add !== undefined && typeof add !== 'boolean')) throw invalid();
+  if (!Array.isArray(models) || [add, manage].some(flag => flag !== undefined && typeof flag !== 'boolean')) throw invalid();
   const read = models.map(model => readWorkspaceModel(model, workspaceId, locale));
   if (new Set(read.map(({ id }) => id)).size !== read.length) throw invalid();
-  return { workspaceId, add: add === true, models: read };
+  return { workspaceId, add: add === true, manage: manage === true, models: read };
 }

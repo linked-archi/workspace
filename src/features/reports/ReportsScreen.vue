@@ -98,7 +98,7 @@ const showImageActions = computed(() => {
   }
 });
 const choices=computed(()=>[
-  ...(session.openModel?[{iri:session.openModel.ref.iri,label:session.openModel.label}]:[]),
+  ...(session.openModel?[{iri:session.openModel.ref.iri,label:session.modelLabel}]:[]),
   ...(session.contents?.elements??[]),...(session.contents?.unclassified??[]),...session.views,...session.types,
 ]);
 const definition = computed<ReportDefinition | undefined>(() => {

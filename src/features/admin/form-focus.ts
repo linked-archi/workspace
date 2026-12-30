@@ -11,11 +11,14 @@ export function useFormFocus() {
   const fallback = ref<HTMLButtonElement>();
   const opener = shallowRef<HTMLButtonElement>();
 
-  /** Focuses the first field of what is open. Given a click, remembers its button as the one to go back to. */
+  /**
+   * Focuses the first field of what is open. A question without a field takes the focus itself, if it has a `tabindex`,
+   * so that a screen reader reads it. Given a click, remembers its button as the one to go back to.
+   */
   async function enter(event?: Event): Promise<void> {
     if (event) opener.value = event.currentTarget as HTMLButtonElement;
     await nextTick();
-    opened.value?.querySelector<HTMLElement>('input, select')?.focus();
+    (opened.value?.querySelector<HTMLElement>('input, select') ?? opened.value)?.focus();
   }
 
   /** Focuses the button that opened the form, after the form is gone from the page. */

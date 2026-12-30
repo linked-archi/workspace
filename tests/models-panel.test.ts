@@ -41,14 +41,14 @@ async function settle() {
 }
 
 /** Administration for a hosted session whose platform lists `models`. The model `orders` is open. */
-async function hosted({ add = true, manageMembers = true, models = [], known = ['orders'], sets, config = {} }: {
-  add?: boolean; manageMembers?: boolean; models?: readonly WorkspaceModel[]; known?: readonly string[];
+async function hosted({ add = true, manage = false, manageMembers = true, models = [], known = ['orders'], off = ['billing', 'hidden'], byGrant = [], sets, config = {} }: {
+  add?: boolean; manage?: boolean; manageMembers?: boolean; off?: readonly string[]; byGrant?: readonly string[]; models?: readonly WorkspaceModel[]; known?: readonly string[];
   sets?: PublishedSetList; config?: Partial<WorkspaceConfig>;
 } = {}) {
   const source = createStubSource();
-  const state = { add, models: [{ id: 'orders', iri: 'https://example.test/orders/model', label: 'Stored name' }, ...models], known: [...known] };
+  const state = { add, manage, off: [...off], models: [{ id: 'orders', iri: 'https://example.test/orders/model', label: 'Stored name' }, ...models], known: [...known] };
   const register = {
-    list: vi.fn(async () => ({ workspaceId: 'architecture', add: state.add, models: [...state.models] })),
+    list: vi.fn(async () => ({ workspaceId: 'architecture', add: state.add, manage: state.manage, models: [...state.models] })),
     assets: vi.fn(async () => ({ kind: 'bundled' as const, fetch: async () => null })),
     add: vi.fn(async ({ id }: NewModelRequest) => {
       const model = { id, iri: 'https://example.test/payments/model', label: 'Payments platform' };
@@ -56,22 +56,29 @@ async function hosted({ add = true, manageMembers = true, models = [], known = [
       state.known.push(id);
       return { model, created: true };
     }),
+    enableEditing: vi.fn(async (id: string) => { state.off = state.off.filter(other => other !== id); }),
+    remove: vi.fn(async (id: string) => {
+      state.models = state.models.filter(model => model.id !== id);
+      state.known = state.known.filter(other => other !== id);
+    }),
   };
   const members = {
     list: vi.fn(async () => ({
       revision: '0'.repeat(64), members: [], invitations: [],
       // An added model can be edited at once. An operator imported these two, and editing is off then.
-      models: state.known.map(id => ({ id, editingEnabled: !['billing', 'hidden'].includes(id), requireGraphGrants: false })),
+      models: state.known.map(id => ({ id, editingEnabled: !state.off.includes(id), requireGraphGrants: byGrant.includes(id) })),
     })),
     add: vi.fn(), update: vi.fn(), remove: vi.fn(), invite: vi.fn(), revokeInvitation: vi.fn(),
   };
   const pinia = createPinia();
   const session = useSessionStore(pinia);
   stop = () => session.stop();
+  const opens = vi.fn();
   await session.start({
     ...source, capabilities: async () => ({ ...await source.capabilities(), administer: true, ...(manageMembers ? { manageMembers } : {}),
       ...(sets ? { metamodelSets: { publish: false, adopt: false } } : {}) }),
     open: async ref => {
+      opens();
       const model = await source.open(ref);
       const branch = { id: 'main', name: 'main', modelId: 'orders', headVersion: model.base.id };
       return { ...model, platform: { branch, assetBundle: { id: 'bundle', sha256: '0'.repeat(64) }, members, models: register,
@@ -90,7 +97,7 @@ async function hosted({ add = true, manageMembers = true, models = [], known = [
   mounted.mount(root);
   await settle();
   const panel = () => root.querySelector<HTMLElement>('.law-models-admin');
-  const button = (name: string) => [...panel()!.querySelectorAll('button')].find(item => item.textContent?.trim() === name);
+  const button = (name: string) => [...panel()!.querySelectorAll('button')].find(item => (item.ariaLabel ?? item.textContent?.trim()) === name);
   const press = async (name: string) => {
     expect(button(name), name).toBeTruthy();
     button(name)!.click();
@@ -117,7 +124,10 @@ async function hosted({ add = true, manageMembers = true, models = [], known = [
   const alert = () => panel()!.querySelector('form .law-alert')?.textContent?.replace(/\s+/g, ' ').trim();
   const rows = () => [...panel()!.querySelectorAll('tbody tr')].map(row =>
     [...row.children].map(cell => [...cell.childNodes].filter(part => part.nodeType !== Node.COMMENT_NODE).map(part => part.textContent!.trim()).filter(Boolean).join(' ')));
-  return { alert, button, choose, field, fill, members, panel, pick, press, register, rows, session, state };
+  const question = () => panel()!.querySelector<HTMLElement>('[role="group"]');
+  /** The sentence that says how the last request about a model ended. */
+  const ended = () => panel()!.querySelector(':scope > .law-alert, :scope > [role="status"]')?.textContent?.replace(/\s+/g, ' ').trim();
+  return { alert, button, choose, ended, field, fill, members, opens, panel, question, pick, press, register, rows, session, state };
 }
 
 beforeEach(() => {
@@ -343,4 +353,145 @@ it('starts from an empty form after it was closed, and gives the focus back', as
   await press('Add model');
   expect(field('Identifier').value).toBe('');
   expect(panel()!.querySelector('.law-models-found')).toBeNull();
+});
+
+it('says that a server in between refused a model as too large, and not to send it again', async () => {
+  const { alert, choose, press, register } = await hosted();
+  register.add.mockRejectedValueOnce(Object.assign(new Error('The platform returned HTTP 413.'), { status: 413, code: '' }));
+  await press('Add model');
+  await choose();
+  await press('Add to workspace');
+  expect(alert()).toContain('does not let a model of this size through');
+  expect(alert()).not.toContain('Send the same form again');
+});
+
+const billing = { models: [{ id: 'billing', iri: 'https://example.test/billing/model', label: 'Billing' }], known: ['orders', 'billing', 'hidden'] };
+
+it('offers to manage the models only where the platform does (Req 14.11)', async () => {
+  const { button, panel, rows } = await hosted(billing);
+  expect(panel()!.querySelectorAll('thead th')).toHaveLength(2);
+  expect(button('Remove Billing')).toBeUndefined();
+  expect(button('Turn on editing of Billing')).toBeUndefined();
+  expect(rows().map(row => row.length)).toEqual([2, 2, 2]);
+});
+
+it('turns editing on for a model, after saying who can change it then', async () => {
+  const { button, ended, members, opens, panel, press, question, register, rows } = await hosted({ ...billing, manage: true });
+  expect(rows()).toContainEqual(['Billing billing', 'Off', 'Turn on editingRemove']);
+  // Editing is on for the open model, which cannot be removed from its own page.
+  expect(rows().find(row => row[0]!.endsWith('orders'))!.slice(1)).toEqual(['On', 'To remove this model, open another one first.']);
+
+  await press('Turn on editing of Billing');
+  expect(question()!.querySelector('h3')!.textContent).toBe('Turn on editing of Billing');
+  expect(question()!.textContent).toContain('Every member of this workspace can open this model now');
+  expect(question()!.textContent).toContain('Only the platform operator can turn editing off again.');
+  expect(document.activeElement).toBe(question());
+  expect(register.enableEditing).not.toHaveBeenCalled();
+  await press('Cancel');
+  expect(question()).toBeNull();
+  expect(document.activeElement).toBe(button('Turn on editing of Billing'));
+
+  await press('Turn on editing of Billing');
+  await press('Turn on editing');
+  expect(register.enableEditing).toHaveBeenCalledExactlyOnceWith('billing');
+  expect(ended()).toBe('Editing is on for Billing.');
+  expect(rows()).toContainEqual(['Billing billing', 'On', 'Remove']);
+  expect(members.list).toHaveBeenCalledTimes(2);
+  // The button is gone, so the focus goes to one that stays.
+  expect(document.activeElement).toBe(button('Reload models'));
+  // Another model was changed, so the open one stays as it is.
+  expect(opens).toHaveBeenCalledTimes(1);
+  expect(panel()!.querySelector('.law-alert')).toBeNull();
+});
+
+it('says that nobody gets access where the model is open by grant only, also for one that this account cannot open', async () => {
+  const { press, question, register } = await hosted({ ...billing, manage: true, byGrant: ['hidden'] });
+  await press('Turn on editing of hidden');
+  expect(question()!.textContent).toContain("Nobody's access to this model changes.");
+  expect(question()!.textContent).not.toContain('Every member');
+  await press('Turn on editing');
+  expect(register.enableEditing).toHaveBeenCalledExactlyOnceWith('hidden');
+});
+
+it('opens the open model again once its editing is on', async () => {
+  const { ended, opens, press, rows, session } = await hosted({ manage: true, off: ['orders'] });
+  const before = session.openModel;
+  await press(`Turn on editing of ${session.modelLabel}`);
+  await press('Turn on editing');
+  expect(opens).toHaveBeenCalledTimes(2);
+  expect(session.openModel).not.toBe(before);
+  expect(ended()).toBe(`Editing is on for ${session.modelLabel}.`);
+  expect(rows()[0]![1]).toBe('On');
+});
+
+it('removes a model, after saying what that does', async () => {
+  const { button, ended, press, question, register, rows } = await hosted({ ...billing, manage: true });
+  await press('Remove Billing');
+  expect(question()!.textContent).toContain('Nobody can open this model any more');
+  expect(question()!.textContent).toContain('The platform operator can bring the model back.');
+  expect(register.remove).not.toHaveBeenCalled();
+  await press('Remove');
+  expect(register.remove).toHaveBeenCalledExactlyOnceWith('billing');
+  expect(ended()).toBe('Billing was removed from this workspace.');
+  expect(rows().map(row => row[0])).not.toContain('Billing billing');
+  expect(rows()).toHaveLength(2);
+  expect(document.activeElement).toBe(button('Reload models'));
+});
+
+it('names the identifier of a model whose name another model has too', async () => {
+  const twins = ['billing', 'archive'].map(id => ({ id, iri: `https://example.test/${id}/model`, label: 'Billing' }));
+  const { ended, press, question, register } = await hosted({ manage: true, models: twins, known: ['orders', 'billing', 'archive'] });
+  await press('Remove Billing (archive)');
+  expect(question()!.querySelector('h3')!.textContent).toBe('Remove Billing (archive)');
+  await press('Remove');
+  expect(register.remove).toHaveBeenCalledExactlyOnceWith('archive');
+  expect(ended()).toBe('Billing (archive) was removed from this workspace.');
+});
+
+it('sends nothing for the open model, or to a platform that does not offer it', async () => {
+  const { press, register, session, state } = await hosted({ ...billing, manage: true });
+  expect(await session.removeWorkspaceModel('orders')).toMatchObject({ outcome: 'refused' });
+  state.manage = false;
+  await press('Reload models');
+  expect(await session.removeWorkspaceModel('billing')).toEqual({ outcome: 'forbidden' });
+  expect(await session.enableModelEditing('billing')).toEqual({ outcome: 'forbidden' });
+  expect(register.remove).not.toHaveBeenCalled();
+  expect(register.enableEditing).not.toHaveBeenCalled();
+});
+
+it.each<[string, object, string, number]>([
+  ['a refusal, with the reason as text', { status: 409, code: 'last_model', message: 'Add <b>another</b> model first.' },
+    'Billing was not removed. Add <b>another</b> model first.', 1],
+  ['an account that no longer administers the workspace', { status: 403 }, 'Billing was not removed. This account does not administer this workspace.', 2],
+  ['a model that is gone', { status: 404 }, 'The workspace does not have Billing any more, or this account no longer has access to the workspace.', 2],
+  ['a platform that cannot do it now', { status: 503, code: 'unavailable', message: 'Later.' }, 'Billing could not be removed now. Later.', 2],
+  ['a lost answer', { message: 'Failed to fetch' }, 'The platform did not say whether it removed Billing. The list has been read again. If it still has the model, try again.', 2],
+])('says how removing a model ended: %s', async (_, failure, sentence, reads) => {
+  const { ended, panel, press, register, rows } = await hosted({ ...billing, manage: true });
+  register.remove.mockRejectedValueOnce(Object.assign(new Error(), failure));
+  await press('Remove Billing');
+  await press('Remove');
+  expect(ended()).toBe(sentence);
+  expect(panel()!.querySelector('b')).toBeNull();
+  // Only a refusal with a reason leaves the list certainly as it was.
+  expect(register.list).toHaveBeenCalledTimes(reads);
+  // The next question starts without the earlier outcome.
+  expect(rows()).toHaveLength(3);
+  await press('Remove Billing');
+  expect(ended()).toBeUndefined();
+});
+
+it('drops a question that a list read again no longer allows, and keeps the form that adds a model', async () => {
+  const { choose, field, panel, press, question, state } = await hosted({ ...billing, manage: true });
+  await press('Add model');
+  await choose();
+  await press('Remove Billing');
+  expect(field('Identifier').value).toBe('payments-platform');
+  await press('Reload models');
+  expect(question()).toBeTruthy();
+  state.models = state.models.filter(({ id }) => id !== 'billing');
+  state.known = state.known.filter(id => id !== 'billing');
+  await press('Reload models');
+  expect(question()).toBeNull();
+  expect(panel()!.querySelector('form')).toBeTruthy();
 });

@@ -119,6 +119,9 @@
 .law-facts dt, .law-facts dd { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--law-border); }
 .law-facts dt { color: var(--law-text-muted); }
 .law-facts dt:last-of-type, .law-facts dd:last-of-type { border-bottom: none; }
+.law-home-rename { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.law-home-rename input { flex: 1 1 16rem; min-width: 0; max-width: 32rem; }
+.law-home-rename .law-muted { flex-basis: 100%; font-size: 12px; }
 .law-number { font-variant-numeric: tabular-nums; }
 .law-iri { display: block; font-family: var(--law-font-mono); font-size: 12px; word-break: break-all; }
 .law-link { color: var(--law-link); }

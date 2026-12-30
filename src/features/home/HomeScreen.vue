@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useWorkspace } from '../../app/context';
 import type { AccountSubscription } from '../../sources/element-subscriptions';
 import type { PlatformReviewSummary } from '../../sources/model-source';
@@ -32,6 +32,27 @@ const reviewGroups = computed(() => {
 // The fact sheets the signed-in account subscribes to, when the source says who the account is (Req 5.1, WD-89).
 const subscriptions = computed(() => session.accountSubscriptions);
 const subscriptionDetail = (item: AccountSubscription) => [item.typeLabel, ...item.details].filter(Boolean).join(' · ');
+
+// The model's name can be changed here, where everybody who can edit the model sees it (Req 14.11).
+const newName = ref<string>();
+const nameField = ref<HTMLInputElement>();
+const renameButton = ref<HTMLButtonElement>();
+const nameHelp = useId();
+watch(() => [session.openModel, session.canRenameModel], () => { newName.value = undefined; });
+async function startRename() {
+  newName.value = session.modelLabel;
+  await nextTick();
+  nameField.value?.focus();
+  nameField.value?.select();
+}
+async function endRename() {
+  newName.value = undefined;
+  await nextTick();
+  renameButton.value?.focus();
+}
+async function rename() {
+  if (newName.value?.trim() && await session.renameModel(newName.value)) await endRename();
+}
 function reviewText(item: PlatformReviewSummary, withAuthor: boolean) {
   const author = withAuthor ? authorWord(t, item, identity.value, config.privacy.showContactDetails) : undefined;
   return reviewLine(t, item, author, config.locale);
@@ -42,7 +63,20 @@ function reviewText(item: PlatformReviewSummary, withAuthor: boolean) {
     <p class="law-eyebrow">{{config.branding.name??'Linked.Archi'}}</p><h1 tabindex="-1">{{t('home.title')}}</h1>
     <p class="law-lede">{{session.status==='opening'?t('action.loading'):t('home.local')}}</p>
     <dl v-if="session.openModel" class="law-facts">
-      <dt>{{t('home.model')}}</dt><dd>{{session.openModel.label}}</dd>
+      <dt>{{t('home.model')}}</dt><dd>
+        <form v-if="newName !== undefined" class="law-home-rename" @submit.prevent="rename">
+          <input ref="nameField" v-model="newName" type="text" required maxlength="200" autocomplete="off"
+            :aria-label="t('home.newName')" :aria-describedby="nameHelp">
+          <button type="submit" class="law-primary" :disabled="!newName.trim() || session.busy">{{ t('home.rename') }}</button>
+          <button type="button" :disabled="session.busy" @click="endRename">{{ t('action.cancel') }}</button>
+          <span :id="nameHelp" class="law-muted">{{ t(session.hosted ? 'home.renameHelpHosted' : 'home.renameHelp') }}</span>
+        </form>
+        <span v-else class="law-actions">
+          {{ session.modelLabel }}
+          <button v-if="session.canRenameModel" ref="renameButton" type="button" :aria-label="t('home.renameModel')"
+            :disabled="session.busy" @click="startRename">{{ t('home.rename') }}</button>
+        </span>
+      </dd>
       <dt>{{t('home.version')}}</dt><dd>{{session.openModel.base.label??session.openModel.base.id}}</dd>
       <dt>{{session.elementLabel ?? t('inventory.title')}}</dt><dd class="law-number">{{session.elementCount??'—'}}</dd>
       <dt>{{t('home.metamodels')}}</dt><dd><code v-for="iri in session.metamodels" :key="iri" class="law-iri">{{iri}}</code></dd>
