@@ -4,7 +4,24 @@ import { useSessionStore } from '../stores/session';
 import { useWorkspace } from './context';
 import { MODEL_FILE_TYPES } from '../model/new-model';
 import { MODEL_FORMATS, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
-const session=useSessionStore(),{t}=useWorkspace(),format=ref<ModelFormat>('trig');
+const session=useSessionStore(),{t,config}=useWorkspace(),format=ref<ModelFormat>('trig');
+// The latest draft that an earlier page left on this branch. The next one is shown when this one is recovered or
+// discarded (WD-95).
+const kept = computed(() => {
+  const draft = session.keptDrafts[0];
+  if (!draft) return undefined;
+  const fit = session.keptDraftFit(draft);
+  const conflict = session.conflictingDraft === draft.id;
+  return {
+    draft, recoverable: !fit.otherMetamodels && !conflict, downloadable: fit.newer || fit.otherMetamodels || conflict,
+    text: [
+      t('file.keptDraft', { date: new Date(draft.savedAt).toLocaleString(config.locale) }),
+      ...(fit.newer ? [t('file.keptDraft.newer')] : []),
+      ...(conflict ? [t('file.keptDraft.conflict')] : fit.otherMetamodels ? [t('file.keptDraft.otherMetamodels')]
+        : fit.otherAssets ? [t('file.keptDraft.otherAssets')] : []),
+    ].join(' '),
+  };
+});
 const branchLocked = computed(() => session.dirty || session.busy || session.stagedEditOpen);
 // A branch starts at the open head: the name is all a member chooses (Req 9.10).
 const newBranch = ref<string>();
@@ -73,6 +90,13 @@ async function switchBranch(event: Event) {
     <button type="button" @click="session.downloadOriginal">{{ t('model.downloadOriginal') }}</button>
   </section>
   <div v-if="session.recovery" class="law-banner"><span>{{t('file.draft')}}</span><button @click="session.recover">{{t('file.recover')}}</button><button @click="session.discard">{{t('file.discard')}}</button></div>
+  <div v-if="kept" class="law-banner law-draft-banner" role="status">
+    <span>{{ kept.text }}</span>
+    <button v-if="kept.recoverable" type="button" :disabled="session.busy || session.stagedEditOpen"
+      @click="session.recoverKept(kept.draft, t('file.keptDraft.alreadyThere'))">{{ t('file.recover') }}</button>
+    <button v-if="kept.downloadable" type="button" @click="session.downloadKept(kept.draft)">{{ t('review.download') }}</button>
+    <button type="button" :disabled="session.busy" @click="session.discardKept(kept.draft)">{{ t('file.discard') }}</button>
+  </div>
   <p v-if="session.actionError" class="law-alert" role="alert">{{session.actionError}}</p>
   <p v-if="session.notice" class="law-banner" role="status">{{session.notice}}<button @click="session.notice=''">{{t('action.close')}}</button></p>
 </template>

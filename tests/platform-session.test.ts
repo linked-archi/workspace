@@ -367,11 +367,25 @@ describe('platform session transport', () => {
       expect(() => source({ earlierAssetDigests: invalid as never })).toThrow('The earlier asset digests must be SHA-256 digests.');
   });
 
+  it("says whose drafts the browser keeps once the session has named the account, without the account's address (WD-95)", async () => {
+    const { source, identity } = prepare();
+    const actorId = 'oidc-' + 'a'.repeat(64);
+    Object.assign(identity, { actorId, email: 'signed-in@example.test' });
+    const hosted = source();
+    expect(hosted.draftScope()).toBeUndefined();
+    await hosted.listModels();
+    const scope = hosted.draftScope()!;
+    expect(scope.account).toBe(actorId);
+    expect([scope.service, scope.model].map(address => new URL(address).pathname)).toEqual([API + '/tenants/team', MODEL]);
+    expect(JSON.stringify(scope)).not.toContain('signed-in@example.test');
+  });
+
   it('keeps bearer defaults and its explicit draft recovery key', async () => {
     const { source, fetcher, bearer } = prepare();
     const legacy = source({ authentication: undefined, access: 'publish' });
     expect(await legacy.capabilities()).toMatchObject({ write: 'none', publish: true });
     expect(legacy.sourceId).toContain('host-draft-key');
+    expect(legacy.draftScope()).toBeUndefined();
     await legacy.listModels();
     expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([MODEL + '/branches', MODEL + '/versions/first']);
     expect(bearer).toHaveBeenCalledTimes(2);

@@ -24,7 +24,7 @@ import {
 } from './shared-reports';
 import {
   MODEL_SOURCE_INTERFACE_VERSION,
-  type HistoryPage, type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGit,
+  type DraftScope, type HistoryPage, type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGit,
   type PlatformGraphRole,
   type PlatformReview, type PlatformReviewSummary, type ReviewPolicy, type WorkspaceReviewSettings, type SourceCapabilities, type VersionRef,
   type SourceIdentity, type WorkspaceModels,
@@ -248,6 +248,15 @@ export class PlatformModelSource implements ModelSource {
     } else {
       throw new Error('Use bearer or session authentication for the platform API.');
     }
+  }
+
+  /**
+   * The session names the account in each answer, by an id that the platform makes for it. A bearer host has no session
+   * here, and names its drafts by `sourceId`.
+   */
+  draftScope(): DraftScope | undefined {
+    const account = this.sessionUrl && this.account?.actorId;
+    return account ? { service: this.tenantUrl, account, model: this.modelUrl } : undefined;
   }
 
   async capabilities(): Promise<SourceCapabilities> {

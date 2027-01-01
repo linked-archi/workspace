@@ -59,14 +59,23 @@ const initials = computed(() => (accountName.value ?? '')
 // The Sign out button is shown only when the host supplied a sign-out function (Req 1.11, WD-86).
 // If there is unsaved work, the top bar asks for confirmation before it calls that function. The browser's
 // own question about leaving the page would come too late, after the host had ended the session.
+// Signing out also deletes the drafts that the browser keeps for the account, on this and on other models. The
+// question says how many there are, because the page does not show the others (WD-95).
 const confirming = ref(false);
+const draftsToDelete = ref(0);
+const confirmText = computed(() => {
+  const count = draftsToDelete.value;
+  if (count === 0) return t('account.signOutUnsaved');
+  return count === 1 ? t('account.signOutDraft') : t('account.signOutDrafts', { count });
+});
 const question = useId();
 const signOutButton = ref<HTMLButtonElement | null>(null);
 const confirmButton = ref<HTMLButtonElement | null>(null);
 watch(() => session.unsavedWork, unsaved => { if (!unsaved) confirming.value = false; });
 
 async function askSignOut(): Promise<void> {
-  if (!session.unsavedWork) return signOut();
+  draftsToDelete.value = await session.countAccountDrafts();
+  if (!session.unsavedWork && draftsToDelete.value === 0) return signOut();
   confirming.value = true;
   await nextTick();
   confirmButton.value?.focus();
@@ -114,7 +123,7 @@ async function signOut(): Promise<void> {
     </div>
   </header>
   <div v-if="confirming" class="law-banner" role="group" :aria-labelledby="question">
-    <span :id="question">{{ t('account.signOutUnsaved') }}</span>
+    <span :id="question">{{ confirmText }}</span>
     <button ref="confirmButton" type="button" :disabled="session.signingOut" @click="signOut">{{ t('account.signOut') }}</button>
     <button type="button" :disabled="session.signingOut" @click="cancelSignOut">{{ t('action.cancel') }}</button>
   </div>

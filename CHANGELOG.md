@@ -32,6 +32,9 @@ changelog says which build each of its releases holds.
 
 ### Changed
 
+- **A draft on the platform is no longer lost when the page is loaded again.** The browser keeps the changes until you
+  sign out and offers them again, also after somebody else has published a newer version. Signing out deletes them, and
+  the Workspace asks first.
 - **The kernel is newer: 0.1.17.** It draws ArchiMate's symbols with outlines. A merge keeps the custom properties
   of an element that one side deleted and the other side changed.
 - **Exported CSV files start with a byte order mark**, so that Excel shows accented letters. A program that reads these

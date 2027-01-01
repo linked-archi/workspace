@@ -1,6 +1,6 @@
 // A hosted session for the host test page, without a platform: this file answers the workspace's requests in the browser
 // test. It has the one model of the kernel's fixture, and its administrator can add, change and remove models. Only what the
-// checks of Administration need is here. The platform repository's own runs use the real service.
+// checks of Administration and of kept drafts need is here. The platform repository's own runs use the real service.
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
@@ -30,8 +30,11 @@ async function bundledSet(assets) {
  *
  * `imported` has the identifiers of further models, as an operator imports them: editing is off, and every member can open
  * them. `changes` has the requests that turned editing on or removed a model, as their method and the model's identifier.
+ *
+ * `actorId` is the id that the session gives for the account. Without one, the workspace keeps no drafts after the page is
+ * closed. `publish` makes a new version at the head of the branch, with one text of the model replaced by another.
  */
-export async function serveHostedSession(page, { root, turtle, imported = [] }) {
+export async function serveHostedSession(page, { root, turtle, imported = [], actorId }) {
   const { files, pin } = await bundledSet(join(root, 'dist/assets'));
   const quads = new Parser().parse(turtle);
   const modelIri = quads.find(quad => quad.object.value === 'https://meta.linked.archi/core#Model').subject.value;
@@ -42,8 +45,13 @@ export async function serveHostedSession(page, { root, turtle, imported = [] }) 
   const trig = await new Promise((resolve, reject) => writer.end((error, text) => error ? reject(error) : resolve(text)));
 
   const branch = { id: 'main', modelId: 'shop', name: 'main', headVersion: 'first' };
-  const version = { id: 'first', modelId: 'shop', modelIri, sha256: sha256(trig), complete: true, assetBundle: pin,
-    graphs: roles.map(role => ({ role, iri: graph(role) })) };
+  const versions = {};
+  const publish = (id, rdf) => {
+    versions[id] = { rdf, manifest: { id, modelId: 'shop', modelIri, sha256: sha256(rdf), complete: true, assetBundle: pin,
+      graphs: roles.map(role => ({ role, iri: graph(role) })) } };
+    branch.headVersion = id;
+  };
+  publish('first', trig);
   const describe = (id, name) => ({ id, workspaceId: 'architecture', modelIri: `https://example.org/${id}/model`, names: [{ value: name }] });
   const stored = [{ id: 'shop', workspaceId: 'architecture', modelIri, names: [{ value: 'Shop', language: 'en' }] },
     ...imported.map(id => describe(id, `Imported ${id}`))];
@@ -51,6 +59,11 @@ export async function serveHostedSession(page, { root, turtle, imported = [] }) 
   const session = {
     additions: [],
     changes: [],
+    publish: (id, from, to) => {
+      const { rdf } = versions[branch.headVersion];
+      if (!rdf.includes(from)) throw new Error(`The model has no text ${from}.`);
+      publish(id, rdf.replaceAll(from, to));
+    },
     answer: ({ id }) => {
       const added = describe(id, `Stored ${id}`);
       stored.push(added);
@@ -59,13 +72,12 @@ export async function serveHostedSession(page, { root, turtle, imported = [] }) 
   };
   const answers = {
     '/platform-assets.json': () => ({ json: { files } }),
-    [`${API}/session`]: () => ({ json: { issuer: 'https://identity.example.org', subject: 'admin', csrfHeader: 'X-CSRF', csrfToken: 'token' } }),
+    [`${API}/session`]: () => ({ json: { issuer: 'https://identity.example.org', subject: 'admin', csrfHeader: 'X-CSRF', csrfToken: 'token',
+      ...(actorId ? { actorId } : {}) } }),
     [`${TENANT}/models/shop/editing-access`]: () => ({ json: { propose: true, publish: true, workspaceId: 'architecture', reviewPolicy: 'optional',
       manageReviewPolicy: true, directSave: true, manageMembers: true } }),
     [`${TENANT}/models/shop/branches`]: () => ({ json: { branches: [branch] } }),
     [`${TENANT}/models/shop/branches/main`]: () => ({ json: branch }),
-    [`${TENANT}/models/shop/versions/first`]: () => ({ json: version }),
-    [`${TENANT}/models/shop/versions/first/rdf`]: () => ({ contentType: 'application/trig', body: trig }),
     [`${TENANT}/models/shop/branches/main/reviews`]: () => ({ json: { reviews: [] } }),
     [`${TENANT}/workspaces/architecture`]: () => ({ json: { id: 'architecture', name: 'Shop architecture', reviewPolicy: 'optional' } }),
     [`${TENANT}/workspaces/architecture/members`]: () => ({ json: { revision: sha256(JSON.stringify([stored, [...readOnly]])), invitations: [],
@@ -90,9 +102,17 @@ export async function serveHostedSession(page, { root, turtle, imported = [] }) 
     readOnly.delete(id);
     return { json: { id, workspaceId: 'architecture', modelIri: stored[index].modelIri, editingEnabled: true, requireGraphGrants: true } };
   };
+  const VERSIONS = `${TENANT}/models/shop/versions/`;
+  const readVersion = request => {
+    const [id, part] = new URL(request.url()).pathname.slice(VERSIONS.length).split('/');
+    const found = versions[id];
+    if (!found || (part && part !== 'rdf')) return { status: 404, json: { code: 'not_found', message: 'The version is not available.' } };
+    return part ? { contentType: 'application/trig', body: found.rdf } : { json: found.manifest };
+  };
   await page.route(url => url.pathname.startsWith(API) || url.pathname === '/platform-assets.json', async route => {
     const { pathname } = new URL(route.request().url());
-    const answer = answers[pathname] ?? (pathname.startsWith(`${MODELS}/`) ? manage : undefined);
+    const answer = answers[pathname] ?? (pathname.startsWith(`${MODELS}/`) ? manage
+      : pathname.startsWith(VERSIONS) ? readVersion : undefined);
     if (!answer) return route.fulfill({ status: 404, json: { code: 'not_found', message: 'The hosted session of this test has no such address.' } });
     const result = await answer(route.request());
     return result === undefined ? route.abort() : route.fulfill(result);

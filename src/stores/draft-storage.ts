@@ -28,13 +28,36 @@ export function draftStorageForSource(source: ModelSource): typeof draftStorage 
   };
 }
 
+/**
+ * Runs one request on the store that holds the drafts in the browser's IndexedDB, and returns its result after the
+ * transaction has completed. Rejects if the browser cannot open or change the store.
+ */
+export async function requestDrafts<T>(mode: IDBTransactionMode, make: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const opening = indexedDB.open('linked-archi-workspace-drafts', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('drafts');
+    opening.onsuccess = () => resolve(opening.result);
+    opening.onerror = () => reject(opening.error);
+  });
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const transaction = db.transaction('drafts', mode);
+      const request = make(transaction.objectStore('drafts'));
+      let result: T;
+      request.onsuccess = () => { result = request.result; };
+      transaction.oncomplete = () => resolve(result);
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 /** Workspace-only, revision-keyed drafts. No token or user contact data is persisted here. */
-export async function draftStorage(key:string, value?:EditableSnapshot|null):Promise<EditableSnapshot|undefined>{
-  if(typeof indexedDB==='undefined')return undefined;
-  const db=await new Promise<IDBDatabase>((resolve,reject)=>{const r=indexedDB.open('linked-archi-workspace-drafts',1);r.onupgradeneeded=()=>r.result.createObjectStore('drafts');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
-  try{return await new Promise((resolve,reject)=>{
-    const tx=db.transaction('drafts',value===undefined?'readonly':'readwrite'),store=tx.objectStore('drafts');
-    const r=value===undefined?store.get(key):value===null?store.delete(key):store.put(value,key);
-    let result:EditableSnapshot|undefined;r.onsuccess=()=>{result=r.result as EditableSnapshot|undefined;};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
-  });}finally{db.close();}
+export async function draftStorage(key: string, value?: EditableSnapshot | null): Promise<EditableSnapshot | undefined> {
+  if (typeof indexedDB === 'undefined') return undefined;
+  if (value === undefined) return requestDrafts('readonly', store => store.get(key) as IDBRequest<EditableSnapshot | undefined>);
+  if (value === null) await requestDrafts('readwrite', store => store.delete(key));
+  else await requestDrafts('readwrite', store => store.put(value, key));
 }

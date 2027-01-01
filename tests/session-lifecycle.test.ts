@@ -17,6 +17,7 @@ import { EditableModel } from '../src/model/editor-session';
 import type { MemberDirectory } from '../src/sources/workspace-members';
 import type { PublishedSet, PublishedSetList } from '../src/sources/metamodel-sets';
 import type { NewSharedReport, SharedReport, SharedReportAccess, SharedReportList } from '../src/sources/shared-reports';
+import { fakeIndexedDb } from './fixtures/indexed-db';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -813,6 +814,41 @@ it('keeps the draft of an adoption for recovery on its set, and ends what was ke
     expect(await adopt(last)).toEqual({ outcome: 'adopting' });
     expect(last.recovery).toBeUndefined();
   } finally { await last.stop(); }
+}, 60_000);
+
+it('keeps the draft of an adoption for the signed-in account, and recovers it once the set is adopted again (Req 14.6, WD-95)', async () => {
+  const browser = fakeIndexedDb();
+  const { adopt, declarations, given, session } = await adoptable();
+  const hosted: ModelSource = { ...given, draftScope: () => ({ service: 'https://platform.example.org', account: 'oidc-ana', model: 'shop' }) };
+  const later = useSessionStore(createPinia());
+  try {
+    await session.start(hosted);
+    expect(await adopt()).toEqual({ outcome: 'adopting' });
+    session.editor!.rename(SHOP + 'web-shop', 'Storefront');
+    await session.stop();
+    expect(browser.keys()).toHaveLength(1);
+
+    // The published version has other metamodels than the draft, which stays where it is.
+    await later.start(hosted);
+    expect(later.keptDraftFit(later.keptDrafts[0]!).otherMetamodels).toBe(true);
+    expect(await adopt(later)).toEqual({ outcome: 'adopting' });
+    expect(later.keptDraftFit(later.keptDrafts[0]!).otherMetamodels).toBe(false);
+    await later.recoverKept(later.keptDrafts[0]!, '');
+    expect(later.actionError).toBe('');
+    expect(later.editor!.labelOf(SHOP + 'web-shop')).toBe('Storefront');
+    expect(declarations(later)).toHaveLength(1);
+    expect(browser.keys()).toHaveLength(1);
+
+    // Ending the adoption ends its draft, which is not offered on the version that opens in its place.
+    await later.discard();
+    expect(later.adoption).toBeUndefined();
+    expect(later.keptDrafts).toEqual([]);
+    expect(browser.keys()).toEqual([]);
+  } finally {
+    await session.stop();
+    await later.stop();
+    vi.unstubAllGlobals();
+  }
 }, 60_000);
 
 it('ends the draft of an adoption once its change is submitted, and keeps it while the change is held back (Req 14.6)', async () => {

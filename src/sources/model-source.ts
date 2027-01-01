@@ -67,6 +67,16 @@ export interface SourceIdentity {
   readonly name?: string;
 }
 
+/** Whose drafts the browser keeps, and of which model, for a source with a signed-in account (WD-95). */
+export interface DraftScope {
+  /** The address of the service. Signing out deletes the account's drafts of all the models of this service. */
+  readonly service: string;
+  /** An id that stands for the account and says nothing about the person, so not a name or an e-mail address. */
+  readonly account: string;
+  /** The address of the model in the service. */
+  readonly model: string;
+}
+
 export type ReviewPolicy = 'four-eyes' | 'self-publish' | 'optional';
 
 export interface WorkspaceReviewSettings {
@@ -452,6 +462,11 @@ export interface ModelSource {
   readonly interfaceVersion: typeof MODEL_SOURCE_INTERFACE_VERSION;
   /** Stable, non-secret ID for durable draft recovery. */
   readonly sourceId?: string;
+  /**
+   * Returns whose drafts the browser keeps until the account signs out (Req 9.8, WD-95). Returns `undefined` while the
+   * source does not know the account. `sourceId` then says how drafts are kept, as for a source without this method.
+   */
+  draftScope?(): DraftScope | undefined;
   importFile?(text: string, name: string): Promise<OpenModel>;
   capabilities(): Promise<SourceCapabilities>;
   /** Lists the models that this source can open itself. The session starts with the first one, or with the host's. */

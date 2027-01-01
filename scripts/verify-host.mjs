@@ -1883,6 +1883,23 @@ mg:semantic {
     }
   });
 
+  /** Puts the workspace of a hosted session into the test page, and waits until its model is open. */
+  async function mountHostedSession(hostedPage) {
+    const workspace = hostedPage.locator('#first');
+    await workspace.evaluate(element => new Promise((resolve, reject) => {
+      element.addEventListener('la-ready', resolve, { once: true });
+      element.addEventListener('la-error', event => reject(new Error(event.detail.message)), { once: true });
+      element.config = {
+        assetBase: new URL('/dist/', location.href).href,
+        modelAddress: ({ id }) => `/models/${id}`,
+        signOut: () => { location.assign('/host-test/?signed-out'); },
+        source: { kind: 'platform', url: '/platform/api/v1', tenantId: 'team', modelId: 'shop', authentication: 'session',
+          assetManifestUrl: '/platform-assets.json', assetBase: '/dist/' },
+      };
+    }));
+    return workspace;
+  }
+
   /** Opens a hosted session that a test page answers (`serveHostedSession`). The caller closes the page. */
   async function openHostedSession(options = {}) {
     const root = fileURLToPath(new URL('../', import.meta.url));
@@ -1896,18 +1913,7 @@ mg:semantic {
     try {
       const hosted = await serveHostedSession(hostedPage, { root, turtle, ...options });
       await hostedPage.goto(`${origin}/host-test/`);
-      const workspace = hostedPage.locator('#first');
-      await workspace.evaluate(element => new Promise((resolve, reject) => {
-        element.addEventListener('la-ready', resolve, { once: true });
-        element.addEventListener('la-error', event => reject(new Error(event.detail.message)), { once: true });
-        element.config = {
-          assetBase: new URL('/dist/', location.href).href,
-          modelAddress: ({ id }) => `/models/${id}`,
-          source: { kind: 'platform', url: '/platform/api/v1', tenantId: 'team', modelId: 'shop', authentication: 'session',
-            assetManifestUrl: '/platform-assets.json', assetBase: '/dist/' },
-        };
-      }));
-      return { hosted, hostedPage, turtle, workspace };
+      return { hosted, hostedPage, turtle, workspace: await mountHostedSession(hostedPage) };
     } catch (error) {
       await hostedPage.close();
       throw error;
@@ -2002,6 +2008,75 @@ mg:semantic {
       await administration.click();
       assert.deepEqual((await readModelsSection(workspace)).map(({ name }) => name), ['Acme web shop', 'Imported billing']);
       assert.deepEqual(hosted.changes.length, 2);
+    } finally {
+      await hostedPage.close();
+    }
+  });
+
+  await check('keeps the draft of a hosted session until sign-out, and puts it on a newer version (Req 9.8, WD-95)', async () => {
+    const { hosted, hostedPage, workspace } = await openHostedSession({ actorId: `oidc-${'1'.repeat(64)}` });
+    // The browser asks before it leaves a page with a draft.
+    hostedPage.on('dialog', dialog => dialog.accept());
+    const reload = async () => {
+      await hostedPage.goto(`${origin}/host-test/`);
+      await mountHostedSession(hostedPage);
+    };
+    // Read the browser's own database, without the workspace.
+    const stored = () => hostedPage.evaluate(() => new Promise((resolve, reject) => {
+      const opening = indexedDB.open('linked-archi-workspace-drafts', 1);
+      opening.onerror = () => reject(opening.error);
+      opening.onsuccess = () => {
+        const all = opening.result.transaction('drafts').objectStore('drafts').getAll();
+        all.onsuccess = () => {
+          opening.result.close();
+          resolve(all.result.map(draft => ({ base: draft.base.id, statements: draft.added.length + draft.removed.length })));
+        };
+      };
+    }));
+    const kept = workspace.locator('.law-banner').filter({ hasText: 'This browser has a draft of yours from' });
+    const button = name => kept.getByRole('button', { name, exact: true });
+    const changes = workspace.locator('.law-status').getByText(/^Draft · \d+ changes?$/);
+    const modelName = workspace.locator('.law-topbar').getByText('Acme web shop').first();
+    try {
+      await renameOpenModel(workspace, 'Acme web shop');
+      await changes.waitFor();
+      hosted.publish('second', '"Card payment"', '"Card payments"');
+      await reload();
+
+      // The draft is offered on the newer version, and is not put into the model until the button is pressed.
+      await kept.waitFor();
+      assert.match(await kept.innerText(), /A newer version of this branch has been published since then\./);
+      assert.equal(await changes.count(), 0);
+      const [draft] = await stored();
+      assert.equal(draft.base, 'first');
+      assert.ok(draft.statements < 20, 'the browser has the changes of the draft and not the whole model');
+      const downloading = hostedPage.waitForEvent('download');
+      await button('Download change set').click();
+      const download = await downloading;
+      assert.match(download.suggestedFilename(), /^draft-\d{4}-\d\d-\d\d\.trig$/);
+      assert.match(await readFile(await download.path(), 'utf8'), /Acme web shop/);
+      await hostedPage.setViewportSize({ width: 380, height: 900 });
+      assert.ok(await kept.evaluate(banner => banner.scrollWidth <= banner.clientWidth && banner.getBoundingClientRect().right <= innerWidth));
+      await hostedPage.setViewportSize({ width: 1280, height: 720 });
+
+      await button('Recover draft').click();
+      await modelName.waitFor();
+      await kept.waitFor({ state: 'detached' });
+      await workspace.getByRole('link', { name: 'Inventory', exact: true }).click();
+      await workspace.getByText('Card payments', { exact: true }).first().waitFor();
+      assert.deepEqual((await stored()).map(({ base }) => base), ['second']);
+
+      // Loaded again on the same version, and left alone: signing out says that it deletes the draft.
+      await reload();
+      await kept.waitFor();
+      assert.doesNotMatch(await kept.innerText(), /newer version/);
+      assert.equal(await button('Download change set').count(), 0);
+      await workspace.locator('.law-topbar').getByRole('button', { name: 'Sign out', exact: true }).click();
+      const question = workspace.getByRole('group', {
+        name: 'You have a draft that is not submitted. Signing out deletes it. Sign out anyway?', exact: true });
+      await question.getByRole('button', { name: 'Sign out', exact: true }).click();
+      await hostedPage.waitForURL(url => url.search === '?signed-out');
+      assert.deepEqual(await stored(), []);
     } finally {
       await hostedPage.close();
     }

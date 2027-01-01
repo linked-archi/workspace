@@ -47,6 +47,7 @@ import type { SparqlResult, ValidationReport, ValidationResult, ValidationSeveri
 import { type PropertyShape, type RdfValue } from '@linked.archi/kernel/property-shapes';
 import { formatInfo, parseModelText, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
 import { snapshotOf } from '@linked.archi/kernel/model-manager/version-history.js';
+import { serializeChangeSet } from '@linked.archi/kernel/model-manager/resource-edits.js';
 import { assetUrl } from '@linked.archi/kernel/metamodel-manager/bundled-assets.js';
 import type { ElementTypeInfo } from '@linked.archi/kernel/metamodel-manager/interfaces.js';
 import { conceptTypeAmong, IRI } from '@linked.archi/kernel/model-manager/vocabulary.js';
@@ -69,6 +70,7 @@ import { elementOrigins, inventoryOrigins, matchingOriginElements, type Inventor
 import { inventoryStatuses as statusOptions, matchingStatusElements, type InventoryStatus } from '../sources/inventory-status';
 import { inventoryTagGroups, matchingTaggedElements, type InventoryTagGroup } from '../sources/inventory-tags';
 import { inventoryTypeCounts, inventoryTypeFacets, inventoryTypeMatcher, type InventoryTypeFacetGroup } from '../sources/inventory-types';
+import { AccountDrafts, canKeepDrafts, type KeptDraft } from './account-drafts';
 import { draftStorageForSource } from './draft-storage';
 import { defaultInventoryView } from './inventory-columns';
 import { copyInventoryViewSettings, DuplicateInventoryViewNameError, savedInventoryViewsForModel, type SavedInventoryView } from './saved-inventory-views';
@@ -251,6 +253,10 @@ export const useSessionStore=defineStore('session',()=>{
   const findingsOnly = ref(false);
   const selectedFindingSeverities = ref<ValidationSeverity[]>([]);
   const recovery=shallowRef<EditableSnapshot>(),validation=shallowRef<ValidationReport>();
+  /** The drafts of the signed-in account that earlier pages left on the open branch, the latest first (WD-95). */
+  const keptDrafts = shallowRef<readonly KeptDraft[]>([]);
+  /** The identifier of the kept draft that conflicts with the open version. Known after a try to recover it. */
+  const conflictingDraft = ref('');
   const validationRun = shallowRef<{ model: EditableModel; revision: number; done: Promise<ValidationReport | undefined> }>();
   const bulkPreviews = new WeakMap<InventoryBulkPreview, {
     model: EditableModel; revision: number; iris: string[]; path: string; value: RdfValue; operation: InventoryBulkOperation;
@@ -648,6 +654,10 @@ export const useSessionStore=defineStore('session',()=>{
   const pending = new Set<OpenModel>();
   const closing = new WeakMap<OpenModel, Promise<void>>();
   let draftStorage: ReturnType<typeof draftStorageForSource> | undefined;
+  // For a source with a signed-in account, the browser keeps the open draft here instead of in `draftStorage` (WD-95).
+  let ownDrafts: AccountDrafts | undefined;
+  const ownDraftId = crypto.randomUUID();
+  let ownDraftFailed = false;
   let savedViewsStorage: ReturnType<typeof savedInventoryViewsForModel> | undefined;
   let key='';let assetPin='';let markStarted:()=>void=()=>undefined;const started=new Promise<void>(r=>markStarted=r);
   function fail(failure:unknown){if(!stopped){error.value=toWorkspaceError(failure,'source-failed');status.value='error';}markStarted();}
@@ -674,6 +684,7 @@ export const useSessionStore=defineStore('session',()=>{
   function persist(){
     const opened = openModel.value;
     const model = opened?.editor;
+    if (opened && model?.writable && ownDrafts) return persistOwn(opened, model, ownDrafts);
     const storage = draftStorage;
     if (!opened || !model?.writable || !key || !storage) return persistence;
     const previousKey = key;
@@ -687,6 +698,22 @@ export const useSessionStore=defineStore('session',()=>{
       if (snapshot || previousKey === nextKey) await storage(nextKey, snapshot);
       if (previousKey !== nextKey) await storage(previousKey, null);
     }).catch(e => { actionError.value = `Draft recovery unavailable: ${String(e)}`; });
+    return persistence;
+  }
+  /** Writes the changes of the open draft for the signed-in account, or deletes them if the draft has none (WD-95). */
+  function persistOwn(opened: OpenModel, model: EditableModel, drafts: AccountDrafts): Promise<void> {
+    // Sign-out has deleted the drafts of the account. An edit, or the end of the page, must not write one again.
+    if (signingOut.value) return persistence;
+    const branch = opened.platform!.branch.id;
+    const { added, removed } = model.changes();
+    const changes = added.length || removed.length
+      ? { base: opened.base, metamodels: [...metamodels.value], assets: assetPin, added, removed } : undefined;
+    persistence = persistence
+      .then(() => changes ? drafts.save(branch, ownDraftId, changes) : drafts.remove(branch, ownDraftId))
+      .then(() => { ownDraftFailed = false; }, e => {
+        ownDraftFailed = true;
+        actionError.value = `Draft recovery unavailable: ${String(e)}`;
+      });
     return persistence;
   }
   function changed(){refresh();void persist();}
@@ -738,7 +765,9 @@ export const useSessionStore=defineStore('session',()=>{
     if (opened === openModel.value) return;
 
     const projection = opened.platform?.visibleGraphRoles !== undefined;
-    const storage = projection ? undefined : draftStorageForSource(owner);
+    const scope = !projection && opened.platform && canKeepDrafts() ? owner.draftScope?.() : undefined;
+    const drafts = scope && new AccountDrafts(scope);
+    const storage = projection || drafts ? undefined : draftStorageForSource(owner);
     pending.add(opened);
     try {
       const [pins, initial, assets, offeredBranches] = await Promise.all([
@@ -749,8 +778,9 @@ export const useSessionStore=defineStore('session',()=>{
       ]);
       if (!isCurrent(request)) return;
       const nextKey = recoveryKey(opened, pins, assets);
-      const savedDraft = storage && opened.editor?.writable && !opened.readOnly
-        ? await storage(nextKey).catch(() => undefined) : undefined;
+      const editable = opened.editor?.writable && !opened.readOnly;
+      const savedDraft = storage && editable ? await storage(nextKey).catch(() => undefined) : undefined;
+      const savedDrafts = drafts && editable ? await drafts.list(opened.platform!.branch.id).catch(() => []) : [];
       if (!isCurrent(request)) return;
       const previous = openModel.value;
       if (previous?.editor?.dirty) {
@@ -786,7 +816,11 @@ export const useSessionStore=defineStore('session',()=>{
       assetPin = assets;
       key = nextKey;
       draftStorage = storage;
+      ownDrafts = drafts;
       recovery.value = savedDraft;
+      // The draft of this page is never offered. It has ended if another model opens in its place.
+      keptDrafts.value = savedDrafts.filter(draft => draft.id !== ownDraftId);
+      conflictingDraft.value = '';
       unsubscribe = opened.editor?.subscribe(changed);
       refresh();
       if (previous) await release(previous);
@@ -834,26 +868,43 @@ export const useSessionStore=defineStore('session',()=>{
    * Signs the person out by calling `hostSignOut`, the host's sign-out function (Req 1.11, WD-86).
    *
    * Waits first until the draft has been saved for recovery. The host's function sends the browser to another
-   * page, and a write that is still in progress then would be lost.
+   * page, and a write that is still in progress then would be lost. The drafts that the browser keeps for a
+   * signed-in account are deleted instead, because other people may use the same browser (WD-95).
    *
    * Returns `true` if the host's function completed. `signingOut` then stays `true`, because the browser is
    * leaving the page. Returns `false` if sign-out was already in progress, or if the host's function threw or
-   * rejected. After such a failure the store shows `failed` as its error message, and sign-out can be tried
-   * again.
+   * rejected. After such a failure the store shows `failed` as its error message, the drafts are kept as before,
+   * and sign-out can be tried again.
    */
   async function signOut(hostSignOut: () => void | Promise<void>, failed: string): Promise<boolean> {
     if (signingOut.value) return false;
     actionError.value = '';
     signingOut.value = true;
+    let putBack: (() => Promise<void>) | undefined;
     try {
       await persistence;
+      // A browser that cannot delete the drafts must not keep the person from signing out.
+      putBack = await accountDrafts()?.clear().catch(() => undefined);
       await hostSignOut();
       return true;
     } catch {
+      await putBack?.().catch(() => undefined);
       signingOut.value = false;
       actionError.value = failed;
+      // The draft may have been edited while signing out, when nothing was written.
+      if (ownDrafts) void persist();
       return false;
     }
+  }
+  /** The drafts that the browser keeps for the account that is signed in to the source, on all its models. */
+  function accountDrafts(): AccountDrafts | undefined {
+    const scope = canKeepDrafts() ? source?.draftScope?.() : undefined;
+    return scope && new AccountDrafts(scope);
+  }
+  /** Counts the drafts that signing out deletes. Returns 0 if the browser keeps none for a signed-in account. */
+  async function countAccountDrafts(): Promise<number> {
+    await persistence;
+    return await accountDrafts()?.count().catch(() => 0) ?? 0;
   }
   async function importFile(file: File) {
     if (stopped || busy.value || status.value !== 'open') return;
@@ -1190,6 +1241,60 @@ export const useSessionStore=defineStore('session',()=>{
     await persistence;
   }
   async function recover(){await act(()=>{if(recovery.value)editor.value!.recover(recovery.value);recovery.value=undefined;});}
+  /**
+   * What the open version means for a kept draft (WD-95):
+   * - `newer`: the draft was made on an earlier version of the branch;
+   * - `otherMetamodels`: the draft was made with other metamodels, for example while it adopted a set, so its
+   *   statements do not belong on this version;
+   * - `otherAssets`: the files of the metamodels have changed since.
+   */
+  function keptDraftFit(draft: KeptDraft) {
+    return {
+      newer: draft.base.id !== openModel.value?.base.id,
+      otherMetamodels: JSON.stringify([...draft.metamodels].sort()) !== JSON.stringify([...metamodels.value].sort()),
+      otherAssets: draft.assets !== assetPin,
+    };
+  }
+  /** Puts a kept draft on the open version. A draft that conflicts with the version stays as it is (WD-95). */
+  async function recoverKept(draft: KeptDraft, alreadyThere: string) {
+    await act(async () => {
+      const model = openModel.value;
+      if (!model?.editor || keptDraftFit(draft).otherMetamodels) return;
+      const base = keptDraftFit(draft).newer ? await snapshotOfVersion(model, draft.base) : undefined;
+      if (stopped || openModel.value !== model) return;
+      const outcome = model.editor.applyDraft(draft, base);
+      if (outcome === 'conflict') {
+        conflictingDraft.value = draft.id;
+        return;
+      }
+      if (outcome === 'unchanged') notice.value = alreadyThere;
+      // The changes are part of this page's draft now. The kept draft goes only after this page's draft has been
+      // written, so that the browser always has one of the two.
+      await persistence;
+      if (!ownDraftFailed) await forgetKept(draft);
+    });
+  }
+  async function discardKept(draft: KeptDraft) { await act(() => forgetKept(draft)); }
+  async function forgetKept(draft: KeptDraft) {
+    const drafts = ownDrafts, branch = openModel.value?.platform?.branch.id;
+    if (!drafts || branch === undefined) return;
+    await drafts.remove(branch, draft.id);
+    keptDrafts.value = keptDrafts.value.filter(item => item.id !== draft.id);
+  }
+  /** Reads an earlier version of the open branch, as the editor has it when it opens. */
+  async function snapshotOfVersion(model: OpenModel, version: VersionRef): Promise<readonly string[]> {
+    const earlier = await source!.open(model.ref, version);
+    try {
+      if (!earlier.editor) throw new Error('The version that the draft was made on cannot be read.');
+      return earlier.editor.snapshot();
+    } finally {
+      await earlier.close();
+    }
+  }
+  function downloadKept(draft: KeptDraft) {
+    download(serializeChangeSet({ added: [...draft.added], removed: [...draft.removed] }, `urn:uuid:${draft.id}`),
+      `draft-${draft.savedAt.slice(0, 10)}.trig`, formatInfo('trig').mediaType);
+  }
   function download(content:string|Blob,name:string,type='text/plain'){const url=URL.createObjectURL(new Blob([content],{type}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function downloadOriginal() {
     const original = editor.value?.originalFile;
@@ -1238,7 +1343,9 @@ export const useSessionStore=defineStore('session',()=>{
       setSavedInventoryViewScope();
       savedReportScope.value = undefined;
       recovery.value = undefined;
+      keptDrafts.value = [];
       draftStorage = undefined;
+      ownDrafts = undefined;
       updateValidation();
       fail(failure);
       if (previous) await release(previous);
@@ -1967,7 +2074,8 @@ export const useSessionStore=defineStore('session',()=>{
       const result = await model.submit({ id, model: model.ref, base: model.base, origin: 'workspace',
         intent: 'propose', trig, sha256: await digest(trig), ...(message?.trim() ? { message: message.trim() } : {}) });
       if (stopped || openModel.value !== model) return;
-      if (result.status === 'conflict') throw new Error(`The branch is now at ${result.newer.id}. The draft is still open.`);
+      if (result.status === 'conflict') throw new Error(`The branch is now at ${result.newer.id}. The draft is still open.`
+        + (ownDrafts ? ' Load the page again to put it on the newer version.' : ''));
       if (result.status !== 'proposed') throw new Error(result.status === 'refused' ? result.reason : 'Proposal submission failed.');
       submittedChange.value = { changeSet: id, reviewId: result.reviewId };
       inspectedPlatformReview.value = undefined;
@@ -2392,5 +2500,7 @@ export const useSessionStore=defineStore('session',()=>{
     canManageServicePrincipals,servicePrincipalDirectory,servicePrincipalStatus,servicePrincipalError,loadServicePrincipals,
     changeServicePrincipals,git,gitStatus,gitStatusState,gitError,atCleanHead,canCreateBranch,createBranch,refreshGitStatus,deliverGit,submitGitChanges,switchBranch,refreshVersion,submitHosted,loadPlatformReview,publishHosted,previewPlatformMerge,
     canResolveHostedMerge,platformResolutionOptions,resolveHostedMerge,
-    start,stop,fail,whenStarted:()=>started,act,unsavedWork,signingOut,signOut,importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
+    start,stop,fail,whenStarted:()=>started,act,unsavedWork,signingOut,signOut,countAccountDrafts,
+    keptDrafts, conflictingDraft, keptDraftFit, recoverKept, discardKept, downloadKept,
+    importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
 });
