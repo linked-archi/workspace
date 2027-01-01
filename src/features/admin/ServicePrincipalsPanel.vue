@@ -11,6 +11,7 @@ import {
 } from '../../sources/workspace-service-principals';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
+import { useFormats } from '../../app/formats';
 import { useFormFocus } from './form-focus';
 
 const NEW = 'new';
@@ -24,7 +25,8 @@ const keyHelp = useId();
 const formTitle = useId();
 
 const session = useSessionStore();
-const { config, t } = useWorkspace();
+const { t } = useWorkspace();
+const formats = useFormats();
 const { opened, fallback, enter, leave } = useFormFocus();
 const directory = computed(() => session.servicePrincipalDirectory);
 const editing = ref<string>();
@@ -112,7 +114,7 @@ function closeKey() {
 }
 
 function time(value: string): string {
-  return new Date(value).toLocaleString(config.locale);
+  return new Date(value).toLocaleString(formats.value);
 }
 
 function keysInForce(principal: ServicePrincipal): number {

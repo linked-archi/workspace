@@ -4,6 +4,7 @@ import { toWorkspaceError, WorkspaceError } from '../errors';
 import type { ModelSource, ModelSummary, ModelRef, OpenModel, SourceCapabilities, ElementRow, HistoryEntry, InventoryPropertyFilter, InventoryRelationFilter, PlatformBranch, PlatformFinding, PlatformGitStatus, PlatformGraphRole, PlatformResolutionChoice, PlatformReview, PlatformReviewInspection, PlatformReviewSummary, ReviewPolicy, VersionRef, WorkspaceModels } from '../sources/model-source';
 import { isPlatformAccessLost } from '../sources/platform-source';
 import { isMemberListStale, type MemberDirectory, type WorkspaceMembers } from '../sources/workspace-members';
+import { accountRefusal, type Account, type AccountChange, type AccountOutcome } from '../sources/account';
 import {
   isServicePrincipalListStale, type ServicePrincipalDirectory, type WorkspaceServicePrincipals,
 } from '../sources/workspace-service-principals';
@@ -136,6 +137,15 @@ export const useSessionStore=defineStore('session',()=>{
   const modelChoicesStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const modelChoicesError = ref('');
   let modelChoicesRequest = 0;
+  // The signed-in account's own name and settings, where the source keeps them (Req 4.7, WD-96). They belong to the
+  // source and not to the open model, as the list of models does. `none`: the source keeps none for this account.
+  const account = shallowRef<Account>();
+  const accountStatus = ref<'none' | 'loading' | 'ready' | 'error'>('none');
+  const accountBusy = ref(false);
+  let accountRequest = 0;
+  // Whether the source keeps settings for this account. It is known once the source has answered, and stays while the
+  // settings are read again, so the account's button does not come and go in the top bar.
+  const offersAccount = ref(false);
   // The hosted workspace's members (Req 14.4). The list is the platform's; nothing of it is kept between sessions.
   const memberDirectory = shallowRef<MemberDirectory>();
   const memberStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
@@ -837,7 +847,9 @@ export const useSessionStore=defineStore('session',()=>{
     offersModelChoices.value = given.modelChoices !== undefined;
     status.value = 'opening';
     try {
-      const offered = await given.capabilities();
+      // The account's settings are read before the model opens, because they say how the screens write dates
+      // (Req 4.7). The read does not reject, so a source that cannot answer it still opens its model.
+      const [offered] = await Promise.all([given.capabilities(), loadAccount(true)]);
       if (!isCurrent(request)) return;
       const version = wanted.version ? { id: wanted.version } : undefined;
       let available: readonly ModelSummary[];
@@ -1526,6 +1538,69 @@ export const useSessionStore=defineStore('session',()=>{
       if (!current()) return;
       modelChoicesError.value = failure instanceof Error ? failure.message : String(failure);
       modelChoicesStatus.value = 'error';
+    }
+  }
+  /**
+   * Reads the account's own name and settings from the source (Req 4.7). With `fresh`, what an earlier source answered
+   * goes first. A source that keeps none for this account says so, and the workspace then offers no settings. Does not
+   * reject.
+   */
+  async function loadAccount(fresh = false): Promise<void> {
+    const owner = source;
+    const own = owner?.account;
+    const request = ++accountRequest;
+    if (fresh) {
+      account.value = undefined;
+      offersAccount.value = false;
+    }
+    if (stopped || !own) {
+      accountStatus.value = 'none';
+      offersAccount.value = false;
+      return;
+    }
+    const current = () => !stopped && owner === source && request === accountRequest;
+    accountStatus.value = 'loading';
+    try {
+      const read = await own.read();
+      if (!current()) return;
+      account.value = read;
+      accountStatus.value = 'ready';
+      offersAccount.value = true;
+    } catch (failure) {
+      if (!current()) return;
+      const none = accountRefusal(failure) === 'none';
+      if (none) account.value = undefined;
+      accountStatus.value = none ? 'none' : 'error';
+      // After any other failure the source may still keep settings, and Settings offers to read them again.
+      offersAccount.value = !none;
+    }
+  }
+  /**
+   * Changes the account's name or settings against the revision on the screen, and says how the source answered
+   * (Req 4.7). If the account was changed on another page since it was read, nothing is changed here. The account is
+   * read again instead, so that the person sees what is there before saving over it.
+   */
+  async function changeAccount(change: AccountChange): Promise<AccountOutcome> {
+    const owner = source;
+    const own = owner?.account;
+    const shown = account.value;
+    if (stopped || !own || !shown || accountBusy.value || accountStatus.value !== 'ready') return 'failed';
+    const current = () => !stopped && owner === source;
+    accountBusy.value = true;
+    try {
+      const changed = await own.change(shown.revision, change);
+      if (current()) {
+        accountRequest++;
+        account.value = changed;
+        accountStatus.value = 'ready';
+      }
+      return 'done';
+    } catch (failure) {
+      const refusal = accountRefusal(failure);
+      if ((refusal === 'changed' || refusal === 'none') && current()) await loadAccount();
+      return refusal ?? 'failed';
+    } finally {
+      accountBusy.value = false;
     }
   }
   async function loadMembers() {
@@ -2457,6 +2532,7 @@ export const useSessionStore=defineStore('session',()=>{
     stopped = true;
     clearReviewList();
     clearModelChoices();
+    accountRequest++;
     inspectedPlatformReview.value = undefined;
     stagedEdit.value = undefined;
     markStarted();
@@ -2493,6 +2569,7 @@ export const useSessionStore=defineStore('session',()=>{
     hosted,scoped,visibleGraphRoles,hasGraphRole,canPublishHosted,branches,activeBranchId,platformReview,platformReviewDiff,listedReview,finishedReview,reviewStateKnown,reviewsOnBranch,reviewListStatus,reviewListError,refreshPlatformReviews,reviewSettings,canManageReviewPolicy,canSaveDirect,setReviewPolicy,submittedChange,
     workspaceName,loadWorkspaceName,
     offersModelChoices,modelChoices,modelChoicesStatus,modelChoicesError,loadModelChoices,
+    offersAccount,account,accountStatus,accountBusy,loadAccount,changeAccount,
     canManageMembers,memberDirectory,memberStatus,memberError,loadMembers,changeMembers,
     listsWorkspaceModels,workspaceModels,workspaceModelStatus,workspaceModelError,loadWorkspaceModels,
     newModelLanguages,newModelNamespace,prepareNewModel,addingModel,addWorkspaceModel,

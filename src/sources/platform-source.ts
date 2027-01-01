@@ -15,6 +15,7 @@ import {
 } from './metamodel-sets';
 import { makePlatformAssetSource, readPinnedDocuments, type PinnedBundleReader } from './platform-assets';
 import { readGitStatus } from './platform-git';
+import { AUTHOR_NAME_LENGTH, PERSON_NAME_LENGTH, isShownName, readAccount, type OwnAccount } from './account';
 import { readVersionHistory } from './version-history';
 import {
   readWorkspaceModel, readWorkspaceModelList, readWorkspaceModels, readWorkspaceNames, type WorkspaceModelRegister,
@@ -39,9 +40,8 @@ const CSRF_HEADER = /^x-[a-z0-9-]+$/i;
 const INVALID_CSRF_TOKEN = /[^\x21-\x7e]/;
 // The id of an account's or a program's changes: `oidc-` or `svc-` and a digest (PD-23).
 const ACTOR_ID = /^(oidc|svc)-[a-f0-9]{64}$/;
-// The longest address, and the longest name of a service principal, that the platform accepts.
+// The longest address that the platform accepts.
 const MAX_EMAIL = 254;
-const MAX_AUTHOR_NAME = 120;
 const MAX_WORKSPACE_NAME = 120;
 const SESSION_CHANGED = 'The platform sign-in changed. Reopen the workspace for the current account.';
 const SCOPED_READ_ONLY = 'This graph scope is read-only in Workspace.';
@@ -68,6 +68,8 @@ interface PlatformSession {
   readonly actorId?: string;
   /** The address that the identity provider verified for the account. Absent when it verified none. */
   readonly email?: string;
+  /** The name that other members see for the account (PD-31). Absent when the account has none, and on an earlier platform. */
+  readonly name?: string;
   readonly csrfHeader: string;
   readonly csrfToken: string;
 }
@@ -207,6 +209,11 @@ export class PlatformModelSource implements ModelSource {
    * setting limits what the account does with a model, so the list is offered with it too.
    */
   readonly modelChoices?: () => Promise<readonly WorkspaceModels[]>;
+  /**
+   * Present with the platform's own sign-in, which says whose name and settings these are (Req 4.7, PD-31). They are
+   * the account's own and not the model's, so a host's `access` setting does not take them away.
+   */
+  readonly account?: OwnAccount;
   private readonly modelUrl: string;
   private readonly tenantUrl: string;
   private policyAdvertised = false;
@@ -226,7 +233,7 @@ export class PlatformModelSource implements ModelSource {
   private sessionIdentity?: string;
   private sessionChanged = false;
   /** The signed-in account, from the session's latest answer. */
-  private account?: SourceIdentity;
+  private identity?: SourceIdentity;
 
   constructor(private readonly config: PlatformSourceConfig,
     private readonly token: () => Promise<string | null>, private readonly locale?: string) {
@@ -243,6 +250,7 @@ export class PlatformModelSource implements ModelSource {
       this.sessionUrl = new URL('session', apiBase).href;
       this.invitationBase = invitationLinkBase(apiBase);
       this.modelChoices = () => this.readModelChoices();
+      this.account = this.ownAccount();
     } else if (config.authentication === 'bearer' || config.authentication === undefined) {
       this.sourceId = config.sourceId && JSON.stringify([this.modelUrl, config.sourceId]);
     } else {
@@ -255,7 +263,7 @@ export class PlatformModelSource implements ModelSource {
    * here, and names its drafts by `sourceId`.
    */
   draftScope(): DraftScope | undefined {
-    const account = this.sessionUrl && this.account?.actorId;
+    const account = this.sessionUrl && this.identity?.actorId;
     return account ? { service: this.tenantUrl, account, model: this.modelUrl } : undefined;
   }
 
@@ -320,7 +328,7 @@ export class PlatformModelSource implements ModelSource {
       ...(this.reportAccess ? { sharedReports: this.reportAccess } : {}),
       ...(this.setAccess ? { metamodelSets: this.setAccess } : {}), history, comments: false, todos: false, resources: false,
       serverQuery: false, live: false,
-      ...(this.sessionUrl && this.account ? { identity: this.account } : {}),
+      ...(this.sessionUrl && this.identity ? { identity: this.identity } : {}),
     };
   }
 
@@ -337,7 +345,8 @@ export class PlatformModelSource implements ModelSource {
         typeof session.csrfHeader !== 'string' || !CSRF_HEADER.test(session.csrfHeader) || session.csrfHeader.trim() !== session.csrfHeader ||
         typeof session.csrfToken !== 'string' || !session.csrfToken || session.csrfToken.length > 4096 || INVALID_CSRF_TOKEN.test(session.csrfToken) ||
         (session.actorId !== undefined && (typeof session.actorId !== 'string' || !ACTOR_ID.test(session.actorId))) ||
-        (session.email !== undefined && !shownText(session.email, MAX_EMAIL)))
+        (session.email !== undefined && !shownText(session.email, MAX_EMAIL)) ||
+        (session.name !== undefined && !isShownName(session.name, PERSON_NAME_LENGTH)))
       throw new Error('The platform returned invalid sign-in metadata.');
     const identity = JSON.stringify([session.issuer, session.subject]);
     if (this.sessionChanged || (this.sessionIdentity !== undefined && this.sessionIdentity !== identity)) {
@@ -345,8 +354,13 @@ export class PlatformModelSource implements ModelSource {
       throw new PlatformScopeError(SESSION_CHANGED);
     }
     this.sessionIdentity = identity;
-    // Review and Home find the account's own reviews by its id, and the top bar shows its address (Req 5.2).
-    this.account = session.actorId ? { actorId: session.actorId, ...(session.email ? { name: session.email } : {}) } : undefined;
+    // Review and Home find the account's own reviews by its id, and the top bar shows its name and its address
+    // (Req 4.7, 5.2). The address is apart from the name, because Home finds the account's subscriptions by it (WD-89).
+    this.identity = session.actorId ? {
+      actorId: session.actorId,
+      ...(session.name ? { name: session.name } : {}),
+      ...(session.email ? { address: session.email } : {}),
+    } : undefined;
     return session;
   }
 
@@ -399,6 +413,22 @@ export class PlatformModelSource implements ModelSource {
         .map(model => model.id === this.config.modelId ? { ...model, current: true } : model),
     })));
     return lists.filter(workspace => workspace.models.length > 0);
+  }
+
+  /**
+   * The signed-in account's own name and settings in the tenant (Req 4.7, PD-31). The platform answers for the account
+   * of the session, so a request names no account.
+   */
+  private ownAccount(): OwnAccount {
+    const url = `${this.tenantUrl}/account`;
+    return {
+      read: async () => readAccount(await (await this.authenticatedRequest(url, 'GET')).json()),
+      // Async, so that a refused argument rejects like a refused request.
+      change: async (revision, change) => {
+        if (!SHA.test(revision)) throw new Error('Invalid revision of the account settings.');
+        return readAccount(await (await this.authenticatedRequest(url, 'PATCH', change, undefined, revision)).json());
+      },
+    };
   }
 
   /** Reads the name of the workspace that the latest editing access names (Req 14.9). */
@@ -656,7 +686,7 @@ export class PlatformModelSource implements ModelSource {
         !ID.test(review.id) || review.branchId !== branchId || typeof review.targetVersion !== 'string' ||
         !ID.test(review.targetVersion) || !REVIEW_STATES.includes(review.state) || typeof review.origin !== 'string' ||
         typeof review.authorId !== 'string' || (review.message !== undefined && typeof review.message !== 'string') ||
-        (review.authorName !== undefined && !shownText(review.authorName, MAX_AUTHOR_NAME)) ||
+        (review.authorName !== undefined && !isShownName(review.authorName, AUTHOR_NAME_LENGTH)) ||
         (review.createdAt !== undefined && (typeof review.createdAt !== 'string' || !Number.isFinite(Date.parse(review.createdAt))))))
       throw new Error('The platform returned an invalid list of reviews for this branch.');
     return list.reviews;
@@ -983,7 +1013,7 @@ export class PlatformModelSource implements ModelSource {
     if (review.id !== id || review.modelId !== opened.modelId ||
         !['ready', 'blocked', 'conflicted'].includes(review.state))
       throw new Error('The review does not belong to this model.');
-    if (review.authorName !== undefined && !shownText(review.authorName, MAX_AUTHOR_NAME))
+    if (review.authorName !== undefined && !isShownName(review.authorName, AUTHOR_NAME_LENGTH))
       throw new Error('The platform returned an invalid author name for this review.');
     if (review.assetBundle !== undefined && (!review.assetBundle || !SHA.test(review.assetBundle.id) ||
         !SHA.test(review.assetBundle.sha256)))

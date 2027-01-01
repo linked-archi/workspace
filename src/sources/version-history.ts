@@ -1,3 +1,4 @@
+import { AUTHOR_NAME_LENGTH, isShownName } from './account';
 import type { HistoryChange, HistoryEntry, HistoryPage } from './model-source';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -5,11 +6,9 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const ACTOR_ID = /^(oidc|svc)-[a-f0-9]{64}$/;
 const KINDS: readonly HistoryChange['kind'][] = ['model', 'element', 'relationship', 'view', 'folder', 'other'];
 const STATUSES: readonly HistoryChange['status'][] = ['added', 'changed', 'removed'];
-// The most versions on one page of History, the longest origin word and the longest name of a service principal
-// that the platform sends.
+// The most versions on one page of History and the longest origin word that the platform sends.
 const MAX_PAGE = 100;
 const MAX_ORIGIN = 64;
-const MAX_AUTHOR_NAME = 120;
 const INVALID = 'The platform returned an invalid list of versions for this element.';
 
 const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value);
@@ -43,7 +42,7 @@ function readEntry(value: unknown, element: string): HistoryEntry {
       !entry.parents.every(isId) || new Set(entry.parents).size !== entry.parents.length ||
       !optional(entry.publishedAt, isTime) || !optional(entry.publishedBy, id => typeof id === 'string' && ACTOR_ID.test(id)) ||
       !optional(entry.origin, origin => isText(origin, MAX_ORIGIN)) || !optional(entry.authorId, isId) ||
-      !optional(entry.authorName, name => isText(name, MAX_AUTHOR_NAME)) ||
+      !optional(entry.authorName, name => isShownName(name, AUTHOR_NAME_LENGTH)) ||
       !optional(entry.message, message => typeof message === 'string') || !optional(entry.createdAt, isTime) ||
       !optional(entry.review, isId) || !optional(entry.recorded, recorded => recorded === false) ||
       !optional(entry.changes, Array.isArray) || (entry.changes !== undefined && entry.recorded !== undefined))

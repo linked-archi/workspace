@@ -31,7 +31,7 @@ const DATE = new Date(PUBLISHED_AT).toLocaleString('en');
 
 describe("the words of an element's History (Req 7.7, WD-88)", () => {
   const context = (changes: Partial<HistoryContext> = {}): HistoryContext => ({
-    t, locale: 'en', identity: { actorId: ME }, showContactDetails: false,
+    t, formats: 'en', identity: { actorId: ME }, showContactDetails: false,
     fieldLabel: path => ({ [LABEL]: 'Name', [DEFINITION]: 'Definition', [EMAIL]: 'E-mail' })[path] ?? path,
     isContactProperty: path => path === EMAIL,
     conceptLabel: iri => ({ [SHOP + 'hosting']: 'Hosting', [SHOP + 'card-payment']: 'Card payment' })[iri] ?? iri,
@@ -47,9 +47,17 @@ describe("the words of an element's History (Req 7.7, WD-88)", () => {
     // Without a message, the title names the origin. A program is named by its service principal's name.
     expect(historyItem(entry({ publishedAt: PUBLISHED_AT, origin: 'la-gram', authorId: PROGRAM, authorName: 'Nightly import' }),
       PAYMENTS, context())).toMatchObject({ title: 'la-gram changes', line: `${DATE} · Nightly import (program)` });
-    // Another person is named, by id, only when the host shows contact details.
-    expect(historyItem(entry({ origin: 'merge', authorId: OTHER }), PAYMENTS, context())).toMatchObject({ title: 'Merge changes', line: '' });
-    expect(historyItem(entry({ origin: 'merge', authorId: OTHER }), PAYMENTS, context({ showContactDetails: true })).line).toBe(OTHER);
+    // Another person is named by name, and without a name as Member with the end of the id.
+    expect(historyItem(entry({ origin: 'merge', authorId: OTHER, authorName: 'Robin Example' }), PAYMENTS, context()))
+      .toMatchObject({ title: 'Merge changes', line: 'Robin Example' });
+    expect(historyItem(entry({ origin: 'merge', authorId: OTHER }), PAYMENTS, context()).line).toBe('Member cccc');
+    expect(historyItem(entry({ origin: 'merge', authorId: OTHER }), PAYMENTS, context({ showContactDetails: true })).line).toBe('Member cccc');
+    // The date is written in the format that the screen gives, and in the browser's own when it gives none.
+    expect(historyItem(entry({ publishedAt: PUBLISHED_AT }), PAYMENTS, context({ formats: 'de-DE' })).line)
+      .toBe(new Date(PUBLISHED_AT).toLocaleString('de-DE'));
+    expect(new Date(PUBLISHED_AT).toLocaleString('de-DE')).not.toBe(DATE);
+    expect(historyItem(entry({ publishedAt: PUBLISHED_AT }), PAYMENTS, context({ formats: undefined })).line)
+      .toBe(new Date(PUBLISHED_AT).toLocaleString());
     expect(historyItem(entry({ message: 'Imported by hand' }), PAYMENTS, context()).title).toBe('Imported by hand');
     expect(historyItem(entry(), PAYMENTS, context()).title).toBe('Published changes');
   });
@@ -83,9 +91,13 @@ describe("the words of an element's History (Req 7.7, WD-88)", () => {
   it('says who published a version when that was not its author', () => {
     expect(historyItem(entry({ authorId: ME, publishedBy: ME }), PAYMENTS, context()).publisher).toBeUndefined();
     expect(historyItem(entry({ authorId: OTHER, publishedBy: ME }), PAYMENTS, context()).publisher).toBe('Published by you');
-    expect(historyItem(entry({ authorId: ME, publishedBy: OTHER }), PAYMENTS, context()).publisher).toBe('Published by another member');
-    expect(historyItem(entry({ authorId: ME, publishedBy: OTHER }), PAYMENTS, context({ showContactDetails: true })).publisher)
-      .toBe(`Published by ${OTHER}`);
+    // The source gives who published a version by id alone.
+    expect(historyItem(entry({ authorId: ME, publishedBy: OTHER }), PAYMENTS, context()).publisher).toBe('Published by Member cccc');
+    // An id of another form, as a host's own source can give it, is shown only with contact details.
+    expect(historyItem(entry({ authorId: ME, publishedBy: 'robin@example.test' }), PAYMENTS, context()).publisher)
+      .toBe('Published by another member');
+    expect(historyItem(entry({ authorId: ME, publishedBy: 'robin@example.test' }), PAYMENTS, context({ showContactDetails: true })).publisher)
+      .toBe('Published by robin@example.test');
   });
 
   it("shows the element as added in the model's first version, and a version that did not record its changes", () => {
@@ -190,7 +202,7 @@ describe("the fact sheet's History tab (Req 7.7, WD-88)", { timeout: 10_000 }, (
     expect(tab.history).toHaveBeenCalledWith(PAYMENTS, undefined);
     expect(tab.text(tab.panel()?.querySelector('h2'))).toBe('History');
     expect(tab.entries()).toEqual([
-      { title: 'Rename Payments', lines: [`${DATE} · You · Workspace`, 'Published by another member'],
+      { title: 'Rename Payments', lines: [`${DATE} · You · Workspace`, 'Published by Member cccc'],
         changes: ['Changed: Name'], link: undefined },
       { title: 'la-gram changes', lines: ['Nightly import (program)'], changes: ['Relationship added: Serving from Hosting'],
         link: undefined },

@@ -55,7 +55,7 @@ The element's `config` property (`WorkspaceConfig`):
 | `routing` | `{ mode: 'history', base: '/ea/' }`, `{ mode: 'hash' }`, `{ mode: 'memory', initial: '/inventory' }` | **memory** |
 | `metamodels` | bundled identifiers or IRIs | the source's |
 | `assetBase` | URL of the folder holding the WebAssembly file, bundled metamodels, `la-gram-session/` and `metamodel-studio/` (W02, W06, W08) | the folder `la-workspace.js` is served from |
-| `locale` | a language tag | the page's `lang`, else `en` |
+| `locale` | a language tag: the language of the workspace's words and, where the account has no settings of its own, the format of dates and numbers, see [below](#the-account-and-its-settings) | the page's `lang`, else `en` |
 | `features` | `{ reports, diagrams, admin, import, export }`, each `true` or `false` | all `true` |
 | `privacy` | `{ showContactDetails: boolean }` | `false` |
 | `branding` | `{ name?, product?, mark? }`: the name, product name and mark the top bar shows, see [below](#name-and-mark) | Linked.Archi Workspace |
@@ -197,13 +197,14 @@ On a hosted Platform source, **Review** lists the proposals and publication hist
 signed-in account on its selected branch. A submission can have a title. The curator selects the
 proposal to inspect its target and candidate. **Refresh reviews** reloads the branch list.
 Each proposal names its origin and its author. The signed-in account's own proposals are shown as **You**,
-and a program's by the name of its service principal. Another member is named, by id, only when
-`privacy.showContactDetails` is `true`. **Home** lists the selected branch's proposals in three groups of up
+and a program's by the name of its service principal. Another member is shown by name. A member without a name is
+shown as **Member** with the last four characters of the account's id, and never by address. **Home** lists the selected branch's proposals in three groups of up
 to five: *Waiting for review*, shown to an account that may publish, *Your proposals*, with their state, and
 *Published recently*. It also shows the draft, and each entry opens its review in Review. The workspace
-learns the account from the platform's session: `actorId` finds the account's own proposals, and the top bar
-shows `email`, the address that the identity provider verified. With a platform that sends no `actorId`, no
-proposal is shown as the account's own and the top bar shows no account.
+learns the account from the platform's session: `actorId` finds the account's own proposals, `name` is the
+account's name and `email` is the address that the identity provider verified. The top bar shows them as
+[The account and its settings](#the-account-and-its-settings) describes. With a platform that sends no `actorId`,
+no proposal is shown as the account's own and the top bar shows no account.
 
 Home also lists, under **Your subscriptions**, the fact sheets that the account subscribes to, each with its type
 and the subscription's types and roles. The account is the subscriber with the verified `email`: a subscriber whose
@@ -219,7 +220,8 @@ selected branch that changed the element or a relationship with an end at it, ne
 version was published and, from the review it was published from, its title, its origin and its author, named as
 Review names them. It names the fields that changed as the element's form does, and a relationship by its type and
 the element at its other end. A contact field is named only when `privacy.showContactDetails` is `true`.
-*Published by …* says who published a version when that was not its author, and **Open review** opens the review
+*Published by …* says who published a version when that was not its author. The platform gives the publisher's id
+without a name, so a member is shown there as **Member** with four characters. **Open review** opens the review
 in Review when the account may open it and the branch lists it. **Show older changes** reads the next page. The
 platform leaves out what the account may not read. A version that does not record what it changed is not listed,
 and History says when it passed one. History is offered also where the host sets an `access` limit, and not with
@@ -274,8 +276,8 @@ the draft has been published. It replaces the name that is shown; the model's na
 A workspace administrator also manages **Administration → Members and access**: the accounts in the
 workspace, their roles, and each one's access to each model: none, read, or read and change. In a workspace with
 more than one model, one choice gives access to all the models that it has at that time, as the role allows. Each member is shown
-by the e-mail address its identity provider verified at its last sign-in, with that time, once the platform has
-recorded them. An account is invited by e-mail address, or added by the subject its identity provider issues.
+by name, where the account has one, and by the e-mail address its identity provider verified at its last sign-in, with
+that time, once the platform has recorded them. An account is invited by e-mail address, or added by the subject its identity provider issues.
 An invitation's link is shown once, to copy and send: the platform keeps a digest of it, and the invitee
 accepts it on the platform after signing in with that address. The link is formed from the source's `url`,
 which ends in `/api/v1/`: the page is `invitations/<token>` beside `api/`. Pending invitations are listed
@@ -346,7 +348,7 @@ branch with no draft.
 
 When the platform's editing access reports `reportDefinitions`, and the host sets no `access` limit,
 **Reports** shows the model's **Shared reports**: the report definitions its members share, which every member
-who reads the whole model can open. With `reportDefinitions.add` the account shares one of its saved
+who reads the whole model can open. Each says who shared it, named as Review names an author. With `reportDefinitions.add` the account shares one of its saved
 definitions with **Share report** and removes what it shared; with `manage` it removes any. A shared definition
 opens like a saved one: with the metamodel assets it was made with, on the version that is open. The list is
 the platform's; the workspace keeps nothing of it and reads the account's access with it each time. A
@@ -489,6 +491,37 @@ workspace.config = {
   a person who has signed out. The host answers that request as it answers a browser that is not signed in.
 - **Without `signOut`** there is no button. A value that is not a function stops the workspace with
   `config-invalid`.
+
+## The account and its settings
+
+With a hosted sign-in, the top bar shows a round mark with the initials of the account's name. On a platform that
+keeps settings for the account, the mark is a button. It opens a panel with the name, the address that the identity
+provider verified, and a link to **Settings**. **Sign out** stays a button of its own beside the mark. The panel is
+the account's own, so it shows the address whatever `privacy.showContactDetails` says.
+
+**Settings** has a form for each setting, and each form saves its own setting:
+
+| Setting | What it does |
+|---|---|
+| **Your name** | The name that the other members see beside the account's reviews, versions and shared reports. An empty field takes the name from the sign-in. A name has 1 to 80 characters on one line, with a letter or a digit and without `@`. |
+| **Model that opens first** | The model that the host's page opens for the account when the address names none. The form is shown only when your page gives [`modelAddress`](#the-list-of-models) and the source lists the models. |
+| **Dates and numbers** | How dates, times and counts are written: as in the browser, or as in one of the listed languages and regions. The language of the words does not change. |
+
+- **Where the settings are kept.** The platform keeps them for the account, so they are the same in every browser.
+  The workspace stores nothing of them.
+- **The model that opens first** is the host's to apply. The workspace saves the choice. A page of your own that
+  mounts the workspace reads it from the platform's `GET …/tenants/{tenantId}/account`, as `settings.firstModel`,
+  when the page's address names no model. The Linked.Archi Platform's own page opens that model by itself.
+- **Dates and numbers.** With an account that has settings, dates and times are written in the chosen format, and
+  as the browser writes them when the account chose none. So are the counts on Home and in Inventory. Without
+  such an account, as with a local file, they follow `locale`. The words follow `locale` in both cases.
+- **Two pages at once.** A save names the settings as the page last read them. If another page changed them since
+  then, nothing is saved: Settings says so and shows the settings as they are now.
+- **An earlier platform**, or a source without settings, gets the mark without the button and has no Settings.
+  With bearer credentials there is no mark and no Settings.
+
+A source of your own offers the same through `account`, as [Writing a model source](#writing-a-model-source)
+describes.
 
 ## The list of models
 
@@ -673,10 +706,22 @@ workspace offers:
   the account can open, when the host also gives [`modelAddress`](#the-list-of-models). The function answers the
   workspaces with their models (`WorkspaceModels`). Each model has an `id`, a `label` when the source knows its
   name, and `current: true` when it is the one that this source opens;
-- with an `identity` (`SourceIdentity`), the workspace knows the signed-in account. The top bar shows its `name`,
-  and its `actorId` finds the account's own reviews. Home lists the fact sheets that the account subscribes to:
-  those of the resource `iri` when the source gives one, and otherwise those of the subscriber with the e-mail
-  address in `name`.
+- with an `identity` (`SourceIdentity`), the workspace knows the signed-in account. The top bar shows the
+  initials of its `name`, or of its `address` when it has no name, and its `actorId` finds the account's own
+  reviews. Home lists the fact sheets that the account subscribes to: those of the resource `iri` when the source
+  gives one, and otherwise those of the subscriber with the e-mail address in `address`. A source that gives the
+  address as `name` and no `address`, as sources did before `address` was added, works as before;
+- with an `account` (`OwnAccount`, `src/sources/account.ts`) on the source, the mark in the top bar opens
+  [the account's panel and Settings](#the-account-and-its-settings). `read()` answers the account's `name`, the
+  name it chose (`chosenName`), the name from its sign-in (`providerName`), its `settings` and a `revision`.
+  `change(revision, change)` saves a change that was prepared against that revision and answers the account as it
+  is afterwards. In a change, a value sets the name or a setting, `null` takes it back to its default, and what is
+  left out stays as it is. An error with a `status` of 400 says that the source refuses the value, 412 that the
+  account has changed since the revision, and 404 or 403 that the source keeps no settings for this account;
+- a review, a version in History and a shared report definition can carry an `authorName`, and a member of the
+  workspace a `name`. The workspace shows another member by that name. Without one it shows **Member** and the
+  last four characters of an id of the form `oidc-` and 64 hexadecimal digits. Another id, and a person's name
+  with an `@` in it, are shown only when `privacy.showContactDetails` is `true`, because they may hold an address.
 
 Return catalogue metadata from `listModels()` and a fresh session from each successful `open()` or optional
 `importFile()`. The workspace calls `close()` when it replaces or disconnects the session, including sessions

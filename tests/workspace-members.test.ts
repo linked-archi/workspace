@@ -86,14 +86,17 @@ describe('workspace members (Req 14.4)', () => {
       .toEqual({ open: true, diagram: false, submit: false, publish: false });
   });
 
-  it('reads the addresses and sign-in times of members, and pending invitations (Req 14.4)', () => {
-    const member = { ...directory().members[0]!, email: 'curator@example.test', lastSignInAt: '2026-12-10T09:00:00Z' };
+  it('reads the names, addresses and sign-in times of members, and pending invitations (Req 14.4)', () => {
+    const member = { ...directory().members[0]!, name: 'Robin Example', email: 'curator@example.test', lastSignInAt: '2026-12-10T09:00:00Z' };
     const invitation = { id: '0f8fad5b-d9cb-469f-a165-70867728950e', email: 'new@example.test', role: 'viewer' as const,
       grants: [{ modelId: 'legacy', readRoles: all, writeRoles: [] }], createdAt: '2026-12-10T10:00:00Z', expiresAt: '2026-12-17T10:00:00Z' };
     const listed = { ...directory(), members: [member], invitations: [invitation] };
     expect(readMemberDirectory(listed)).toEqual(listed);
     for (const invalid of [
       { ...listed, members: [{ ...member, email: 'curator' }] },
+      { ...listed, members: [{ ...member, name: ' ' }] },
+      { ...listed, members: [{ ...member, name: 'a'.repeat(81) }] },
+      { ...listed, members: [{ ...member, name: 'Robin\nExample' }] },
       { ...listed, invitations: [{ ...invitation, role: 'owner' }] },
       { ...listed, invitations: [{ ...invitation, createdAt: undefined }] },
       { ...listed, invitations: {} },

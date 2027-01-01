@@ -8,6 +8,14 @@ export const sharedReportName = 'Elements in no view, for the team';
 const saved = workspace => workspace.getByRole('region', { name: 'Saved reports', exact: true });
 const shared = workspace => workspace.getByRole('region', { name: 'Shared reports', exact: true });
 const choice = list => list.getByRole('combobox', { name: 'Shared report', exact: true });
+/** Returns `text` as a pattern that matches that text and nothing else. */
+const literal = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * The line that says who shared the selected definition. With `sharer`, it names that member as the other members see
+ * the account. Without it, it names anybody but the account itself.
+ */
+const sharedBy = (list, sharer) => list.getByText(sharer === undefined ? /^(?!You )\S.* shared this on /
+  : new RegExp(`^${literal(sharer)} shared this on `));
 
 async function reload(workspace) {
   await workspace.getByRole('link', { name: 'Reports', exact: true }).click();
@@ -39,12 +47,13 @@ export async function shareUnshownElements(workspace) {
 
 /**
  * A member who only reads the model finds the definition, opens it and runs it on the version that member has
- * open, where `rows` elements are in no view. The member is offered no way to share or to remove.
+ * open, where `rows` elements are in no view. The list says who shared it: `sharer`, when the caller gives the name
+ * that the other members see. The member is offered no way to share or to remove.
  */
-export async function checkSharedReport(workspace, rows) {
+export async function checkSharedReport(workspace, rows, sharer) {
   const list = await reload(workspace);
   await choice(list).selectOption({ label: sharedReportName });
-  await list.getByText(/^Another member shared this on /).waitFor();
+  await sharedBy(list, sharer).waitFor();
   assert.equal(await list.getByRole('button', { name: 'Remove shared report', exact: true }).count(), 0);
   assert.equal(await saved(workspace).getByRole('button', { name: 'Share report', exact: true }).count(), 0);
   await list.getByRole('button', { name: 'Open shared report', exact: true }).click();
@@ -54,10 +63,10 @@ export async function checkSharedReport(workspace, rows) {
 }
 
 /** An account that manages the list removes another account's definition, in two steps. */
-export async function removeSharedReport(workspace) {
+export async function removeSharedReport(workspace, sharer) {
   const list = await reload(workspace);
   await choice(list).selectOption({ label: sharedReportName });
-  await list.getByText(/^Another member shared this on /).waitFor();
+  await sharedBy(list, sharer).waitFor();
   await list.getByRole('button', { name: 'Remove shared report', exact: true }).click();
   await list.getByRole('button', { name: 'Remove for all members', exact: true }).click();
   await list.getByText(`Removed ${sharedReportName} from the shared reports.`, { exact: true }).waitFor();

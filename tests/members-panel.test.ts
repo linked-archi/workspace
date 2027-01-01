@@ -16,7 +16,7 @@ const member = (digit: string, email: string, role: WorkspaceRole, self = false)
   id: 'oidc-' + digit.repeat(64), issuer: 'https://identity.example.test', subject: 'account-' + digit, email, self, role, grants: [],
 });
 const ADMIN = member('1', 'admin@example.test', 'administrator', true);
-const CURATOR = member('2', 'curator@example.test', 'curator');
+const CURATOR: WorkspaceMember = { ...member('2', 'curator@example.test', 'curator'), name: 'Robin Example' };
 const INVITED = '0f8fad5b-d9cb-469f-a165-70867728950e';
 
 let mounted: App | undefined;
@@ -116,6 +116,13 @@ afterEach(async () => {
   await stop?.();
   stop = undefined;
   document.body.replaceChildren();
+});
+
+it('shows a member by name above the address, and a member without a name by the address alone (Req 14.4)', async () => {
+  const { root } = await hosted();
+  const accounts = [...root.querySelectorAll('.law-members table tbody tr > th[scope=row]')]
+    .map(cell => [...cell.querySelectorAll('.law-members-name, .law-members-email')].map(part => part.textContent));
+  expect(accounts.slice(0, 2)).toEqual([['admin@example.test'], ['Robin Example', 'curator@example.test']]);
 });
 
 it('keeps its buttons above the lists, also while a form is open (Req 14.4)', async () => {

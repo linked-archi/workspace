@@ -396,7 +396,10 @@ try {
   const url = `http://127.0.0.1:${server.address().port}/dist-site/#/inventory`;
   await page.goto(url);
   const workspace = page.locator('la-workspace');
-  const initial = workspace.locator('.law-lede').getByText('10000 results', { exact: true });
+  // Home and Inventory write a count in the format of the page's language, which is English on this site (Req 15.3).
+  const written = value => new Intl.NumberFormat('en').format(value);
+  const allResults = `${written(count)} results`;
+  const initial = workspace.locator('.law-lede').getByText(allResults, { exact: true });
   await initial.waitFor();
   await page.waitForFunction(() => performance.getEntriesByName('benchmark-ready').length > 0);
   const cold = await page.evaluate(() => performance.getEntriesByName('benchmark-ready')[0].startTime);
@@ -433,16 +436,16 @@ try {
   const types = [];
   const searches = [];
   // A filtered list also names the model's total (`inventory.filteredResults`).
-  const filtered = shown => `${shown} of ${count} results`;
+  const filtered = shown => `${written(shown)} of ${written(count)} results`;
   const applicationResults = filtered(fixture.applications);
   const actorResults = filtered(fixture.actors);
   const combinedResults = filtered(fixture.applications + fixture.actors);
   for (let run = 0; run < 5; run++) {
     types.push(await updateFilter(typeFilter, { checked: true, event: 'change', expected: applicationResults }));
-    await updateFilter(typeFilter, { checked: false, event: 'change', expected: '10000 results' });
+    await updateFilter(typeFilter, { checked: false, event: 'change', expected: allResults });
     searches.push(await updateFilter(textFilter, { value: 'Zahlungsdienst 0732', event: 'input', expected: filtered(1) }));
     assert.equal(await workspace.locator('tbody a').textContent(), 'Payments 0732');
-    await updateFilter(textFilter, { value: '', event: 'input', expected: '10000 results' });
+    await updateFilter(textFilter, { value: '', event: 'input', expected: allResults });
   }
   await updateFilter(typeFilter, { checked: true, event: 'change', expected: applicationResults });
   await updateFilter(actorFilter, { checked: true, event: 'change', expected: combinedResults });
@@ -451,7 +454,7 @@ try {
   await updateFilter(typeFilter, { checked: false, event: 'change', expected: filtered(0) });
   assert.equal(await workspace.locator('tbody a').count(), 0);
   await updateFilter(textFilter, { value: '', event: 'input', expected: actorResults });
-  await updateFilter(actorFilter, { checked: false, event: 'change', expected: '10000 results' });
+  await updateFilter(actorFilter, { checked: false, event: 'change', expected: allResults });
   const virtualGrid = await checkVirtualGrid(page, workspace, fixture.gridRows);
   virtualGrid.narrowLayout = await checkNarrowGrid(page, workspace, fixture.gridRows[0].label);
   const { steady, firstGesture } = virtualGrid.scroll;
@@ -459,7 +462,7 @@ try {
   console.log(`First wheel gesture: ${firstGesture.meanFps} rAF/s, ${firstGesture.estimatedMissedFrames} missed, longest frame ${firstGesture.longestFrameIntervalMs} ms, first scrolled frame after ${firstGesture.firstScrolledFrameMs} ms`);
   await workspace.getByRole('link', { name: 'Home', exact: true }).click();
   await workspace.getByRole('heading', { name: 'Home', exact: true }).waitFor();
-  assert.deepEqual(await workspace.locator('.law-card strong').allTextContents(), [String(count), String(fixture.relationships), String(fixture.views)]);
+  assert.deepEqual(await workspace.locator('.law-card strong').allTextContents(), [count, fixture.relationships, fixture.views].map(written));
   await workspace.getByRole('link', { name: 'Diagrams', exact: true }).click();
   await workspace.getByLabel('View', { exact: true }).selectOption(namespace + 'view/0000/view-service-realization');
   const diagramTable = workspace.locator('.law-diagrams-contents table');

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useWorkspace } from '../../app/context';
+import { useCount, useFormats } from '../../app/formats';
 import type { AccountSubscription } from '../../sources/element-subscriptions';
 import type { PlatformReviewSummary } from '../../sources/model-source';
 import { useSessionStore } from '../../stores/session';
 import { authorWord, reviewLine } from '../review/review-words';
 import { homeReviews } from './home-reviews';
-const {t,config}=useWorkspace(),session=useSessionStore();
+const {t,config}=useWorkspace(),session=useSessionStore(),formats=useFormats(),count=useCount();
 
 // For a hosted model, Home shows the open branch's reviews and the draft (Req 5.2). It loads the list as Review does.
 const showsReviews = computed(() => session.hosted && !session.scoped);
@@ -55,7 +56,7 @@ async function rename() {
 }
 function reviewText(item: PlatformReviewSummary, withAuthor: boolean) {
   const author = withAuthor ? authorWord(t, item, identity.value, config.privacy.showContactDetails) : undefined;
-  return reviewLine(t, item, author, config.locale);
+  return reviewLine(t, item, author, formats.value);
 }
 </script>
 <template>
@@ -78,13 +79,13 @@ function reviewText(item: PlatformReviewSummary, withAuthor: boolean) {
         </span>
       </dd>
       <dt>{{t('home.version')}}</dt><dd>{{session.openModel.base.label??session.openModel.base.id}}</dd>
-      <dt>{{session.elementLabel ?? t('inventory.title')}}</dt><dd class="law-number">{{session.elementCount??'—'}}</dd>
+      <dt>{{session.elementLabel ?? t('inventory.title')}}</dt><dd class="law-number">{{session.elementCount===null?'—':count(session.elementCount)}}</dd>
       <dt>{{t('home.metamodels')}}</dt><dd><code v-for="iri in session.metamodels" :key="iri" class="law-iri">{{iri}}</code></dd>
     </dl>
     <div v-if="session.editor" class="law-cards">
-      <RouterLink :to="{name:'inventory'}" class="law-card"><strong>{{session.elementCount}}</strong><span>{{session.elementLabel}}</span></RouterLink>
-      <RouterLink :to="{name:'inventory'}" class="law-card"><strong>{{session.contents?.relationships.length}}</strong><span>{{t('home.relationships')}}</span></RouterLink>
-      <RouterLink :to="{name:'diagrams'}" class="law-card"><strong>{{session.views.length}}</strong><span>{{t('home.views')}}</span></RouterLink>
+      <RouterLink :to="{name:'inventory'}" class="law-card"><strong>{{session.elementCount===null?'':count(session.elementCount)}}</strong><span>{{session.elementLabel}}</span></RouterLink>
+      <RouterLink :to="{name:'inventory'}" class="law-card"><strong>{{session.contents?count(session.contents.relationships.length):''}}</strong><span>{{t('home.relationships')}}</span></RouterLink>
+      <RouterLink :to="{name:'diagrams'}" class="law-card"><strong>{{count(session.views.length)}}</strong><span>{{t('home.views')}}</span></RouterLink>
     </div>
     <section v-if="subscriptions" class="law-panel law-home-subscriptions">
       <h2>{{ t('home.subscriptions') }}</h2>
@@ -124,17 +125,17 @@ function reviewText(item: PlatformReviewSummary, withAuthor: boolean) {
       <div class="law-home-type-summary">
         <section v-for="group in session.modelTypeGroups" :key="group.types[0].iri">
           <h3><RouterLink class="law-link" :to="{ name: 'inventory', query: { type: group.types.map(type => type.iri) } }">
-            {{ group.label || t('inventory.otherTypes') }} · {{ group.count }}
+            {{ group.label || t('inventory.otherTypes') }} · {{ count(group.count) }}
           </RouterLink></h3>
           <ul>
             <li v-for="type in group.types" :key="type.iri">
-              <RouterLink class="law-link" :to="{ name: 'inventory', query: { type: type.iri } }">{{ type.label }} · {{ type.count }}</RouterLink>
+              <RouterLink class="law-link" :to="{ name: 'inventory', query: { type: type.iri } }">{{ type.label }} · {{ count(type.count) }}</RouterLink>
             </li>
           </ul>
         </section>
       </div>
       <RouterLink v-if="session.validation" class="law-link" :to="{ name: 'inventory', query: { findings: '1' } }">
-        {{ t('validation.title') }} · {{ session.validation.results.length }}
+        {{ t('validation.title') }} · {{ count(session.validation.results.length) }}
       </RouterLink>
     </section>
     <details v-if="session.editor&&(session.editor.normalization.added.length||session.editor.normalization.removed.length)" class="law-panel"><summary>{{t('home.normalized')}}</summary><pre>{{session.editor.normalization}}</pre></details>

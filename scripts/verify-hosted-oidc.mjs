@@ -446,6 +446,15 @@ async function assertScopedWorkspace(actor) {
   await actor.inventory.click();
 }
 
+/** Returns `text` as a pattern that matches that text and nothing else. */
+const literal = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Returns how the other members see the account of `session`: by its name, or without one as Member with the last
+ * four characters of its id (Req 9.7).
+ */
+const shownAs = session => session.name ?? `Member ${session.actorId.slice(-4)}`;
+
 /** Returns the group of reviews on Home under the heading `label`. */
 function homeGroup(actor, label) {
   return actor.workspace.locator('.law-home-reviews section')
@@ -453,14 +462,22 @@ function homeGroup(actor, label) {
 }
 
 /**
- * Checks that the session names the editor by the id that the editor's reviews carry, and that the top bar shows
- * the address the issuer verified. Home lists the proposal among the editor's own, its link opens the proposal in
- * Review, and Review's list names the editor as its author (Req 5.2, 9.4).
+ * Checks that the session names the editor by the id that the editor's reviews carry, and that the editor's mark in
+ * the top bar opens the editor's name and the address that the issuer verified (Req 4.7). Home lists the proposal
+ * among the editor's own, its link opens the proposal in Review, and Review's list names the editor as its author
+ * (Req 5.2, 9.4).
  */
 async function checkOwnProposal(editor, review, reviewPath, title) {
-  assert.equal(editor.session.actorId, review.authorId);
-  assert.equal(editor.session.email, `${editor.session.subject}@example.test`);
-  await editor.workspace.getByRole('img', { name: editor.session.email, exact: true }).waitFor();
+  const { actorId, email, name } = editor.session;
+  assert.equal(actorId, review.authorId);
+  assert.equal(email, `${editor.session.subject}@example.test`);
+  const topbar = editor.workspace.locator('.law-topbar');
+  const mark = topbar.getByRole('button', { name: `Your account, ${name ?? email}`, exact: true });
+  await mark.click();
+  // An account without a name is shown as the other members see it.
+  assert.deepEqual(await topbar.locator('.law-account-panel > p').allInnerTexts(), [name ?? `Member ${actorId.slice(-4)}`, email]);
+  await editor.page.keyboard.press('Escape');
+  await topbar.locator('.law-account-panel').waitFor({ state: 'detached' });
   await editor.workspace.getByRole('link', { name: 'Home', exact: true }).click();
   const proposal = homeGroup(editor, 'Your proposals')
     .getByRole('link', { name: new RegExp(`^${title} · Ready to publish · `) });
@@ -477,13 +494,15 @@ async function checkOwnProposal(editor, review, reviewPath, title) {
 
 /**
  * Checks the History of the element the editor renamed, once the curator has published the rename (Req 7.7, PD-24).
- * It lists the rename, then the model's first version, which already held the element. The host shows no contact
- * details, so no entry names the editor. The viewer reads no reviews and is told that another member published
- * the change. The curator, who published it, may open its review, and *Open review* opens it in Review.
+ * It lists the rename, then the model's first version, which already held the element. The rename names the editor
+ * as the platform names its author, by name and never by address (Req 9.7). The viewer reads no reviews, and is told
+ * that a member published the change: the platform gives the publisher's id without a name. The curator, who published
+ * it, may open its review, and *Open review* opens it in Review.
  */
 async function checkHistory(curator, viewer, branchId, review, reviewPath, title) {
   const versionsPath = `${viewer.modelPath}/branches/${branchId}/versions`;
-  for (const [actor, publisher] of [[viewer, 'Published by another member'], [curator, 'Published by you']]) {
+  const byMember = `Published by Member ${curator.session.actorId.slice(-4)}`;
+  for (const [actor, publisher] of [[viewer, byMember], [curator, 'Published by you']]) {
     await actor.inventory.click();
     await name(actor, title).click();
     await actor.workspace.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
@@ -500,7 +519,12 @@ async function checkHistory(curator, viewer, branchId, review, reviewPath, title
     assert.equal(await entries.count(), 2);
     const rename = entries.first();
     assert.equal(await rename.getByRole('heading', { level: 3 }).textContent(), title);
-    assert.match(await rename.locator('p').first().textContent(), / · Workspace$/);
+    // The line has the date, the author when the platform names one to this account, and the origin.
+    const [{ authorId, authorName }] = versions;
+    const author = authorId === undefined ? '' : ` · ${literal(authorName ?? `Member ${authorId.slice(-4)}`)}`;
+    const line = await rename.locator('p').first().textContent();
+    assert.match(line, new RegExp(`${author} · Workspace$`));
+    assert.doesNotMatch(line, /@/);
     await rename.getByText(publisher, { exact: true }).waitFor();
     await rename.getByText('Changed: Name', { exact: true }).waitFor();
     assert.equal(await entries.nth(1).getByRole('heading', { level: 3 }).textContent(), "The model's first version");
@@ -574,11 +598,11 @@ async function qualify(browser, config, assets, backend) {
   const candidate = await api(curator, base, `${reviewPath}/rdf`);
   assert.equal(sha256(candidate), review.candidateSha256);
   assert(candidate.includes(Buffer.from(`"${renamed}"`)));
-  // A curator's Home lists the proposal as waiting for review, without its author, because the host shows no
-  // contact details (Req 5.2).
+  // A curator's Home lists the proposal as waiting for review, with its author by name and not by address
+  // (Req 5.2, 9.7).
   await curator.workspace.getByRole('link', { name: 'Home', exact: true }).click();
   await homeGroup(curator, 'Waiting for review')
-    .getByRole('link', { name: new RegExp(`^${renamed} · Ready to publish · `) }).waitFor();
+    .getByRole('link', { name: new RegExp(`^${renamed} · ${literal(shownAs(editor.session))} · Ready to publish · `) }).waitFor();
   await curator.review.click();
   const loaded = await inspectListedReview(curator, reviewPath, review.id, renamed);
   assert.equal(loaded.id, review.id);

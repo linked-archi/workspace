@@ -183,12 +183,14 @@ function subscribersWithAddress(editor: EditableModel, subscribers: ReadonlySet<
 }
 
 /**
- * Returns how the account is found in the model: by the resource that the source names, or else by the e-mail
- * address that the source gives as the account's name. Returns `undefined` when the source gives neither.
+ * Returns how the account is found in the model: by the resource that the source names, or else by the account's
+ * e-mail address. A source that gives no address can give one as the account's name, as the platform source did before
+ * it knew people's names. Returns `undefined` when the source gives none of these.
  */
 function accountKey(identity: SourceIdentity | undefined): { resource: string } | { address: string } | undefined {
   if (identity?.iri) return { resource: identity.iri };
-  const address = identity?.name ? emailAddress(identity.name) : undefined;
+  const given = identity?.address ?? identity?.name;
+  const address = given ? emailAddress(given) : undefined;
   return address ? { address } : undefined;
 }
 
@@ -227,7 +229,7 @@ function homeDetails(editor: EditableModel, item: string, record: SubscriptionFi
 /**
  * Returns the fact sheets that the signed-in account subscribes to (Req 5.1, WD-89). The account is the resource
  * that the source names as `identity.iri`. Otherwise it is found among the model's subscribers by the e-mail address
- * that the source gives as the account's name, as the platform's source does. Only subscribers are compared, so a
+ * that the source gives for the account, as the platform's source does. Only subscribers are compared, so a
  * contact elsewhere in the model never makes a resource the account. No subscriber's address is returned, and
  * neither is a subscription type or role whose label contains an address.
  *

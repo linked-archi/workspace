@@ -1,19 +1,23 @@
 <script setup lang="ts">
-import { useId } from 'vue';
+import { computed, useId } from 'vue';
 import { useWorkspace } from '../../app/context';
+import { useFormats } from '../../app/formats';
 import type { LifecycleProgression } from '../../sources/element-lifecycle';
 
 defineProps<{ progressions: LifecycleProgression[] | undefined }>();
 
-const { config, t } = useWorkspace();
+const { t } = useWorkspace();
+const formats = useFormats();
 const heading = useId();
 const dateOptions = { dateStyle: 'medium', timeZone: 'UTC' } as const;
-let dateFormat: Intl.DateTimeFormat;
-try {
-  dateFormat = new Intl.DateTimeFormat(config.locale, dateOptions);
-} catch {
-  dateFormat = new Intl.DateTimeFormat('en', dateOptions);
-}
+// A host can give a `locale` that is not a language tag, and a date must still be written.
+const dateFormat = computed(() => {
+  try {
+    return new Intl.DateTimeFormat(formats.value, dateOptions);
+  } catch {
+    return new Intl.DateTimeFormat('en', dateOptions);
+  }
+});
 </script>
 
 <template>

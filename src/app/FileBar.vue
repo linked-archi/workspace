@@ -2,9 +2,10 @@
 import { computed, ref, watch } from 'vue';
 import { useSessionStore } from '../stores/session';
 import { useWorkspace } from './context';
+import { useFormats } from './formats';
 import { MODEL_FILE_TYPES } from '../model/new-model';
 import { MODEL_FORMATS, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
-const session=useSessionStore(),{t,config}=useWorkspace(),format=ref<ModelFormat>('trig');
+const session=useSessionStore(),{t,config}=useWorkspace(),format=ref<ModelFormat>('trig'),formats=useFormats();
 // The latest draft that an earlier page left on this branch. The next one is shown when this one is recovered or
 // discarded (WD-95).
 const kept = computed(() => {
@@ -15,7 +16,7 @@ const kept = computed(() => {
   return {
     draft, recoverable: !fit.otherMetamodels && !conflict, downloadable: fit.newer || fit.otherMetamodels || conflict,
     text: [
-      t('file.keptDraft', { date: new Date(draft.savedAt).toLocaleString(config.locale) }),
+      t('file.keptDraft', { date: new Date(draft.savedAt).toLocaleString(formats.value) }),
       ...(fit.newer ? [t('file.keptDraft.newer')] : []),
       ...(conflict ? [t('file.keptDraft.conflict')] : fit.otherMetamodels ? [t('file.keptDraft.otherMetamodels')]
         : fit.otherAssets ? [t('file.keptDraft.otherAssets')] : []),

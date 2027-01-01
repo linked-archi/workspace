@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useWorkspace } from '../../app/context';
+import { useCount } from '../../app/formats';
 import { imageUrl } from '../../app/image-url';
 import type { ElementRow } from '../../sources/model-source';
 import { useSessionStore } from '../../stores/session';
@@ -20,6 +21,8 @@ import { flattenInventoryTypes, matchesFilterText, visibleInventoryTypes, type I
 
 const { config, t } = useWorkspace();
 const session = useSessionStore();
+// The counts of the list and of the filters are written as the account's settings say (Req 15.3).
+const count = useCount();
 const route = useRoute();
 const name = ref('');
 const type = ref('');
@@ -314,8 +317,8 @@ function clearTypes() {
             <h1 tabindex="-1">{{ t('inventory.title') }}</h1>
             <p class="law-lede" role="status" aria-live="polite">
               {{ session.rows.length === session.inventoryTotal
-                ? t('inventory.results', { count: session.rows.length })
-                : t('inventory.filteredResults', { count: session.rows.length, total: session.inventoryTotal }) }}
+                ? t('inventory.results', { count: count(session.rows.length) })
+                : t('inventory.filteredResults', { count: count(session.rows.length), total: count(session.inventoryTotal) }) }}
             </p>
           </div>
           <button v-if="session.savedInventoryViewsStatus !== 'unavailable'" type="button" class="law-inventory-view-button"
@@ -400,7 +403,7 @@ function clearTypes() {
           <label v-for="stage in session.lifecycleStages" :key="stage.iri">
             <input v-model="session.selectedLifecycleStages" type="checkbox" :value="stage.iri">
             <span>{{ stage.label }}</span>
-            <span class="law-inventory-facet-count">{{ stage.count }}</span>
+            <span class="law-inventory-facet-count">{{ count(stage.count) }}</span>
           </label>
         </InventoryFacetGroup>
         <InventoryFacetGroup v-if="session.tagGroups.length" :label="t('inventory.tags')">
@@ -412,7 +415,7 @@ function clearTypes() {
             <label v-for="tag in group.tags" :key="tag.iri">
               <input v-model="session.selectedTags" type="checkbox" :value="tag.iri">
               <span>{{ tag.label }}</span>
-              <span class="law-inventory-facet-count">{{ tag.count }}</span>
+              <span class="law-inventory-facet-count">{{ count(tag.count) }}</span>
             </label>
           </div>
           <p v-if="!visibleTagGroups.length" class="law-muted" role="status">{{ t('inventory.noFilterValues') }}</p>
@@ -421,7 +424,7 @@ function clearTypes() {
           <label v-for="status in session.inventoryStatuses" :key="status.iri">
             <input v-model="session.selectedStatuses" type="checkbox" :value="status.iri">
             <span>{{ status.label }}</span>
-            <span class="law-inventory-facet-count">{{ status.count }}</span>
+            <span class="law-inventory-facet-count">{{ count(status.count) }}</span>
           </label>
         </InventoryFacetGroup>
         <InventoryFacetGroup v-if="session.validation" :label="t('validation.title')">
@@ -431,10 +434,10 @@ function clearTypes() {
             {{ t('inventory.withFindings') }}
           </label>
           <template v-if="session.findingsOnly">
-            <label v-for="{ severity, count } in session.inventoryFindingSeverities" :key="severity">
+            <label v-for="{ severity, count: found } in session.inventoryFindingSeverities" :key="severity">
               <input v-model="session.selectedFindingSeverities" type="checkbox" :value="severity">
               <span>{{ severity }}</span>
-              <span class="law-inventory-facet-count">{{ count }}</span>
+              <span class="law-inventory-facet-count">{{ count(found) }}</span>
             </label>
           </template>
         </InventoryFacetGroup>
@@ -449,7 +452,7 @@ function clearTypes() {
           <label v-for="source in session.inventorySources" :key="source.iri">
             <input v-model="session.selectedOrigins" type="checkbox" :value="source.iri">
             <span>{{ source.label }}</span>
-            <span class="law-inventory-facet-count">{{ source.count }}</span>
+            <span class="law-inventory-facet-count">{{ count(source.count) }}</span>
           </label>
         </InventoryFacetGroup>
       </aside>

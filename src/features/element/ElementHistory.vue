@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import { useWorkspace } from '../../app/context';
+import { useFormats } from '../../app/formats';
 import { useSessionStore } from '../../stores/session';
 import { historyItem, type HistoryContext } from './history-words';
 
@@ -8,6 +9,7 @@ import { historyItem, type HistoryContext } from './history-words';
 const props = defineProps<{ element: string }>();
 const session = useSessionStore();
 const { t, config } = useWorkspace();
+const formats = useFormats();
 
 // The first page is read when the tab opens, and again for another element or another open version.
 watch([() => session.openModel, () => props.element], () => { void session.loadElementHistory(); }, { immediate: true });
@@ -23,7 +25,7 @@ watch(() => !!history.value?.versions.some(entry => entry.review !== undefined),
 const fieldLabels = computed(() => new Map(session.fields.map(field => [field.path, field.label])));
 const items = computed(() => {
   const context: HistoryContext = {
-    t, locale: config.locale, identity: session.capabilities?.identity, showContactDetails: config.privacy.showContactDetails,
+    t, formats: formats.value, identity: session.capabilities?.identity, showContactDetails: config.privacy.showContactDetails,
     fieldLabel: path => fieldLabels.value.get(path) ?? session.labelOf(path),
     isContactProperty: session.isContactProperty,
     conceptLabel: session.labelOf,

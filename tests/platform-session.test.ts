@@ -8,6 +8,7 @@ import { invitationLinkBase, isPlatformAccessLost, PlatformModelSource, Platform
 import { readMemberDirectory, type MemberDirectory } from '../src/sources/workspace-members';
 import { setRefusal, type PublishedSet } from '../src/sources/metamodel-sets';
 import { sharedReportRefusal } from '../src/sources/shared-reports';
+import { accountRefusal } from '../src/sources/account';
 
 const API = '/platform/api/v1';
 const MODEL = API + '/tenants/team/models/shop';
@@ -469,10 +470,13 @@ describe('platform graph-scoped snapshots', () => {
 describe('the signed-in account', () => {
   const actorId = 'oidc-' + 'a'.repeat(64);
 
-  it('gives the account as the identity: its id, and its address as the name when the provider verified one', async () => {
+  it('gives the account as the identity: its id, its name, and its address when the provider verified one', async () => {
     const { identity, source } = prepare();
-    Object.assign(identity, { actorId, email: 'alex@example.test' });
-    await expect(source().capabilities()).resolves.toMatchObject({ identity: { actorId, name: 'alex@example.test' } });
+    Object.assign(identity, { actorId, email: 'alex@example.test', name: 'Alex Example' });
+    expect((await source().capabilities()).identity).toEqual({ actorId, name: 'Alex Example', address: 'alex@example.test' });
+    // The address is never given as the name: other screens show the name, and Home finds subscriptions by the address.
+    delete (identity as { name?: string }).name;
+    expect((await source().capabilities()).identity).toEqual({ actorId, address: 'alex@example.test' });
     delete (identity as { email?: string }).email;
     expect((await source().capabilities()).identity).toEqual({ actorId });
   });
@@ -483,12 +487,84 @@ describe('the signed-in account', () => {
     expect((await source({ authentication: 'bearer' }).capabilities()).identity).toBeUndefined();
   });
 
-  it('refuses a session whose account id or address is not valid', async () => {
-    for (const invalid of [{ actorId: 'oidc-short' }, { actorId: 42 }, { actorId, email: '' }, { actorId, email: 'a'.repeat(255) }]) {
+  it('refuses a session whose account id, address or name is not valid', async () => {
+    for (const invalid of [{ actorId: 'oidc-short' }, { actorId: 42 }, { actorId, email: '' }, { actorId, email: 'a'.repeat(255) },
+      { actorId, name: ' ' }, { actorId, name: 'a'.repeat(81) }, { actorId, name: 'Alex\nExample' }, { actorId, name: 7 }]) {
       const { identity, source } = prepare();
       Object.assign(identity, invalid);
       await expect(source().capabilities()).rejects.toThrow('invalid sign-in metadata');
     }
+  });
+});
+
+describe("the account's own name and settings (Req 4.7, PD-31)", () => {
+  const ACCOUNT = API + '/tenants/team/account';
+  const first = { revision: 'a'.repeat(64), name: 'Alex Example', providerName: 'Alex Example', settings: {} };
+  const second = { revision: 'b'.repeat(64), name: 'Alex', chosenName: 'Alex', providerName: 'Alex Example', settings: { formats: 'en-GB' } };
+
+  /** Answers the account's address: the account as it is, and `second` after a change. `refuse` makes it refuse. */
+  function withAccount() {
+    const prepared = prepare();
+    const previous = prepared.fetcher.getMockImplementation()!;
+    const requests: RequestInit[] = [];
+    const state: { refuse?: { status: number; code: string } } = {};
+    prepared.fetcher.mockImplementation(async (url, request) => {
+      if (new URL(url).pathname !== ACCOUNT) return previous(url, request);
+      requests.push(request);
+      if (state.refuse) return Response.json({ code: state.refuse.code, message: 'Refused.' }, { status: state.refuse.status });
+      return Response.json(request.method === 'PATCH' ? second : first);
+    });
+    return { ...prepared, requests, state };
+  }
+
+  it("offers them with the platform's sign-in, also under a host limit, and never to a bearer host", () => {
+    const { source } = prepare();
+    expect(source().account).toBeDefined();
+    expect(source({ access: 'read' }).account).toBeDefined();
+    expect(source({ authentication: 'bearer' }).account).toBeUndefined();
+  });
+
+  it('reads the account, and changes it against the revision that was read, with fresh CSRF', async () => {
+    const { source, requests } = withAccount();
+    const account = source().account!;
+    await expect(account.read()).resolves.toEqual(first);
+    expect(requests[0].method).toBe('GET');
+
+    const change = { chosenName: 'Alex', settings: { formats: 'en-GB', firstModel: null } };
+    await expect(account.change(first.revision, change)).resolves.toEqual(second);
+    const sent = requests[1];
+    expect(sent.method).toBe('PATCH');
+    // A setting that is taken away is sent as null, which the platform tells apart from one that is not named.
+    expect(JSON.parse(sent.body as string)).toEqual(change);
+    const headers = new Headers(sent.headers);
+    expect(headers.get('If-Match')).toBe(`"${first.revision}"`);
+    expect(headers.get('X-Test-CSRF')).toMatch(/^token-\d+$/);
+    expect(headers.has('Authorization')).toBe(false);
+  });
+
+  it('sends no change against a revision that is not one, and refuses an answer that is not an account', async () => {
+    const { source, requests, fetcher } = withAccount();
+    const account = source().account!;
+    await expect(account.change('latest', { chosenName: 'Alex' })).rejects.toThrow('Invalid revision');
+    expect(requests).toEqual([]);
+    const previous = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, request) => new URL(url).pathname === ACCOUNT
+      ? Response.json({ ...first, settings: { formats: 'english' } }) : previous(url, request));
+    await expect(account.read()).rejects.toThrow('invalid account settings');
+  });
+
+  it('says why the platform refused: another page changed the account, a value, or no settings for this account', async () => {
+    const { source, state } = withAccount();
+    const account = source().account!;
+    const refusalOf = async (status: number, code: string) => {
+      state.refuse = { status, code };
+      return accountRefusal(await account.change(first.revision, { chosenName: 'Alex' }).catch((error: unknown) => error));
+    };
+    expect(await refusalOf(412, 'account_changed')).toBe('changed');
+    expect(await refusalOf(400, 'invalid_request')).toBe('invalid');
+    expect(await refusalOf(404, 'not_found')).toBe('none');
+    state.refuse = { status: 404, code: 'not_found' };
+    expect(accountRefusal(await account.read().catch((error: unknown) => error))).toBe('none');
   });
 });
 
@@ -674,7 +750,7 @@ describe('branch review directory and policy', () => {
     } finally { await opened.close(); }
   });
 
-  it('keeps the name of the program that proposed a review, and refuses a name that is not shown text', async () => {
+  it('keeps the name of the program or the person that proposed a review, and refuses a name that is not shown text', async () => {
     const { source, fetcher, review } = prepare();
     const previous = fetcher.getMockImplementation()!;
     const program = { authorId: 'svc-' + 'b'.repeat(64), authorName: 'Nightly import' };
@@ -686,6 +762,11 @@ describe('branch review directory and policy', () => {
       await expect(opened.platform!.reviews!()).resolves.toEqual([summary]);
       review.conflicted = { ...CONFLICT, ...program };
       await expect(opened.platform!.review(CONFLICT.id)).resolves.toMatchObject({ review: program });
+      // A person's name has up to 80 characters, which can be 160 UTF-16 units (PD-31).
+      const person = { authorId: 'oidc-' + 'c'.repeat(64), authorName: '𐌰'.repeat(80) };
+      Object.assign(summary, person);
+      await expect(opened.platform!.reviews!()).resolves.toEqual([summary]);
+      Object.assign(summary, program);
       for (const name of [' ', 'n'.repeat(121), 7]) {
         summary.authorName = name;
         await expect(opened.platform!.reviews!()).rejects.toThrow('invalid list');

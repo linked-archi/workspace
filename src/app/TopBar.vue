@@ -3,6 +3,7 @@ import { computed, nextTick, ref, useId, watch } from 'vue';
 import type { RouteLocationRaw } from 'vue-router';
 import { useWorkspace } from './context';
 import { useSessionStore } from '../stores/session';
+import AccountMenu from './AccountMenu.vue';
 import JumpTo from './JumpTo.vue';
 import ModelChooser from './ModelChooser.vue';
 
@@ -50,11 +51,6 @@ const draftText = computed(() => {
 const brandName = config.branding.name ?? 'Linked.Archi';
 const brandProduct = config.branding.product
   ?? (config.branding.name === undefined ? t('brand.product') : undefined);
-
-// The account's name, for a hosted platform its verified address. An account without one shows no avatar.
-const accountName = computed(() => session.capabilities?.identity?.name);
-const initials = computed(() => (accountName.value ?? '')
-  .split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join(''));
 
 // The Sign out button is shown only when the host supplied a sign-out function (Req 1.11, WD-86).
 // If there is unsaved work, the top bar asks for confirmation before it calls that function. The browser's
@@ -117,7 +113,7 @@ async function signOut(): Promise<void> {
       <span v-else class="law-chip law-chip--model" :title="t('model.title')">{{ modelText }}</span>
       <span v-if="session.capabilities && !session.canWrite" class="law-chip law-chip--quiet">{{ t('source.readOnly') }}</span>
       <span class="law-chip" :class="{ 'law-chip--draft': session.draftChanges > 0 }" aria-live="polite">{{ draftText }}</span>
-      <span v-if="accountName" class="law-avatar" role="img" :aria-label="accountName" :title="accountName">{{ initials }}</span>
+      <AccountMenu />
       <button v-if="config.signOut" ref="signOutButton" type="button" class="law-signout"
         :disabled="session.busy || session.signingOut" @click="askSignOut">{{ t('account.signOut') }}</button>
     </div>
