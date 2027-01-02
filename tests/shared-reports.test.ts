@@ -60,7 +60,8 @@ describe('a report definition another account wrote (Req 12.15)', () => {
 
 describe('the platform\'s list of shared definitions (Req 12.15)', () => {
   it('keeps each record, and lists one it cannot read without a definition', () => {
-    const other = record({ id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', name: 'Heat map', own: false,
+    // Another account's record can name its author, so that the list says who shared it (Req 9.7).
+    const other = record({ id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', name: 'Heat map', own: false, authorName: 'Robin Example',
       definition: { kind: 'heatmap', metric: 'cost' } });
     const read = readSharedReportList(list(record(), other));
     expect(read.revision).toBe('b'.repeat(64));
@@ -68,7 +69,7 @@ describe('the platform\'s list of shared definitions (Req 12.15)', () => {
       { id: record().id, name: 'Unviewed elements', assets: 'a'.repeat(64), definition: QUESTION, own: true,
         authorId: 'oidc-' + '1'.repeat(64), createdAt: '2026-12-11T09:00:00Z' },
       { id: other.id, name: 'Heat map', assets: 'a'.repeat(64), own: false,
-        authorId: 'oidc-' + '1'.repeat(64), createdAt: '2026-12-11T09:00:00Z' },
+        authorId: 'oidc-' + '1'.repeat(64), authorName: 'Robin Example', createdAt: '2026-12-11T09:00:00Z' },
     ]);
     expect(Object.hasOwn(read.reports[1]!, 'definition')).toBe(false);
     expect(readSharedReportList(list()).reports).toEqual([]);
@@ -85,6 +86,8 @@ describe('the platform\'s list of shared definitions (Req 12.15)', () => {
       list(record({ definition: null })), list(record({ definition: [QUESTION] })), list(record({ definition: 'question' })),
       list(record({ definition: { iri: QUESTION.iri } })), list(record({ definition: { kind: 7 } })),
       list(record({ authorId: '' })), list(record({ own: 'yes' })), list(record({ own: undefined })),
+      list(record({ authorName: ' ' })), list(record({ authorName: 'a'.repeat(121) })), list(record({ authorName: 7 })),
+      list(record({ authorName: 'Robin\nExample' })),
       list(record({ createdAt: 'yesterday' })), list(record({ createdAt: 1765443600 })),
     ]) expect(() => readSharedReportList(invalid), JSON.stringify(invalid)).toThrow('invalid list of shared report definitions');
   });

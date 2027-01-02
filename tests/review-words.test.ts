@@ -21,14 +21,33 @@ describe('the words that Review and Home use for a review', () => {
     expect(reviewTitle(t, { origin: 'la-gram' })).toBe('la-gram changes');
   });
 
-  it("names the account's own review You, a program by its name, and another person only with contact details", () => {
-    const signedIn = { actorId: person, name: 'alex@example.test' };
-    expect(authorWord(t, summary, signedIn, false)).toBe('You');
+  it("names the account's own review You, a program and another person by name, and a person without a name Member (Req 9.7)", () => {
+    const signedIn = { actorId: person, name: 'Alex Example', address: 'alex@example.test' };
+    expect(authorWord(t, { ...summary, authorName: 'Alex Example' }, signedIn, false)).toBe('You');
     expect(authorWord(t, { authorId: program, authorName: 'Nightly import' }, signedIn, false)).toBe('Nightly import (program)');
     expect(authorWord(t, { authorId: program }, signedIn, false)).toBe('A program');
-    expect(authorWord(t, summary, { actorId: 'oidc-' + 'c'.repeat(64) }, false)).toBeUndefined();
-    expect(authorWord(t, summary, undefined, false)).toBeUndefined();
-    expect(authorWord(t, summary, undefined, true)).toBe(person);
+    const other = { actorId: 'oidc-' + 'c'.repeat(64) };
+    expect(authorWord(t, { ...summary, authorName: 'Robin Example' }, other, false)).toBe('Robin Example');
+    // Without a name, the last four characters of the id stand for the person. They say nothing about the person.
+    expect(authorWord(t, { authorId: 'oidc-' + 'a'.repeat(60) + '9f3c' }, other, false)).toBe('Member 9f3c');
+    expect(authorWord(t, summary, undefined, true)).toBe('Member aaaa');
+  });
+
+  it('shows an author id that is not the platform\'s only when the host shows contact details, because it can hold an address', () => {
+    const fromHost = { authorId: 'robin@example.test' };
+    expect(authorWord(t, fromHost, undefined, false)).toBeUndefined();
+    expect(authorWord(t, fromHost, undefined, true)).toBe('robin@example.test');
+    expect(authorWord(t, { ...fromHost, authorName: 'Robin Example' }, undefined, false)).toBe('Robin Example');
+  });
+
+  it('shows a person\'s name with an @ in it only when the host shows contact details, because it can be an address', () => {
+    for (const authorName of ['robin@example.test', 'robin\uff20example.test']) {
+      expect(authorWord(t, { ...summary, authorName }, undefined, false)).toBe('Member aaaa');
+      expect(authorWord(t, { authorId: 'robin', authorName }, undefined, false)).toBeUndefined();
+      expect(authorWord(t, { ...summary, authorName }, undefined, true)).toBe(authorName);
+    }
+    // A program's name is an administrator's choice and is shown as it is.
+    expect(authorWord(t, { authorId: program, authorName: 'import@night' }, undefined, false)).toBe('import@night (program)');
   });
 
   it('lists a review by its title, author, state and time, or by the end of its id when it has no time', () => {

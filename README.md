@@ -26,10 +26,14 @@ The intended product:
 
 **Platform editing supports hosted sign-in (W05).** Select a branch, submit a draft to Review, and
 choose its title in **Review → Review to inspect**. Editors see their submissions and curators can also see other editors’ proposals on the selected branch.
-Each proposal names its origin, and its author when it is your own (**You**) or a program's, by the program's
-name. Home lists the branch's proposals waiting for review, your own with their state, the latest published
-and your draft, each opening in Review, and the top bar shows the address you signed in with. Home also lists
-the fact sheets you subscribe to, where a subscriber in the model has that address.
+Each proposal names its origin and its author: **You** for your own, another member by name, and a program by
+its name. A member without a name is shown as **Member** with the last four characters of the account's id.
+Home lists the branch's proposals waiting for review, your own with their state, the latest published
+and your draft, each opening in Review. Home also lists
+the fact sheets you subscribe to, where a subscriber in the model has the address you signed in with.
+The mark with your initials in the top bar opens your name, your address and **Settings**. There you set the name
+that the other members see, the model that opens first, and how dates and numbers are written. The platform keeps
+these settings, so they are the same in every browser ([embedding](docs/embedding.md#the-account-and-its-settings)).
 The browser keeps your draft until you sign out, so it is offered again after the page is loaded again, also on
 a newer version of the branch ([embedding](docs/embedding.md#hosted-sign-in)).
 Where the host gives the models' addresses, the model's name in the top bar opens a list of the models you can
@@ -88,7 +92,7 @@ newer kernel may not load a set an earlier one loaded. **New branch** starts a b
 Review shows the branch's published and working branches in Git, with **Publish to Git** and **Submit Git
 changes for review** for a change made in a modeller. In **Reports**, the members who can open the whole
 model find its **Shared reports**: an editor shares a saved definition with **Share report**, and its author
-or a curator removes it.
+or a curator removes it. Each says who shared it, by name.
 [Platform source setup](docs/embedding.md#platform-source)
 
 Build the Workspace, then run `make qualify-workspace-oidc WORKSPACE_CHECKOUT=../linked-archi-workspace`

@@ -15,6 +15,7 @@ export type {
   WorkspaceScreen,
 } from './config';
 export type { WorkspaceEvent, WorkspaceEventMap, WorkspaceEventName } from './element/events';
+export type { Account, AccountChange, AccountSettings, OwnAccount } from './sources/account';
 export {
   MODEL_SOURCE_INTERFACE_VERSION,
   isModelSource,

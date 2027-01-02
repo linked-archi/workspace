@@ -8,6 +8,7 @@ import {
 } from '../../sources/metamodel-sets';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
+import { useFormats } from '../../app/formats';
 
 const MIB = 1024 * 1024;
 const title = useId();
@@ -17,7 +18,8 @@ const publicNotice = useId();
 const studioHelp = useId();
 
 const session = useSessionStore();
-const { config, t } = useWorkspace();
+const { t } = useWorkspace();
+const formats = useFormats();
 const list = computed(() => session.metamodelSets);
 const pinned = computed(() => session.openModel?.platform?.assetBundle.id);
 const input = ref<HTMLInputElement>();
@@ -120,7 +122,7 @@ const overtaken = computed(() => {
 });
 
 function time(value: string): string {
-  return new Date(value).toLocaleString(config.locale);
+  return new Date(value).toLocaleString(formats.value);
 }
 
 async function choose(event: Event) {

@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useWorkspace } from '../../app/context';
+import { useFormats } from '../../app/formats';
 import { canRemoveSharedReport } from '../../sources/shared-reports';
 import type { ReportDefinition } from '../../stores/saved-reports';
 import { useSessionStore } from '../../stores/session';
+import { authorWord } from '../review/review-words';
 
 // The definitions the members of a hosted workspace share for the open model (Req 12.15). The list is the
 // platform's: this component keeps the selection and what it last said, nothing of the list.
 const props = defineProps<{ restore: (definition: ReportDefinition) => boolean }>();
 const session = useSessionStore();
 const { config, t } = useWorkspace();
+const formats = useFormats();
 const access = computed(() => session.sharedReportAccess);
 const list = computed(() => session.sharedReports);
 const busy = computed(() => session.sharedReportBusy || session.sharedReportStatus === 'loading' || session.busy);
@@ -42,8 +45,18 @@ watch(list, () => {
 });
 
 function date(value: string): string {
-  return new Date(value).toLocaleDateString(config.locale);
+  return new Date(value).toLocaleDateString(formats.value);
 }
+
+// Who shared the selected definition and when. Another member is named as Review names an author (Req 9.7, 12.15).
+const sharedBy = computed(() => {
+  const report = selected.value;
+  if (!report) return '';
+  const on = { date: date(report.createdAt) };
+  if (report.own) return t('reports.sharedOwn', on);
+  const name = authorWord(t, report, session.capabilities?.identity, config.privacy.showContactDetails);
+  return name ? t('reports.sharedBy', { name, ...on }) : t('reports.sharedOther', on);
+});
 
 function open() {
   const report = selected.value;
@@ -95,9 +108,7 @@ async function reload() {
             <option v-for="report in list.reports" :key="report.id" :value="report.id">{{ report.name }}</option>
           </select>
         </label>
-        <p v-if="selected" class="law-muted">
-          {{ t(selected.own ? 'reports.sharedOwn' : 'reports.sharedOther', { date: date(selected.createdAt) }) }}
-        </p>
+        <p v-if="selected" class="law-muted">{{ sharedBy }}</p>
         <div v-if="confirming && removable" class="law-actions">
           <button type="button" class="law-danger" :disabled="busy" @click="remove">{{ t('reports.sharedConfirmRemove') }}</button>
           <button type="button" :disabled="busy" @click="confirming = false">{{ t('action.cancel') }}</button>

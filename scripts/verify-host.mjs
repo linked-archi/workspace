@@ -2082,6 +2082,89 @@ mg:semantic {
     }
   });
 
+  await check("shows the account's menu, and saves the name and the format of dates in Settings of a hosted session (Req 4.7, 15.3)", async () => {
+    const { hosted, hostedPage, workspace } = await openHostedSession({
+      actorId: `oidc-${'1'.repeat(64)}`, account: { name: 'Alex Example', email: 'alex@example.test' } });
+    // The browser asks before it leaves a page with a draft.
+    hostedPage.on('dialog', dialog => dialog.accept());
+    const topbar = workspace.locator('.law-topbar');
+    const menu = name => topbar.getByRole('button', { name: `Your account, ${name}`, exact: true });
+    const panel = topbar.locator('.law-account-panel');
+    const form = name => workspace.locator('.law-settings form').filter({ has: hostedPage.getByRole('heading', { level: 2, name, exact: true }) });
+    const kept = workspace.locator('.law-banner').filter({ hasText: 'This browser has a draft of yours from' });
+    try {
+      // The panel has the name, the address and the link.
+      await menu('Alex Example').click();
+      assert.deepEqual(await panel.locator(':scope > *').allInnerTexts(), ['Alex Example', 'alex@example.test', 'Settings']);
+      assert.equal(await menu('Alex Example').getAttribute('aria-expanded'), 'true');
+      // It stays inside the page, whatever the page's width. On a narrow page the top bar wraps, and where the mark
+      // then stands depends on the fonts of the computer.
+      const cutOff = [];
+      for (const width of [320, 380, 460, 540, 640, 720, 1280]) {
+        await hostedPage.setViewportSize({ width, height: 900 });
+        const box = await panel.evaluate(shown => {
+          const { left, right } = shown.getBoundingClientRect();
+          return { left: Math.round(left), right: Math.round(right), page: innerWidth, overflows: shown.scrollWidth > shown.clientWidth };
+        });
+        if (box.left < 0 || box.right > box.page || box.overflows) cutOff.push({ width, ...box });
+      }
+      assert.equal(cutOff.length, 0, `the panel does not fit the page at these widths: ${JSON.stringify(cutOff)}`);
+      await hostedPage.setViewportSize({ width: 1280, height: 720 });
+      await hostedPage.keyboard.press('Escape');
+      await panel.waitFor({ state: 'detached' });
+      assert.equal(await menu('Alex Example').evaluate(button => button.getRootNode().activeElement === button), true);
+
+      await menu('Alex Example').click();
+      await panel.getByRole('link', { name: 'Settings', exact: true }).click();
+      await workspace.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
+      await panel.waitFor({ state: 'detached' });
+      assert.deepEqual(await workspace.locator('.law-settings form h2').allInnerTexts(),
+        ['Your name', 'Model that opens first', 'Dates and numbers']);
+
+      const name = form('Your name');
+      assert.equal(await name.getByRole('textbox', { name: 'Your name', exact: true }).getAttribute('placeholder'), 'Alex Example');
+      await name.getByRole('textbox', { name: 'Your name', exact: true }).fill('Sam Example');
+      await name.getByRole('button', { name: 'Save: Your name', exact: true }).click();
+      await name.getByRole('status').filter({ hasText: 'Saved.' }).waitFor();
+      await menu('Sam Example').waitFor();
+      assert.deepEqual(hosted.accountChanges, [{ chosenName: 'Sam Example' }]);
+
+      // The page of the test gives the models' addresses, so the account chooses among the models that it can open.
+      const firstModel = form('Model that opens first');
+      const models = firstModel.getByRole('combobox', { name: 'Model that opens first', exact: true });
+      await models.locator('optgroup[label="Shop architecture"] option[value="shop"]').waitFor({ state: 'attached' });
+      assert.equal(await models.inputValue(), '');
+      await models.selectOption('shop');
+      await firstModel.getByRole('button', { name: 'Save: Model that opens first', exact: true }).click();
+      await firstModel.getByRole('status').filter({ hasText: 'Saved.' }).waitFor();
+      assert.deepEqual(hosted.accountChanges[1], { settings: { firstModel: 'shop' } });
+
+      // A date on another part of the page: the draft that the browser kept, which is offered after the page loads again.
+      await workspace.getByRole('link', { name: 'Home', exact: true }).click();
+      await renameOpenModel(workspace, 'Acme web shop');
+      await workspace.locator('.law-status').getByText(/^Draft · \d+ changes?$/).waitFor();
+      await hostedPage.goto(`${origin}/host-test/`);
+      await mountHostedSession(hostedPage);
+      await kept.waitFor();
+      await menu('Sam Example').waitFor();
+      assert.match(await kept.innerText(), /from \d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d{2}:\d{2}\s[AP]M that is not submitted\./, 'the date is written as the browser writes it');
+
+      await menu('Sam Example').click();
+      await panel.getByRole('link', { name: 'Settings', exact: true }).click();
+      const formats = form('Dates and numbers');
+      const choice = formats.getByRole('combobox', { name: 'Dates and numbers', exact: true });
+      assert.equal(await choice.inputValue(), '');
+      assert.match(await choice.locator('option[value="de-DE"]').textContent(), /^German \(Germany\) · \d{2}\.\d{2}\.\d{2}, \d{2}:\d{2} · 12\.345,6$/);
+      await choice.selectOption('en-GB');
+      await formats.getByRole('button', { name: 'Save: Dates and numbers', exact: true }).click();
+      await formats.getByRole('status').filter({ hasText: 'Saved.' }).waitFor();
+      assert.match(await kept.innerText(), /from \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}:\d{2} that is not submitted\./, 'the date is written in the chosen format');
+      assert.deepEqual(hosted.accountChanges.slice(2), [{ settings: { formats: 'en-GB' } }]);
+    } finally {
+      await hostedPage.close();
+    }
+  });
+
   await check('names every npm package in the build in its list of licences', async () => {
     const dist = new URL('../dist/', import.meta.url);
     // The source maps say which files a bundle was made from, whichever way the list was written.

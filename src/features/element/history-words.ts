@@ -20,10 +20,11 @@ export interface HistoryItem {
 /** What the words for a version need from the open model, the session and the host. */
 export interface HistoryContext {
   readonly t: Translate;
-  readonly locale: string;
+  /** The language tag whose way of writing dates is used. `undefined` is the browser's own. */
+  readonly formats: string | undefined;
   /** The signed-in account. Its own changes are "You". */
   readonly identity: SourceIdentity | undefined;
-  /** Whether the host shows contact details: another person is then named by id, and a contact field by its name. */
+  /** Whether the host shows contact details: a contact field is then named, and so is an author whose id is not the platform's. */
   readonly showContactDetails: boolean;
   /** Returns the name of a field of the element, as the element's form shows it. */
   fieldLabel(path: string): string;
@@ -61,7 +62,8 @@ function changeText(change: HistoryChange, element: string, context: HistoryCont
 
 /**
  * Returns "Published by …" for a version that someone other than its author published. The signed-in account is
- * "you". Another person is named only when the host shows contact details, as Review names authors (WD-87).
+ * "you". The source gives the id of who published a version and no name, so another person is "Member" with four
+ * characters of that id, as Review shows an author without a name (WD-96).
  * Returns `undefined` when the author published the version, or when the source does not say who published it.
  */
 function publisherText(entry: HistoryEntry, context: HistoryContext): string | undefined {
@@ -87,7 +89,7 @@ export function historyItem(entry: HistoryEntry, element: string, context: Histo
     : authorWord(t, { authorId: entry.authorId, authorName: entry.authorName }, context.identity, context.showContactDetails);
   // Without a message, the title already names the origin.
   const origin = entry.origin !== undefined && entry.message ? originWord(t, entry.origin) : undefined;
-  const date = entry.publishedAt === undefined ? undefined : new Date(entry.publishedAt).toLocaleString(context.locale);
+  const date = entry.publishedAt === undefined ? undefined : new Date(entry.publishedAt).toLocaleString(context.formats);
   const own = entry.changes?.filter(change => change.subject === element) ?? [];
   const relationships = entry.changes?.filter(change => change.subject !== element) ?? [];
   const changes = first ? [t('review.change.added')]

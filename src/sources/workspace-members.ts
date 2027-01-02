@@ -1,3 +1,4 @@
+import { PERSON_NAME_LENGTH, isShownName } from './account';
 import type { PlatformGraphRole } from './model-source';
 
 /** Whether a member list was refused because it changed since the revision a change was prepared against. */
@@ -31,6 +32,8 @@ export interface WorkspaceMember extends MemberSettings {
   readonly issuer: string;
   readonly subject: string;
   readonly self: boolean;
+  /** The name that other members see for the member (PD-31). Absent for a member without a name. */
+  readonly name?: string;
   /** The address the identity provider verified at the member's last sign-in, when it reported one. */
   readonly email?: string;
   readonly lastSignInAt?: string;
@@ -112,6 +115,7 @@ export function readMemberDirectory(result: MemberDirectory): MemberDirectory {
     if (!member || typeof member.id !== 'string' || !/^oidc-[a-f0-9]{64}$/.test(member.id) || memberIds.has(member.id)
       || typeof member.subject !== 'string' || !member.subject || typeof member.issuer !== 'string' || !member.issuer
       || typeof member.self !== 'boolean' || (member.email !== undefined && !isEmailAddress(member.email))
+      || (member.name !== undefined && !isShownName(member.name, PERSON_NAME_LENGTH))
       || (member.lastSignInAt !== undefined && !isTime(member.lastSignInAt))) throw invalid();
     checkSettings(member);
     memberIds.add(member.id);

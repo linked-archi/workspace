@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { useWorkspace } from '../../app/context';
+import { useCount } from '../../app/formats';
 import type { InventoryPropertyFilter, InventoryRelationFilter } from '../../sources/model-source';
 import { useSessionStore } from '../../stores/session';
 import { facetLabels, flattenInventoryTypes, matchesFilterText, type InventoryFacet, type InventoryFilterRequest } from './inventory-filter-choices';
@@ -9,6 +10,7 @@ const props = defineProps<{ panelId: string; request: InventoryFilterRequest }>(
 const emit = defineEmits<{ close: [] }>();
 const { t } = useWorkspace();
 const session = useSessionStore();
+const count = useCount();
 
 type Step =
   | { kind: 'browse' }
@@ -271,7 +273,7 @@ function moveChoice(event: KeyboardEvent, direction: -1 | 1) {
                 class="law-inventory-option-identifier">{{ choice.search }}</small>
             </span>
             <small v-if="choice.detail" class="law-muted">{{ choice.detail }}</small>
-            <small v-else-if="choice.count !== undefined" class="law-inventory-facet-count">{{ choice.count }}</small>
+            <small v-else-if="choice.count !== undefined" class="law-inventory-facet-count">{{ count(choice.count) }}</small>
           </button>
         </li>
       </ul>

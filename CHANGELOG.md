@@ -27,11 +27,25 @@ changelog says which build each of its releases holds.
   to models.
 - **Access to all models at once.** In a workspace with more than one model, the form for a member has one choice for
   all of them.
+- **Names of people.** On the platform, Review, Home, History, Shared reports and the member list name a person by
+  name. A member without a name is shown as **Member** with the last four characters of the account's id.
+- **Your own settings.** On the platform, the mark in the top bar opens your name, your address and **Settings**.
+  There you set the name that the other members see, the model that opens first, and how dates and numbers are
+  written. The platform keeps them, so they are the same in every browser.
+- **For a source of your own:** `identity.address`, the account's e-mail address beside its `name`, and `account`,
+  which reads and changes the account's name and settings. Reviews, versions and shared report definitions can
+  carry an `authorName`, and members a `name`.
 - **CSV files with semicolons or tabs** can be imported, as Excel saves them in most of Europe.
 - **The licences of the packages in the build**, in `third-party-licences.txt`.
 
 ### Changed
 
+- **Dates and counts follow the account's settings.** With a hosted account that has settings, dates and times are
+  written in the format that the account chose, and as the browser writes them when it chose none. They no longer
+  follow `locale` there. The counts on Home and in Inventory are written in the same format, so ten thousand is
+  `10,000` in English. Without such an account, both follow `locale`, as dates did before.
+- **The mark in the top bar has the initials of the account's name**, where the platform sends one, and no longer
+  those of its address.
 - **A draft on the platform is no longer lost when the page is loaded again.** The browser keeps the changes until you
   sign out and offers them again, also after somebody else has published a newer version. Signing out deletes them, and
   the Workspace asks first.

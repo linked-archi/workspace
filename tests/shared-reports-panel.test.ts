@@ -22,7 +22,7 @@ const QUESTION = shared('2', 'Unviewed elements', {
   definition: { kind: 'question', iri: 'https://example.test/questions#unviewed', bindings: {}, tableOnly: false },
 });
 const UNREAD = (({ definition: _unread, ...rest }) => rest)(shared('3', 'Heat map'));
-const EARLIER = shared('4', 'Earlier asset set', { assets: 'd'.repeat(64) });
+const EARLIER = shared('4', 'Earlier asset set', { assets: 'd'.repeat(64), authorName: 'Robin Example' });
 const listed = (revision: string, ...reports: SharedReport[]): SharedReportList => ({ revision: revision.repeat(64), reports });
 const refusal = (status: number, code: string) => Object.assign(new Error('Refused.'), { status, code });
 
@@ -117,7 +117,11 @@ it('lists the model\'s shared reports and opens one under the rule of a private 
 
   await choose(QUESTION.id);
   expect(said()).toEqual({ status: [], alert: [] });
-  expect(root.textContent).toContain('Another member shared this on');
+  // Another member is named by name, and without a name as Member with the end of the account's id (Req 9.7).
+  expect(root.textContent).toContain('Member 2222 shared this on');
+  await choose(EARLIER.id);
+  expect(root.textContent).toContain('Robin Example shared this on');
+  await choose(QUESTION.id);
   button('Open shared report')!.click();
   await nextTick();
   expect(said().status).toEqual(['Opened Unviewed elements. Run the report to see the current result.']);

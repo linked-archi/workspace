@@ -3,6 +3,7 @@ import type { WorkspaceModelRegister } from './workspace-models';
 import type { WorkspaceServicePrincipals } from './workspace-service-principals';
 import type { SharedReportAccess, SharedReports } from './shared-reports';
 import type { MetamodelSetAccess, MetamodelSets, PublishedSet } from './metamodel-sets';
+import type { OwnAccount } from './account';
 import type { EditableModel } from '../model/editor-session';
 import type { Quad } from '@rdfjs/types';
 import type { RdfValue } from '@linked.archi/kernel/property-shapes';
@@ -47,9 +48,9 @@ export interface WorkspaceModels {
 }
 
 /**
- * The signed-in account, as far as the source knows it. A hosted platform knows the account's id and, when the
- * identity provider verified one, its address. A source that maps the account to a resource of the model gives
- * that resource's IRI.
+ * The signed-in account, as far as the source knows it. A hosted platform knows the account's id, the person's name
+ * when the account has one, and the address when the identity provider verified one. A source that maps the account to
+ * a resource of the model gives that resource's IRI.
  */
 export interface SourceIdentity {
   /**
@@ -60,11 +61,16 @@ export interface SourceIdentity {
   /** The id that the account's own reviews carry as `authorId`. Review and Home find one's own reviews by it. */
   readonly actorId?: string;
   /**
-   * The name to show for the account. For a hosted platform's account, this is the address that its identity provider
-   * verified. If `iri` is absent and the name is an e-mail address, Home lists the fact sheets of the subscriber with
-   * that address (Req 5.1, WD-89).
+   * The name to show for the account in the top bar: the person's name. A source that gives no `address` can give an
+   * e-mail address here, and Home then finds the subscriber by it, as it does by `address`.
    */
   readonly name?: string;
+  /**
+   * The account's e-mail address, for a hosted platform the one that the identity provider verified. If `iri` is
+   * absent, Home lists the fact sheets of the subscriber with this address (Req 5.1, WD-89). The top bar shows the
+   * address to the account itself and to nobody else.
+   */
+  readonly address?: string;
 }
 
 /** Whose drafts the browser keeps, and of which model, for a source with a signed-in account (WD-95). */
@@ -114,7 +120,7 @@ export interface SourceCapabilities {
   readonly serverQuery: boolean;
   /** watch() reports other people's changes. */
   readonly live: boolean;
-  /** Who is signed in: the name in the top bar, one's own reviews, and subscriptions on Home. */
+  /** Who is signed in: the name and the address in the top bar, one's own reviews, and subscriptions on Home. */
   readonly identity?: SourceIdentity;
 }
 
@@ -213,7 +219,7 @@ export interface HistoryEntry {
   readonly origin?: string;
   /** Who proposed the change, as its review says. */
   readonly authorId?: string;
-  /** The name of the program that proposed the change (PD-23). Absent for a person. */
+  /** The name of whoever proposed the change: a person's name, or a program's (PD-23). Absent for a person without a name. */
   readonly authorName?: string;
   readonly message?: string;
   /** When the change was proposed, as an ISO 8601 date and time. */
@@ -313,7 +319,10 @@ export interface PlatformReview {
   readonly state: 'ready' | 'conflicted' | 'blocked';
   readonly origin: string;
   readonly authorId: string;
-  /** The name of the program that proposed the change: its service principal's name (PD-23). Absent for a person. */
+  /**
+   * The name of whoever proposed the change: a person's name, or the name of a program's service principal (PD-23).
+   * Absent for a person without a name.
+   */
   readonly authorName?: string;
   readonly candidateSha256?: string;
   readonly message?: string;
@@ -467,6 +476,11 @@ export interface ModelSource {
    * source does not know the account. `sourceId` then says how drafts are kept, as for a source without this method.
    */
   draftScope?(): DraftScope | undefined;
+  /**
+   * The signed-in account's own name and settings, for a source that keeps them (Req 4.7). With it, the account's mark
+   * in the top bar opens a menu with **Settings**. A source without it, such as a local file, has no such menu.
+   */
+  readonly account?: OwnAccount;
   importFile?(text: string, name: string): Promise<OpenModel>;
   capabilities(): Promise<SourceCapabilities>;
   /** Lists the models that this source can open itself. The session starts with the first one, or with the host's. */

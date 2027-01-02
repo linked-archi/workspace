@@ -60,8 +60,9 @@ export function mountWorkspace(container: Element, config: ResolvedConfig, emit:
   const history = createHistory(routing);
   const router = createRouter({ history, routes: ROUTES });
   router.beforeEach(async to => {
-    if (!to.meta.requiresAdmin) return true;
+    if (!to.meta.requiresAdmin && !to.meta.requiresAccount) return true;
     await session.whenStarted();
+    if (to.meta.requiresAccount) return session.offersAccount ? true : { name: 'home' };
     return config.features.admin && session.capabilities?.administer === true ? true : { name: 'home' };
   });
   router.afterEach((to, _from, failure) => {

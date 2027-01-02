@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
+import { useFormats } from '../../app/formats';
 import type { PlatformMergeSide, PlatformReviewSummary } from '../../sources/model-source';
 import ReviewChanges from './ReviewChanges.vue';
 import GitPanel from './GitPanel.vue';
@@ -11,6 +12,7 @@ import { authorWord, originWord, reviewLine } from './review-words';
 
 const session = useSessionStore();
 const { config, t } = useWorkspace();
+const formats = useFormats();
 const local = computed(() => session.reviewComparison('local', config.privacy.showContactDetails));
 const hosted = computed(() => session.reviewComparison('platform', config.privacy.showContactDetails));
 // The local findings, each named by what it is about where that is a resource of the model (Req 10.3).
@@ -32,7 +34,7 @@ const displayedState = computed(() => session.listedReview?.state ?? session.pla
 
 // The list names each review's author where one is shown, so that an editor finds their own (Req 9.4).
 function reviewLabel(item: PlatformReviewSummary) {
-  return reviewLine(t, item, authorWord(t, item, session.capabilities?.identity, config.privacy.showContactDetails), config.locale);
+  return reviewLine(t, item, authorWord(t, item, session.capabilities?.identity, config.privacy.showContactDetails), formats.value);
 }
 const reviewAuthor = computed(() => session.platformReview &&
   authorWord(t, session.platformReview, session.capabilities?.identity, config.privacy.showContactDetails));

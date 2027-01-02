@@ -1,4 +1,5 @@
 import { readReportDefinition, type ReportDefinition } from '../model/report-definition';
+import { AUTHOR_NAME_LENGTH, isShownName } from './account';
 
 /** The longest name the platform keeps for a shared definition. */
 export const SHARED_REPORT_NAME_LENGTH = 120;
@@ -11,9 +12,11 @@ export interface SharedReport {
   readonly assets: string;
   /** Absent for a record whose kind or settings this workspace does not read: it is listed and never opened. */
   readonly definition?: ReportDefinition;
-  /** The signed-in account shared it. Another author is known by an opaque identifier only. */
+  /** The signed-in account shared it. */
   readonly own: boolean;
   readonly authorId: string;
+  /** The name of whoever shared it: a person's name, or a program's (PD-23, PD-31). Absent for a person without a name. */
+  readonly authorName?: string;
   readonly createdAt: string;
 }
 
@@ -86,17 +89,19 @@ export function readSharedReportList(result: unknown): SharedReportList {
   if (typeof revision !== 'string' || !SHA.test(revision) || !Array.isArray(definitions)) throw invalid();
   const ids = new Set<string>();
   const reports = definitions.map((item: unknown): SharedReport => {
-    const { id, name, assets, definition, authorId, own, createdAt } = (item ?? {}) as Record<string, unknown>;
+    const { id, name, assets, definition, authorId, authorName, own, createdAt } = (item ?? {}) as Record<string, unknown>;
     if (typeof id !== 'string' || !SHARED_REPORT_ID.test(id) || ids.has(id)
       || typeof name !== 'string' || !name || name !== name.trim()
       || typeof assets !== 'string' || !SHA.test(assets)
       || typeof definition !== 'object' || definition === null || Array.isArray(definition)
       || typeof (definition as { kind?: unknown }).kind !== 'string'
       || typeof authorId !== 'string' || !authorId || typeof own !== 'boolean'
+      || (authorName !== undefined && !isShownName(authorName, AUTHOR_NAME_LENGTH))
       || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) throw invalid();
     ids.add(id);
     const read = readReportDefinition(definition);
-    return { id, name, assets, ...(read ? { definition: read } : {}), own, authorId, createdAt };
+    return { id, name, assets, ...(read ? { definition: read } : {}), own, authorId,
+      ...(authorName === undefined ? {} : { authorName: authorName as string }), createdAt };
   });
   return { revision, reports };
 }

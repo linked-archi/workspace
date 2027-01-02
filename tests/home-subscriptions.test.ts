@@ -250,6 +250,9 @@ describe("the account's subscriptions (Req 5.1, WD-89)", { timeout: 30_000 }, ()
       { iri: SHOP + 'payments', label: 'Payments', typeLabel: 'Application Component', details: ['Accountable', 'Service lead'] },
       { iri: SHOP + 'web-shop', label: 'Web shop', typeLabel: 'Application Component', details: ['Informed'] },
     ] });
+    // A source that knows the person's name gives the address apart from it, and the address goes first.
+    expect(readAccountSubscriptions(editor, { actorId: ME, name: 'Alex Kelly', address: 'alex@example.test' })).toEqual(alex);
+    expect(readAccountSubscriptions(editor, { name: 'sam@example.test', address: 'alex@example.test' })).toEqual(alex);
     // An address in a subproperty of Schema.org email is an address too.
     expect(readAccountSubscriptions(editor, { name: 'sam@example.test' })?.subscriptions.map(item => [item.label, item.details]))
       .toEqual([['Payments', ['Informed']]]);

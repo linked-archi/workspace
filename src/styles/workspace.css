@@ -57,7 +57,8 @@
 
 /* top bar */
 .law-topbar {
-  display: flex; align-items: center; gap: 20px; min-height: 52px; padding: 0 16px;
+  /* The account's panel is placed against the bar, so the bar is positioned (Req 4.7). */
+  position: relative; display: flex; align-items: center; gap: 20px; min-height: 52px; padding: 0 16px;
   background: var(--law-topbar-bg); color: var(--law-topbar-text);
 }
 .law-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--law-topbar-text-strong); white-space: nowrap; }
@@ -83,6 +84,36 @@
   display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%;
   background: var(--law-topbar-line); color: var(--law-topbar-text-strong); font-size: 11px;
 }
+/* The account's mark as a button, and the panel with the name, the address and Settings (Req 4.7, WD-96). */
+.law-account { flex: none; display: flex; }
+.law-host .law-account-trigger {
+  padding: 0; border-radius: 50%; border-color: var(--law-topbar-line);
+  background: var(--law-topbar-line); color: var(--law-topbar-text-strong); font-size: 11px;
+}
+.law-host .law-account-trigger:hover, .law-host .law-account-trigger[aria-expanded="true"] { border-color: var(--law-topbar-text); }
+/* An account without a name and without an address has no letters, so its mark is a head and shoulders. */
+.law-avatar--blank { align-content: center; gap: 2px; }
+.law-avatar--blank::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.law-avatar--blank::after { content: ""; width: 14px; height: 6px; border-radius: 7px 7px 0 0; background: currentColor; }
+/* The panel hangs from the end of the top bar and not from the mark. On a narrow page the bar wraps, and the mark
+   can then stand near either edge of the page, where a panel under the mark would be cut off. */
+.law-account-panel {
+  position: absolute; inset-block-start: calc(100% - 6px); inset-inline-end: 16px; z-index: 10;
+  display: flex; flex-direction: column; gap: 4px; padding: 12px;
+  min-width: min(13rem, calc(100% - 32px)); max-width: min(22rem, calc(100% - 32px));
+  color: var(--law-text); background: var(--law-surface);
+  border: 1px solid var(--law-border); border-radius: var(--law-radius); box-shadow: 0 6px 18px rgb(0 0 0 / 14%);
+  overflow-wrap: anywhere;
+}
+.law-account-panel p { margin: 0; }
+.law-account-name { font-weight: 600; }
+.law-account-address { color: var(--law-text-muted); }
+.law-account-panel .law-link { margin-block-start: 6px; }
+/* Settings: a panel for each setting, with its field no wider than a line of text (Req 4.7). */
+.law-settings .law-panel { margin: 0 0 16px; max-width: 40rem; }
+.law-settings .law-panel h2 { margin: 0; }
+.law-settings .law-panel p { margin: 0; }
+.law-settings label > input, .law-settings label > select { width: 100%; }
 /* The Sign out button at the end of the top bar, shown when the host supplies a sign-out function (Req 1.11, WD-86). */
 .law-host .law-signout {
   flex: none; padding: 3px 8px;
@@ -130,6 +161,7 @@
 
 @media (max-width: 720px) {
   .law-topbar { flex-wrap: wrap; gap: 8px 16px; padding: 8px 12px; }
+  .law-account-panel { inset-inline-end: 12px; }
   .law-status { margin-left: 0; flex-wrap: wrap; }
   .law-screen { padding: 16px; }
 }
@@ -259,7 +291,9 @@
 .law-git dt {font-weight:600;}
 .law-git dd {margin:0;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere;}
 .law-members-issuer {display:block;font-size:11px;font-weight:400;overflow-wrap:anywhere;}
-.law-members-email,.law-service-principals-name {display:block;overflow-wrap:anywhere;}
+.law-members-email,.law-service-principals-name,.law-members-name {display:block;overflow-wrap:anywhere;}
+/* A member with a name is named by it, and the address stands under it in lighter letters (Req 14.4). */
+.law-members-name + .law-members-email {font-weight:400;}
 .law-service-principals-created {display:block;font-size:11px;font-weight:400;}
 .law-members-link,.law-service-principals-key {padding:12px 16px;border:1px solid var(--law-border);border-radius:var(--law-radius);background:var(--law-surface-soft);}
 .law-members-link h3,.law-service-principals-key h3 {font-size:14px;margin:0;}

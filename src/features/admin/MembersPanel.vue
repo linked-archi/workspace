@@ -8,6 +8,7 @@ import {
 } from '../../sources/workspace-members';
 import { useSessionStore } from '../../stores/session';
 import { useWorkspace } from '../../app/context';
+import { useFormats } from '../../app/formats';
 import { useFormFocus } from './form-focus';
 
 const NEW = 'new';
@@ -22,7 +23,8 @@ const allModelsHelp = useId();
 const formTitle = useId();
 
 const session = useSessionStore();
-const { config, t } = useWorkspace();
+const { t } = useWorkspace();
+const formats = useFormats();
 const { opened, fallback, enter, leave } = useFormFocus();
 const directory = computed(() => session.memberDirectory);
 const editing = ref<string>();
@@ -92,7 +94,7 @@ function accountName(member: WorkspaceMember): string {
 }
 
 function time(value: string): string {
-  return new Date(value).toLocaleString(config.locale);
+  return new Date(value).toLocaleString(formats.value);
 }
 
 const formLevels = computed((): Readonly<Record<string, AccessLevel>> => form.allModels
@@ -273,6 +275,7 @@ async function copyLink() {
           <tbody>
             <tr v-for="member in directory.members" :key="member.id">
               <th scope="row">
+                <span v-if="member.name" class="law-members-name">{{ member.name }}</span>
                 <span v-if="member.email" class="law-members-email">{{ member.email }}</span>
                 <code>{{ member.subject }}</code>
                 <span v-if="member.self" class="law-members-self">{{ t('admin.members.self') }}</span>

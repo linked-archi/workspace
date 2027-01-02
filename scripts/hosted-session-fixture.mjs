@@ -33,8 +33,12 @@ async function bundledSet(assets) {
  *
  * `actorId` is the id that the session gives for the account. Without one, the workspace keeps no drafts after the page is
  * closed. `publish` makes a new version at the head of the branch, with one text of the model replaced by another.
+ *
+ * `account` has the `name` and the `email` that the sign-in gave. With it, the session keeps the account's own name and
+ * settings as the platform does, and `accountChanges` has the changes that were saved. Without it, the session is that of
+ * an earlier platform, which has no address for them.
  */
-export async function serveHostedSession(page, { root, turtle, imported = [], actorId }) {
+export async function serveHostedSession(page, { root, turtle, imported = [], actorId, account }) {
   const { files, pin } = await bundledSet(join(root, 'dist/assets'));
   const quads = new Parser().parse(turtle);
   const modelIri = quads.find(quad => quad.object.value === 'https://meta.linked.archi/core#Model').subject.value;
@@ -56,9 +60,13 @@ export async function serveHostedSession(page, { root, turtle, imported = [], ac
   const stored = [{ id: 'shop', workspaceId: 'architecture', modelIri, names: [{ value: 'Shop', language: 'en' }] },
     ...imported.map(id => describe(id, `Imported ${id}`))];
   const readOnly = new Set(imported);
+  const own = { chosenName: undefined, settings: {} };
+  const ownName = () => own.chosenName ?? account?.name;
+  const ownRevision = () => sha256(JSON.stringify([own.chosenName ?? null, own.settings]));
   const session = {
     additions: [],
     changes: [],
+    accountChanges: [],
     publish: (id, from, to) => {
       const { rdf } = versions[branch.headVersion];
       if (!rdf.includes(from)) throw new Error(`The model has no text ${from}.`);
@@ -73,12 +81,36 @@ export async function serveHostedSession(page, { root, turtle, imported = [], ac
   const answers = {
     '/platform-assets.json': () => ({ json: { files } }),
     [`${API}/session`]: () => ({ json: { issuer: 'https://identity.example.org', subject: 'admin', csrfHeader: 'X-CSRF', csrfToken: 'token',
-      ...(actorId ? { actorId } : {}) } }),
+      ...(actorId ? { actorId } : {}), ...(account ? { name: ownName(), email: account.email } : {}) } }),
+    [`${TENANT}/account`]: request => {
+      if (!account) return { status: 404, json: { code: 'not_found', message: 'The hosted session of this test has no such address.' } };
+      if (request.method() === 'PATCH') {
+        // A change names the revision that it was prepared against, as for the platform.
+        if (request.headers()['if-match'] !== `"${ownRevision()}"`) {
+          return { status: 412, json: { code: 'account_changed', message: 'The account has changed.' } };
+        }
+        const change = request.postDataJSON();
+        // The platform refuses a model that the account cannot open.
+        const first = change.settings?.firstModel;
+        if (first && !stored.some(model => model.id === first)) {
+          return { status: 400, json: { code: 'invalid_request', message: 'The account cannot open this model.' } };
+        }
+        session.accountChanges.push(change);
+        if ('chosenName' in change) own.chosenName = change.chosenName ?? undefined;
+        for (const [setting, value] of Object.entries(change.settings ?? {})) {
+          if (value === null) delete own.settings[setting];
+          else own.settings[setting] = value;
+        }
+      }
+      return { headers: { ETag: `"${ownRevision()}"` }, json: { revision: ownRevision(), name: ownName(), providerName: account.name,
+        ...(own.chosenName ? { chosenName: own.chosenName } : {}), settings: own.settings } };
+    },
     [`${TENANT}/models/shop/editing-access`]: () => ({ json: { propose: true, publish: true, workspaceId: 'architecture', reviewPolicy: 'optional',
       manageReviewPolicy: true, directSave: true, manageMembers: true } }),
     [`${TENANT}/models/shop/branches`]: () => ({ json: { branches: [branch] } }),
     [`${TENANT}/models/shop/branches/main`]: () => ({ json: branch }),
     [`${TENANT}/models/shop/branches/main/reviews`]: () => ({ json: { reviews: [] } }),
+    [`${TENANT}/workspaces`]: () => ({ json: { workspaces: [{ id: 'architecture', name: 'Shop architecture' }] } }),
     [`${TENANT}/workspaces/architecture`]: () => ({ json: { id: 'architecture', name: 'Shop architecture', reviewPolicy: 'optional' } }),
     [`${TENANT}/workspaces/architecture/members`]: () => ({ json: { revision: sha256(JSON.stringify([stored, [...readOnly]])), invitations: [],
       models: stored.map(({ id }) => ({ id, editingEnabled: !readOnly.has(id), requireGraphGrants: !readOnly.has(id) })),
