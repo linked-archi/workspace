@@ -7,6 +7,7 @@ import { makePlatformAssetSource } from '../src/sources/platform-assets';
 import { invitationLinkBase, isPlatformAccessLost, PlatformModelSource, PlatformScopeError } from '../src/sources/platform-source';
 import { readMemberDirectory, type MemberDirectory } from '../src/sources/workspace-members';
 import { setRefusal, type PublishedSet } from '../src/sources/metamodel-sets';
+import { changedSearch, searchRefusal } from '../src/sources/model-searches';
 import { sharedReportRefusal } from '../src/sources/shared-reports';
 import { accountRefusal } from '../src/sources/account';
 
@@ -1416,6 +1417,173 @@ describe('shared report definitions', () => {
     try {
       expect(opened.platform!.visibleGraphRoles).toEqual(['model']);
       expect(opened.platform!.sharedReports).toBeUndefined();
+    } finally { await opened.close(); }
+  });
+});
+
+describe('searches of the model', () => {
+  it('reads, keeps, changes, marks and removes searches against their revision, with fresh CSRF (Req 6.7, PD-32)', async () => {
+    const { source, fetcher, access } = prepare();
+    const searchesPath = MODEL + '/searches';
+    const definition = { kind: 'inventory', version: 1, search: 'order', columns: { order: ['name', 'type'] } };
+    const search = { name: 'Orders', description: 'For the order desk', definition };
+    const first = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    const second = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+    const [earlier, later, latest] = ['a', 'b', 'c'].map(digit => digit.repeat(64));
+    // The platform's store returns the fields of a definition in its own order.
+    const kept = (id: string, over: Record<string, unknown> = {}) => ({
+      id, revision: earlier, ...search,
+      definition: { columns: { order: ['name', 'type'] }, search: 'order', version: 1, kind: 'inventory' },
+      shared: false, own: true, authorId: 'oidc-' + '1'.repeat(64), authorName: 'Ada Example', favourite: false,
+      opensFirst: false, createdAt: '2027-01-02T09:00:00Z', changedAt: '2027-01-02T09:00:00Z', ...over,
+    });
+    const other = kept(first, { name: 'Matrix', description: undefined, shared: true, own: false, definition: { kind: 'matrix', rows: [] } });
+    const previous = fetcher.getMockImplementation()!;
+    const requests: { path: string; request: RequestInit }[] = [];
+    let created: Record<string, unknown> = kept(second);
+    let changed: Record<string, unknown> | undefined = kept(second, { revision: later, name: 'Order list' });
+    let refuse: { status: number; code: string; search?: unknown } | undefined;
+    fetcher.mockImplementation(async (url, request) => {
+      const path = new URL(url).pathname;
+      if (!path.startsWith(searchesPath)) return previous(url, request);
+      requests.push({ path, request });
+      if (refuse) {
+        const { status, ...said } = refuse;
+        return Response.json({ ...said, message: 'Refused.' }, { status });
+      }
+      if (request.method === 'GET') return Response.json({ searches: [other, kept(second)] });
+      if (request.method === 'POST') return Response.json(created, { status: 201 });
+      if (request.method === 'PATCH' && changed) return Response.json(changed);
+      return new Response(null, { status: 204 });
+    });
+
+    // The searches are offered where the platform names them for the account, and never under a host's access limit.
+    const adapter = source();
+    expect((await adapter.capabilities()).searches).toBeUndefined();
+    Object.assign(access, { searches: { add: true, share: true, manage: false } });
+    expect((await adapter.capabilities()).searches).toEqual({ add: true, share: true, manage: false });
+    expect((await source({ access: 'propose' }).capabilities()).searches).toBeUndefined();
+    for (const invalid of [{ add: 'yes', share: true, manage: false }, { add: true, manage: false }, null]) {
+      Object.assign(access, { searches: invalid });
+      await expect(adapter.capabilities(), JSON.stringify(invalid)).rejects.toThrow('invalid editing access');
+    }
+    Object.assign(access, { searches: { add: true, share: true, manage: false } });
+
+    const opened = await adapter.open(modelRef);
+    try {
+      const searches = opened.platform!.searches!;
+      // Whoever opens a search reads its definition. A search of a kind that this workspace does not know is listed.
+      expect(await searches.list()).toEqual([
+        { id: first, revision: earlier, name: 'Matrix', definition: { kind: 'matrix', rows: [] }, shared: true, own: false,
+          authorId: other.authorId, authorName: 'Ada Example', favourite: false, opensFirst: false,
+          createdAt: other.createdAt, changedAt: other.changedAt },
+        { ...kept(second), definition },
+      ]);
+
+      expect(await searches.add(search)).toMatchObject({ id: second, revision: earlier, own: true, shared: false, definition });
+      expect(await searches.change(second, earlier, { name: 'Order list', description: null }))
+        .toMatchObject({ id: second, revision: later, name: 'Order list' });
+      // The platform answers without a search when the account no longer sees it.
+      changed = undefined;
+      expect(await searches.change(first, earlier, { shared: false })).toBeUndefined();
+      await searches.mark(second, 'favourite', true);
+      await searches.mark(second, 'favourite', false);
+      await searches.mark(second, 'opensFirst', true);
+      await searches.mark(second, 'opensFirst', false);
+      await searches.remove(second, later);
+
+      const one = `${searchesPath}/${second}`;
+      expect(requests.map(sent => [sent.request.method, sent.path])).toEqual([
+        ['GET', searchesPath], ['POST', searchesPath], ['PATCH', one], ['PATCH', `${searchesPath}/${first}`],
+        ['PUT', one + '/favourite'], ['DELETE', one + '/favourite'], ['PUT', one + '/opens-first'], ['DELETE', one + '/opens-first'],
+        ['DELETE', one],
+      ]);
+      const [read, add, rename, unshare, ...rest] = requests;
+      const remove = rest.pop()!;
+      const sentHeaders = (sent: { request: RequestInit }) => new Headers(sent.request.headers);
+      expect(sentHeaders(read!).has('X-Test-CSRF')).toBe(false);
+      // A change names the revision that it was prepared against. A new search and a mark have none to name.
+      expect([read, add, ...rest].map(sent => sentHeaders(sent!).get('If-Match'))).toEqual([null, null, null, null, null, null]);
+      expect([rename, unshare, remove].map(sent => sentHeaders(sent!).get('If-Match'))).toEqual([`"${earlier}"`, `"${earlier}"`, `"${later}"`]);
+      for (const sent of [add, rename, unshare, ...rest, remove]) {
+        expect(sentHeaders(sent!).get('X-Test-CSRF')).toMatch(/^token-/);
+        expect(sent!.request).toMatchObject({ mode: 'same-origin', credentials: 'same-origin' });
+      }
+      expect(JSON.parse(String(add!.request.body))).toEqual(search);
+      expect(JSON.parse(String(rename!.request.body))).toEqual({ name: 'Order list', description: null });
+      expect(JSON.parse(String(unshare!.request.body))).toEqual({ shared: false });
+      expect([...rest, remove].map(sent => sent.request.body)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+
+      // What the account keeps has to be what it sent: its own search, with this name, description, definition and sharing.
+      for (const different of [
+        kept(second, { name: 'Order' }), kept(second, { description: 'For another desk' }), kept(second, { description: undefined }),
+        kept(second, { shared: true }), kept(second, { shared: true, own: false }),
+        kept(second, { definition: { ...definition, search: 'invoice' } }), kept(second, { definition: { kind: 'matrix', rows: [] } }),
+      ]) {
+        created = different;
+        await expect(searches.add(search), JSON.stringify(different)).rejects.toThrow('different search');
+      }
+      // A search that the account shares from the start is its own as well.
+      created = kept(second, { shared: true });
+      expect(await searches.add({ ...search, shared: true })).toMatchObject({ id: second, shared: true, own: true });
+      created = kept(second, { shared: true, own: false });
+      await expect(searches.add({ ...search, shared: true })).rejects.toThrow('different search');
+      // An answer that is not a search as the contract has it is refused as a whole.
+      for (const invalid of [kept('not-an-identifier'), kept(second, { revision: 'stale' }), kept(second, { definition: [] })]) {
+        created = invalid;
+        await expect(searches.add(search), JSON.stringify(invalid)).rejects.toThrow('invalid search');
+      }
+      created = kept(second);
+      changed = kept(first, { shared: true, own: false });
+      await expect(searches.change(second, earlier, { name: 'Order list' })).rejects.toThrow('different search');
+      changed = kept(second, { revision: 'stale' });
+      await expect(searches.change(second, earlier, { name: 'Order list' })).rejects.toThrow('invalid search');
+
+      // A refused argument sends nothing.
+      const sent = requests.length;
+      await expect(searches.change('../searches', earlier, { name: 'Order list' })).rejects.toThrow('identifier');
+      await expect(searches.change(second.toUpperCase(), earlier, { name: 'Order list' })).rejects.toThrow('identifier');
+      await expect(searches.change(second, 'stale', { name: 'Order list' })).rejects.toThrow('revision');
+      await expect(searches.remove(second, `"${earlier}"`)).rejects.toThrow('revision');
+      await expect(searches.remove('../searches', earlier)).rejects.toThrow('identifier');
+      await expect(searches.mark(second + '/favourite', 'opensFirst', true)).rejects.toThrow('identifier');
+      expect(requests).toHaveLength(sent);
+
+      // The platform's refusal keeps its status and code, which say what the workspace does next.
+      for (const [status, code, refusal] of [[412, 'search_changed', 'changed'], [409, 'search_exists', 'exists'],
+        [409, 'search_limit', 'limit'], [403, 'forbidden', 'forbidden'], [404, 'not_found', 'gone'],
+        [400, 'invalid_request', 'invalid']] as const) {
+        refuse = { status, code };
+        const failure = await searches.change(second, earlier, { name: 'Order list' }).catch((error: unknown) => error);
+        expect(failure).toMatchObject({ status, code, message: 'Refused.' });
+        expect(searchRefusal(failure)).toBe(refusal);
+        expect(changedSearch(failure)).toBeUndefined();
+        expect(isPlatformAccessLost(failure)).toBe(false);
+      }
+      // A change that was prepared against an earlier revision is refused with the search as it is now.
+      refuse = { status: 412, code: 'search_changed', search: kept(second, { revision: latest, name: 'Renamed by somebody' }) };
+      const stale = await searches.change(second, earlier, { name: 'Order list' }).catch((error: unknown) => error);
+      expect(searchRefusal(stale)).toBe('changed');
+      expect(changedSearch(stale)).toEqual({ ...kept(second, { revision: latest, name: 'Renamed by somebody' }), definition });
+      refuse = { status: 412, code: 'search_changed', search: { id: second, name: 'Renamed by somebody' } };
+      expect(changedSearch(await searches.remove(second, earlier).catch((error: unknown) => error))).toBeUndefined();
+      refuse = undefined;
+    } finally { await opened.close(); }
+
+    // A host that limits the element's access and a bearer host get no searches at all.
+    for (const settings of [{ access: 'propose' as const }, { authentication: 'bearer' as const }]) {
+      const limited = await source(settings).open(modelRef);
+      try { expect(limited.platform!.searches).toBeUndefined(); } finally { await limited.close(); }
+    }
+  });
+
+  it('offers no searches to a graph-scoped session', async () => {
+    const projection = { ...VERSION, complete: false, graphs: VERSION.graphs.slice(0, 1), sha256: sha(MODEL_QUAD) };
+    const { source } = prepare(projection, MODEL_QUAD);
+    const opened = await source().open(modelRef);
+    try {
+      expect(opened.platform!.visibleGraphRoles).toEqual(['model']);
+      expect(opened.platform!.searches).toBeUndefined();
     } finally { await opened.close(); }
   });
 });

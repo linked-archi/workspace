@@ -23,6 +23,8 @@ import {
 import {
   readSharedReportList, sameReportDefinition, SHARED_REPORT_ID, type SharedReportAccess, type SharedReportList, type SharedReports,
 } from './shared-reports';
+import { canonicalJson } from './canonical-json';
+import { readModelSearch, readModelSearchList, SEARCH_ID, type ModelSearches, type SearchAccess } from './model-searches';
 import {
   MODEL_SOURCE_INTERFACE_VERSION,
   type DraftScope, type HistoryPage, type ModelRef, type ModelSource, type ModelSummary, type OpenModel, type PlatformBranch, type PlatformGit,
@@ -77,7 +79,9 @@ interface PlatformSession {
 class PlatformError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly read: boolean,
     /** What the platform found in a model that it refused, as it sent it. */
-    readonly findings?: unknown) { super(message); }
+    readonly findings?: unknown,
+    /** The search as it is now, as the platform sent it with a change that it refused for an earlier revision (PD-32). */
+    readonly search?: unknown) { super(message); }
 }
 
 export class PlatformScopeError extends Error {}
@@ -223,6 +227,7 @@ export class PlatformModelSource implements ModelSource {
   private servicePrincipalWorkspace?: string;
   private gitAccess?: { readonly deliver: boolean; readonly submit: boolean };
   private reportAccess?: SharedReportAccess;
+  private searchAccess?: SearchAccess;
   private setAccess?: MetamodelSetAccess;
   private setWorkspace?: string;
   private readonly assetManifestUrl: string;
@@ -278,13 +283,16 @@ export class PlatformModelSource implements ModelSource {
         workspaceId?: string; manageReviewPolicy?: boolean; manageMembers?: boolean; manageServicePrincipals?: boolean;
         directSave?: boolean; history?: boolean;
         git?: { deliver: boolean; submit: boolean }; reportDefinitions?: { add: boolean; manage: boolean };
+        searches?: { add: boolean; share: boolean; manage: boolean };
         assetBundles?: { publish: boolean; adopt?: boolean } }>('/editing-access');
       const shared = access?.reportDefinitions;
+      const kept = access?.searches;
       const sets = access?.assetBundles;
       if (typeof access?.propose !== 'boolean' || typeof access.publish !== 'boolean' ||
           (access.history !== undefined && typeof access.history !== 'boolean') || (access.git !== undefined &&
           (typeof access.git?.deliver !== 'boolean' || typeof access.git.submit !== 'boolean')) ||
           (shared !== undefined && (typeof shared?.add !== 'boolean' || typeof shared.manage !== 'boolean')) ||
+          (kept !== undefined && (typeof kept?.add !== 'boolean' || typeof kept.share !== 'boolean' || typeof kept.manage !== 'boolean')) ||
           (sets !== undefined && (typeof sets?.publish !== 'boolean' || typeof access.workspaceId !== 'string' ||
             (sets.adopt !== undefined && typeof sets.adopt !== 'boolean'))))
         throw new Error('The platform returned invalid editing access.');
@@ -297,6 +305,10 @@ export class PlatformModelSource implements ModelSource {
       // The platform names the list for an account that reads the whole model. A host that limits this
       // element to proposing or publishing offers no shared reports, as it offers no members and no Git.
       this.reportAccess = shared && this.config.access === undefined ? { add: shared.add, manage: shared.manage } : undefined;
+      // As for the shared reports: the platform names the searches for an account that reads the whole model, and a
+      // host that limits this element offers none. An earlier platform says nothing of them (PD-32).
+      this.searchAccess = kept && this.config.access === undefined
+        ? { add: kept.add, share: kept.share, manage: kept.manage } : undefined;
       // A host that limits this element to proposing or publishing offers no Git controls.
       this.gitAccess = access.git && this.config.access === undefined && (access.git.deliver || access.git.submit)
         ? { deliver: access.git.deliver, submit: access.git.submit } : undefined;
@@ -326,6 +338,7 @@ export class PlatformModelSource implements ModelSource {
       ...(this.memberWorkspace ? { manageMembers: true } : {}),
       ...(this.servicePrincipalWorkspace ? { manageServicePrincipals: true } : {}), ...(reviewSettings ? { reviewSettings } : {}),
       ...(this.reportAccess ? { sharedReports: this.reportAccess } : {}),
+      ...(this.searchAccess ? { searches: this.searchAccess } : {}),
       ...(this.setAccess ? { metamodelSets: this.setAccess } : {}), history, comments: false, todos: false, resources: false,
       serverQuery: false, live: false,
       ...(this.sessionUrl && this.identity ? { identity: this.identity } : {}),
@@ -393,9 +406,10 @@ export class PlatformModelSource implements ModelSource {
   private async fetchPlatform(url: string, request: RequestInit): Promise<Response> {
     const response = await fetch(url, { ...request, redirect: 'error', cache: 'no-store' });
     if (!response.ok) {
-      const error = await response.json().catch(() => undefined) as { code?: string; message?: string; findings?: unknown } | undefined;
+      const error = await response.json().catch(() => undefined) as
+        { code?: string; message?: string; findings?: unknown; search?: unknown } | undefined;
       throw new PlatformError(response.status, error?.code ?? '', error?.message ?? `The platform returned HTTP ${response.status}.`,
-        request.method === undefined || request.method === 'GET', error?.findings);
+        request.method === undefined || request.method === 'GET', error?.findings, error?.search);
     }
     return response;
   }
@@ -591,6 +605,50 @@ export class PlatformModelSource implements ModelSource {
       remove: async (revision, id) => {
         if (!SHARED_REPORT_ID.test(id)) throw new Error('The platform identifier is invalid.');
         return readSharedReportList(await send('DELETE', revision, `${url}/${id}`));
+      },
+    };
+  }
+
+  /**
+   * The searches of the model (Req 6.7, PD-32). The platform decides each request by the role that the account has
+   * then. The editing access only says what to offer.
+   */
+  private searches(signal: AbortSignal): ModelSearches {
+    const url = `${this.modelUrl}/searches`;
+    const one = (id: string) => {
+      if (!SEARCH_ID.test(id)) throw new Error('The platform identifier is invalid.');
+      return `${url}/${id}`;
+    };
+    const revised = (revision: string) => {
+      if (!SHA.test(revision)) throw new Error('Invalid revision of the search.');
+      return revision;
+    };
+    return {
+      list: async () => readModelSearchList(await (await this.authenticatedRequest(url, 'GET', undefined, signal)).json()),
+      add: async search => {
+        const created = readModelSearch(await (await this.authenticatedRequest(url, 'POST', search, signal)).json());
+        // What the account keeps is what it sent: the same name, description, definition and sharing, as its own.
+        if (!created.own || created.name !== search.name || created.description !== search.description
+            || created.shared !== (search.shared ?? false)
+            || canonicalJson(created.definition) !== canonicalJson(search.definition))
+          throw new Error('The platform returned a different search.');
+        return created;
+      },
+      change: async (id, revision, change) => {
+        const response = await this.authenticatedRequest(one(id), 'PATCH', change, signal, revised(revision));
+        // The platform sends no search when the account no longer sees it, because it stopped the sharing of
+        // another account's search.
+        if (response.status === 204) return undefined;
+        const changed = readModelSearch(await response.json());
+        if (changed.id !== id) throw new Error('The platform returned a different search.');
+        return changed;
+      },
+      remove: async (id, revision) => {
+        await this.authenticatedRequest(one(id), 'DELETE', undefined, signal, revised(revision));
+      },
+      mark: async (id, mark, set) => {
+        const target = `${one(id)}/${mark === 'favourite' ? 'favourite' : 'opens-first'}`;
+        await this.authenticatedRequest(target, set ? 'PUT' : 'DELETE', undefined, signal);
       },
     };
   }
@@ -871,6 +929,7 @@ export class PlatformModelSource implements ModelSource {
           ...(this.sessionUrl && this.config.access === undefined ? { models: this.modelRegister(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { servicePrincipals: this.servicePrincipals(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined && !scoped ? { sharedReports: this.sharedReports(signal) } : {}),
+          ...(this.sessionUrl && this.config.access === undefined && !scoped ? { searches: this.searches(signal) } : {}),
           ...(this.sessionUrl && this.config.access === undefined ? { metamodelSets: this.metamodelSets(signal) } : {}),
           ...(scoped ? { visibleGraphRoles: Object.freeze(manifest.graphs.map(graph => graph.role)) } : {}),
           branches: () => this.branches(signal),

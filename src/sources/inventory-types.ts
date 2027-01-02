@@ -21,6 +21,7 @@ export interface InventoryTypeFacetGroup {
 interface InventoryTypes {
   revision: number;
   byElement: ReadonlyMap<string, readonly string[]>;
+  used: ReadonlySet<string>;
   facetIris: ReadonlySet<string>;
   groups: InventoryTypeFacetGroup[];
 }
@@ -93,7 +94,7 @@ function buildInventoryTypes(editor: EditableModel): InventoryTypes {
     }
     return { label, types: roots };
   });
-  return { revision: editor.dataRevision, byElement, facetIris: new Set(options.keys()), groups };
+  return { revision: editor.dataRevision, byElement, used, facetIris: new Set(options.keys()), groups };
 }
 
 function indexFor(editor: EditableModel): InventoryTypes {
@@ -109,6 +110,11 @@ export function inventoryTypeMatcher(editor: EditableModel | undefined, types: r
   if (!selected.size) return () => true;
   const byElement = editor && indexFor(editor).byElement;
   return row => byElement?.get(row.iri)?.some(type => selected.has(type)) ?? selected.has(row.type);
+}
+
+/** Returns the types that at least one element of the model has, each with its more general types (Req 6.1). */
+export function inventoryTypesInUse(editor: EditableModel): ReadonlySet<string> {
+  return indexFor(editor).used;
 }
 
 export function inventoryTypeCounts(editor: EditableModel, rows: readonly ElementRow[]): Map<string, number> {

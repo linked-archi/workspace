@@ -13,6 +13,7 @@ import {
 } from './model-addition-checks.mjs';
 import { checkReportImages, checkReportSvg } from './report-image-checks.mjs';
 import { checkShopDiagramComparison, stageShopDiagramMove } from './review-diagram-checks.mjs';
+import { keepSearch, openSearch, searchAction, searchEntry, searchesButton, searchesPanel, showSearches } from './search-checks.mjs';
 
 const shopFindings = JSON.parse(await readFile(new URL(
   '../node_modules/@linked.archi/kernel/fixtures/interoperability/expected-findings.json', import.meta.url,
@@ -1396,15 +1397,15 @@ mg:semantic {
     }
   });
 
-  await check('persists private inventory views and isolates named sources under the host CSP (Req 6.7, 15.1)', async () => {
+  await check('keeps private searches of Inventory in the browser and isolates named sources under the host CSP (Req 6.7, 15.1)', async () => {
     const localPage = await open('/host-test/');
     const local = localPage.locator('#first');
-    const source = 'saved-views-primary';
+    const source = 'searches-primary';
     const name = 'Payment components';
     const am4 = 'https://meta.linked.archi/archimate4/onto#';
-    const savedViews = local.getByRole('button', { name: /^(Saved views|View: )/ });
-    const saved = local.getByRole('region', { name: 'Saved views', exact: true });
-    const choice = saved.getByRole('combobox', { name: 'Saved view', exact: true });
+    const searches = searchesButton(local);
+    const kept = searchesPanel(local);
+    const entry = searchEntry(kept, name);
     const columns = local.getByRole('button', { name: 'Columns', exact: true });
     const columnPanel = local.getByRole('region', { name: 'Columns', exact: true });
     const grid = local.getByRole('grid', { name: 'Inventory', exact: true });
@@ -1415,7 +1416,7 @@ mg:semantic {
     const removeClause = local.getByRole('button', { name: 'Remove Realization filter for Gift wrapping', exact: true });
     const removeProperty = local.getByRole('button', { name: 'Remove Definition has no value filter', exact: true });
     const width = columnPanel.getByRole('spinbutton', { name: 'Definition width (pixels)', exact: true });
-    const noViews = saved.getByText('No saved views yet.', { exact: true });
+    const noSearches = kept.getByText('No searches yet.', { exact: true });
     const noChanges = local.getByText('No changes', { exact: true });
 
     async function openSource(sourceId) {
@@ -1429,14 +1430,14 @@ mg:semantic {
         };
       }), sourceId);
       await local.getByRole('link', { name: 'Inventory', exact: true }).click();
-      await savedViews.click();
+      await searches.click();
     }
 
     try {
       await localPage.setViewportSize({ width: 1440, height: 900 });
       await openSource(source);
-      await noViews.waitFor();
-      await saved.getByText('Your views are saved privately in this browser.', { exact: true }).waitFor();
+      await noSearches.waitFor();
+      await kept.getByText('Your searches are kept in this browser. Nobody else sees them.', { exact: true }).waitFor();
       await search.fill('Pay');
       await component.check();
       await applyRelation(local, relation.getByRole('button', { name: 'Add relation filter…', exact: true }),
@@ -1455,31 +1456,36 @@ mg:semantic {
       await columnPanel.getByRole('combobox', { name: 'Sort by', exact: true }).selectOption({ label: 'Name' });
       await columnPanel.getByRole('combobox', { name: 'Sort direction', exact: true }).selectOption('descending');
       const beforeSettings = (await grid.boundingBox()).y;
-      await savedViews.click();
+      await searches.click();
       assert.equal(await columnPanel.isVisible(), false);
       assert.equal((await grid.boundingBox()).y, beforeSettings);
-      await saved.getByRole('textbox', { name: 'View name', exact: true }).fill(name);
-      await saved.getByRole('button', { name: 'Save view', exact: true }).click();
-      await saved.getByText(`Saved ${name}.`, { exact: true }).waitFor();
-      assert.equal((await savedViews.textContent()).trim(), `View: ${name}`);
+      await kept.getByRole('button', { name: 'Save as…', exact: true }).click();
+      // The browser keeps a name with a search, and no description.
+      assert.equal(await kept.getByRole('textbox').count(), 1);
+      await kept.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+      await kept.getByRole('button', { name: 'Save search', exact: true }).click();
+      await kept.getByText(`Saved ${name}.`, { exact: true }).waitFor();
+      assert.equal((await searches.textContent()).trim(), `Search: ${name}`);
+      // A search that the browser keeps has no address, no group and no marks: they would mean nothing to anybody else.
+      assert.equal(await localPage.evaluate(() => location.hash), '#/inventory');
+      assert.equal(await kept.getByRole('heading').count(), 0);
+      assert.equal(await entry.getByRole('button', { name: `Favourite: ${name}`, exact: true }).count(), 0);
       await noChanges.waitFor();
-      await choice.press('Escape');
-      await saved.waitFor({ state: 'hidden' });
-      assert.equal(await savedViews.evaluate(button => button.getRootNode().activeElement === button), true);
+      await entry.getByRole('button', { name, exact: true }).press('Escape');
+      await kept.waitFor({ state: 'hidden' });
+      assert.equal(await searches.evaluate(button => button.getRootNode().activeElement === button), true);
 
       await localPage.reload();
       await localPage.waitForFunction(() => document.getElementById('log')?.textContent.includes('first la-ready'));
       await openSource(source);
       assert.deepEqual(await headers.allTextContents(), ['Name', 'Type', 'Identity']);
       assert.equal(await search.inputValue(), '');
-      await choice.selectOption({ label: name });
-      await saved.getByRole('button', { name: 'Apply view', exact: true }).click();
-      await saved.getByText(`Applied ${name}.`, { exact: true }).waitFor();
+      await openSearch(local, name);
       assert.equal(await search.inputValue(), 'Pay');
       await search.fill('Payments');
-      assert.match(await savedViews.textContent(), /Modified/);
+      assert.match(await searches.textContent(), /Modified/);
       await search.fill('Pay');
-      assert.doesNotMatch(await savedViews.textContent(), /Modified/);
+      assert.doesNotMatch(await searches.textContent(), /Modified/);
       assert.equal(await component.isChecked(), true);
       await removeClause.waitFor();
       await removeProperty.waitFor();
@@ -1488,19 +1494,20 @@ mg:semantic {
       assert.equal(await headers.first().evaluate(cell => cell.hasAttribute('data-frozen')), true);
       assert.equal(await grid.getByRole('columnheader', { name: 'Name', exact: true }).getAttribute('aria-sort'), 'descending');
       await columns.click();
-      assert.equal(await saved.isVisible(), false);
+      assert.equal(await kept.isVisible(), false);
       assert.equal(await width.inputValue(), '253');
       await noChanges.waitFor();
       assert.equal(await local.getByRole('button', { name: 'Undo', exact: true }).isDisabled(), true);
 
-      await openSource('saved-views-isolated');
-      await noViews.waitFor();
+      await openSource('searches-isolated');
+      await noSearches.waitFor();
       await openSource(source);
-      await choice.selectOption({ label: name });
-      await saved.getByRole('button', { name: 'Remove view', exact: true }).click();
-      await saved.getByText(`Removed ${name}.`, { exact: true }).waitFor();
+      await searchAction(local, name, 'Remove');
+      await entry.getByText(`Remove ${name}?`, { exact: true }).waitFor();
+      await entry.getByRole('button', { name: 'Remove', exact: true }).click();
+      await kept.getByText(`Removed ${name}.`, { exact: true }).waitFor();
       await openSource(source);
-      await noViews.waitFor();
+      await noSearches.waitFor();
       await noChanges.waitFor();
     } finally {
       await localPage.close();
@@ -1883,12 +1890,18 @@ mg:semantic {
     }
   });
 
-  /** Puts the workspace of a hosted session into the test page, and waits until its model is open. */
-  async function mountHostedSession(hostedPage) {
+  /**
+   * Puts the workspace of a hosted session into the test page, and waits until its model is open. With `address`,
+   * the workspace starts at that address of its own, such as `#/inventory`, as in a page that is opened with it.
+   */
+  async function mountHostedSession(hostedPage, address) {
     const workspace = hostedPage.locator('#first');
-    await workspace.evaluate(element => new Promise((resolve, reject) => {
+    await workspace.evaluate((element, address) => new Promise((resolve, reject) => {
       element.addEventListener('la-ready', resolve, { once: true });
       element.addEventListener('la-error', event => reject(new Error(event.detail.message)), { once: true });
+      // The address changes in the same task as the configuration. The workspace that the page started with is
+      // taken away before the browser reports the change, so only the hosted session reads the address.
+      if (address) location.hash = address;
       element.config = {
         assetBase: new URL('/dist/', location.href).href,
         modelAddress: ({ id }) => `/models/${id}`,
@@ -1896,7 +1909,7 @@ mg:semantic {
         source: { kind: 'platform', url: '/platform/api/v1', tenantId: 'team', modelId: 'shop', authentication: 'session',
           assetManifestUrl: '/platform-assets.json', assetBase: '/dist/' },
       };
-    }));
+    }), address);
     return workspace;
   }
 
@@ -2077,6 +2090,246 @@ mg:semantic {
       await question.getByRole('button', { name: 'Sign out', exact: true }).click();
       await hostedPage.waitForURL(url => url.search === '?signed-out');
       assert.deepEqual(await stored(), []);
+    } finally {
+      await hostedPage.close();
+    }
+  });
+
+  await check('keeps, shares, marks and opens the searches of Inventory in a hosted session (Req 4.2, 6.7)', async () => {
+    const am4 = 'https://meta.linked.archi/archimate4/onto#';
+    const definition = more => ({ kind: 'inventory', version: 1, columns: { order: ['name', 'type', 'iri'] }, ...more });
+    const { hosted, hostedPage, workspace } = await openHostedSession({
+      actorId: `oidc-${'1'.repeat(64)}`, account: { name: 'Alex Example', email: 'alex@example.test' },
+      searches: { add: true, share: true, manage: false } });
+    // Another member shared these two. The second is of a kind that this workspace does not know.
+    const services = hosted.searches.share({ name: 'Services and plateaus', description: 'What the shop offers',
+      definition: definition({ types: [am4 + 'Service', am4 + 'Plateau'] }) });
+    hosted.searches.share({ name: 'Service matrix', definition: { kind: 'matrix', rows: [] } });
+    const button = searchesButton(workspace);
+    const panel = searchesPanel(workspace);
+    const groups = () => panel.getByRole('heading', { level: 2 }).allInnerTexts();
+    const grid = workspace.getByRole('grid', { name: 'Inventory', exact: true });
+    const search = workspace.getByRole('searchbox', { name: 'Search', exact: true });
+    const notice = workspace.locator('.law-inventory-search-notice');
+    const address = () => hostedPage.evaluate(() => location.hash);
+    const addressed = hash => hostedPage.waitForFunction(wanted => location.hash === wanted, hash);
+    const kept = name => hosted.searches.list().find(item => item.name === name);
+    const closePanel = async () => {
+      await hostedPage.keyboard.press('Escape');
+      await panel.waitFor({ state: 'hidden' });
+    };
+    try {
+      await workspace.getByRole('link', { name: 'Inventory', exact: true }).click();
+      await grid.getByRole('link', { name: 'Payments', exact: true }).waitFor();
+      assert.equal((await button.textContent()).trim(), 'Searches');
+
+      // The shared searches of another member are listed with who shared them. This account changes none of them.
+      await showSearches(workspace);
+      await panel.getByText('A search is yours alone until you share it. A shared search is for everybody who reads this model.',
+        { exact: true }).waitFor();
+      const shared = searchEntry(panel, 'Services and plateaus');
+      await shared.getByText('Shared by Robin Example', { exact: true }).waitFor();
+      await shared.getByText('What the shop offers', { exact: true }).waitFor();
+      assert.deepEqual(await groups(), ['Shared']);
+      await shared.getByRole('button', { name: 'Actions for Services and plateaus', exact: true }).click();
+      assert.deepEqual(await shared.locator('.law-inventory-search-actions').getByRole('button').allInnerTexts(),
+        ['Copy address', 'Use when Inventory opens', 'Save a copy…']);
+      // The panel stays inside the page, whatever the page's width.
+      const cutOff = [];
+      for (const width of [320, 380, 720, 1280]) {
+        await hostedPage.setViewportSize({ width, height: 900 });
+        const box = await panel.evaluate(shown => {
+          const { left, right } = shown.getBoundingClientRect();
+          return { left: Math.round(left), right: Math.round(right), page: innerWidth, overflows: shown.scrollWidth > shown.clientWidth };
+        });
+        if (box.left < 0 || box.right > box.page || box.overflows) cutOff.push({ width, ...box });
+      }
+      assert.equal(cutOff.length, 0, `the panel does not fit the page at these widths: ${JSON.stringify(cutOff)}`);
+      await hostedPage.setViewportSize({ width: 1280, height: 720 });
+
+      // A search that this workspace cannot read is listed and not opened.
+      await searchEntry(panel, 'Service matrix').getByRole('button', { name: 'Service matrix', exact: true }).click();
+      await panel.getByRole('alert').getByText('This version of the workspace cannot read this search.', { exact: true }).waitFor();
+      assert.equal((await button.textContent()).trim(), 'Searches');
+
+      // A shared search opens with its filters, and the address names it. A type that no element of this model has
+      // finds nothing, and Inventory says so.
+      await openSearch(workspace, 'Services and plateaus');
+      await addressed(`#/inventory?search=${services}`);
+      await workspace.getByText(/^Nothing in this model matches: Type: .*Plateau$/).waitFor();
+      assert.equal(await workspace.locator('.law-inventory-filter-chip-empty').count(), 1);
+      await grid.getByRole('link', { name: 'Card payment', exact: true }).waitFor();
+      assert.equal(await grid.getByRole('link', { name: 'Payments', exact: true }).count(), 0);
+
+      // Closing the search gives the whole Inventory back, and an address that names no search.
+      await showSearches(workspace);
+      await panel.getByRole('button', { name: 'Close search', exact: true }).click();
+      await panel.getByText('Closed Services and plateaus. Inventory shows every element again.', { exact: true }).waitFor();
+      await addressed('#/inventory');
+      assert.equal((await button.textContent()).trim(), 'Searches');
+      await grid.getByRole('link', { name: 'Payments', exact: true }).waitFor();
+      await closePanel();
+
+      // The account keeps a search of its own. The platform keeps it, with its description.
+      await search.fill('Pay');
+      await keepSearch(workspace, 'Payment things', 'Everything with Pay in its name');
+      const own = kept('Payment things').id;
+      assert.deepEqual([kept('Payment things').shared, kept('Payment things').definition.search, kept('Payment things').description],
+        [false, 'Pay', 'Everything with Pay in its name']);
+      await addressed(`#/inventory?search=${own}`);
+      // The host learns which search is open from the path that the workspace reports.
+      assert.ok((await hostedPage.locator('#log').textContent()).includes(`first la-navigate {"path":"/inventory?search=${own}"}`));
+      assert.equal((await button.textContent()).trim(), 'Search: Payment things');
+      assert.deepEqual(await groups(), ['Mine', 'Shared']);
+      assert.equal(await searchEntry(panel, 'Payment things').getByRole('button', { name: 'Payment things', exact: true })
+        .getAttribute('aria-current'), 'true');
+      await closePanel();
+
+      // Another filter shows as a change to the open search, and Save keeps it in the same search.
+      await search.fill('Payments');
+      await button.getByText('Modified', { exact: true }).waitFor();
+      await showSearches(workspace);
+      await panel.getByRole('button', { name: 'Save', exact: true }).click();
+      await panel.getByText('Saved Payment things.', { exact: true }).waitFor();
+      assert.deepEqual([kept('Payment things').id, kept('Payment things').definition.search], [own, 'Payments']);
+      assert.equal(await button.getByText('Modified', { exact: true }).count(), 0);
+
+      await searchAction(workspace, 'Payment things', 'Share');
+      await panel.getByText('Payment things is shared with everybody who reads this model.', { exact: true }).waitFor();
+      await searchEntry(panel, 'Payment things').getByText('Shared by you', { exact: true }).waitFor();
+      assert.equal(kept('Payment things').shared, true);
+      await closePanel();
+
+      // A curator changes the shared search. The panel says so, and a save on top of that change is refused once.
+      hosted.searches.change(own, { definition: definition({ search: 'Card' }) });
+      await search.fill('Gift');
+      await showSearches(workspace);
+      await panel.getByText('Somebody changed Payment things since you opened it. Open it again to see it as it is now.',
+        { exact: true }).waitFor();
+      await panel.getByRole('button', { name: 'Save', exact: true }).click();
+      await panel.getByRole('alert').getByText('Somebody else changed this search in the meantime, and nothing was saved. '
+        + 'Save again to replace their version, or use Save as… to keep both.', { exact: true }).waitFor();
+      assert.equal(kept('Payment things').definition.search, 'Card');
+      await panel.getByRole('button', { name: 'Save', exact: true }).click();
+      await panel.getByText('Saved Payment things.', { exact: true }).waitFor();
+      assert.equal(kept('Payment things').definition.search, 'Gift');
+
+      // The address of a search is copied for the person to send. It is the address of the host's page.
+      await hostedPage.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+      await searchAction(workspace, 'Payment things', 'Copy address');
+      await panel.getByText('Copied the address of Payment things.', { exact: true }).waitFor();
+      assert.equal(await hostedPage.evaluate(() => navigator.clipboard.readText()), `${origin}/host-test/#/inventory?search=${own}`);
+
+      // The account's marks: the search that Inventory opens with, and a favourite.
+      await searchAction(workspace, 'Payment things', 'Use when Inventory opens');
+      await panel.getByText('Inventory opens with Payment things from now on.', { exact: true }).waitFor();
+      await searchEntry(panel, 'Payment things').getByText('Shared by you · Opens with Inventory', { exact: true }).waitFor();
+      await shared.getByRole('button', { name: 'Favourite: Services and plateaus', exact: true }).click();
+      await panel.getByText('Services and plateaus is a favourite.', { exact: true }).waitFor();
+      assert.deepEqual(await groups(), ['Favourites', 'Mine', 'Shared']);
+      assert.deepEqual(hosted.searches.requests, ['POST', 'PATCH Payment things', 'PATCH Payment things', 'PATCH Payment things',
+        'PATCH Payment things', 'PUT Payment things/opens-first', 'PUT Services and plateaus/favourite']);
+
+      // The page is loaded again. Inventory opens with the chosen search, and its address follows.
+      await hostedPage.goto(`${origin}/host-test/`);
+      await mountHostedSession(hostedPage);
+      await workspace.getByRole('link', { name: 'Inventory', exact: true }).click();
+      await workspace.getByRole('button', { name: 'Search: Payment things', exact: true }).waitFor();
+      await addressed(`#/inventory?search=${own}`);
+      assert.equal(await search.inputValue(), 'Gift');
+      await grid.getByRole('link', { name: 'Gift wrapping', exact: true }).waitFor();
+
+      // *Jump to…* lists the favourite searches under the elements, and opens one from any screen. A text that no
+      // element has finds a search by its name, and Enter opens the first one.
+      await workspace.getByRole('link', { name: 'Home', exact: true }).click();
+      await workspace.getByRole('button', { name: 'Jump to…', exact: true }).click();
+      const jump = workspace.getByRole('dialog', { name: 'Jump to…', exact: true });
+      const jumpField = jump.getByRole('searchbox', { name: 'Search elements', exact: true });
+      const favourites = jump.getByRole('list', { name: 'Favourite searches', exact: true });
+      assert.deepEqual(await favourites.getByRole('button').allInnerTexts(), ['Services and plateaus']);
+      await jumpField.fill('no such thing');
+      await jump.getByText('No matching elements.', { exact: true }).waitFor();
+      assert.equal(await favourites.count(), 0);
+      await jumpField.fill('and PLATEAUS');
+      await jump.getByText('No matching elements. Matching favourite searches: 1.', { exact: true }).waitFor();
+      await jumpField.press('Enter');
+      await jump.waitFor({ state: 'hidden' });
+      await workspace.getByRole('button', { name: 'Search: Services and plateaus', exact: true }).waitFor();
+      await addressed(`#/inventory?search=${services}`);
+
+      // With another search open, the arrow keys reach the favourite from the field, and the favourite opens.
+      await openSearch(workspace, 'Payment things');
+      await addressed(`#/inventory?search=${own}`);
+      await workspace.getByRole('link', { name: 'Home', exact: true }).click();
+      await workspace.getByRole('button', { name: 'Jump to…', exact: true }).click();
+      const focused = () => favourites.getByRole('button', { name: 'Services and plateaus', exact: true })
+        .evaluate(button => button === button.getRootNode().activeElement);
+      await jumpField.press('ArrowDown');
+      assert.equal(await focused(), true);
+      // Where a text finds elements as well, the arrow keys go through the elements and on to the favourite.
+      await jumpField.fill('ser');
+      await favourites.getByRole('button').waitFor();
+      const found = await jump.getByRole('list', { name: 'Search results', exact: true }).getByRole('button').count();
+      assert.ok(found > 0, 'the text finds elements as well as the favourite search');
+      await jumpField.press('ArrowDown');
+      for (let element = 0; element < found; element++) {
+        assert.equal(await focused(), false);
+        await hostedPage.keyboard.press('ArrowDown');
+      }
+      assert.equal(await focused(), true);
+      await hostedPage.keyboard.press('Enter');
+      await jump.waitFor({ state: 'hidden' });
+      await workspace.getByRole('button', { name: 'Search: Services and plateaus', exact: true }).waitFor();
+      await addressed(`#/inventory?search=${services}`);
+
+      // An address of a search that does not exist, or that is not shared with the account, opens nothing and says so.
+      await hostedPage.evaluate(() => { location.hash = '#/inventory?search=99999999-0000-4000-8000-000000000000'; });
+      await notice.getByText('This search does not exist, or it is not shared with you.', { exact: true }).waitFor();
+      await addressed(`#/inventory?search=${services}`);
+      assert.equal((await button.textContent()).trim(), 'Search: Services and plateaus');
+      await notice.getByRole('button', { name: 'Dismiss', exact: true }).click();
+      await notice.waitFor({ state: 'detached' });
+
+      // Another member shares a search while this page is open, and sends its address. The page reads the searches
+      // again for the address, so the search opens.
+      const sent = hosted.searches.share({ name: 'Gift things', definition: definition({ search: 'Gift' }) });
+      await hostedPage.evaluate(hash => { location.hash = hash; }, `#/inventory?search=${sent}`);
+      await workspace.getByRole('button', { name: 'Search: Gift things', exact: true }).waitFor();
+      await addressed(`#/inventory?search=${sent}`);
+      assert.equal(await search.inputValue(), 'Gift');
+      assert.equal(await notice.count(), 0);
+
+      // A link into Inventory that names a type shows that type, and closes the open search.
+      const byType = `#/inventory?type=${encodeURIComponent(am4 + 'ApplicationComponent')}`;
+      await hostedPage.evaluate(hash => { location.hash = hash; }, byType);
+      await workspace.getByRole('button', { name: 'Searches', exact: true }).waitFor();
+      await grid.getByRole('link', { name: 'Payments', exact: true }).waitFor();
+      assert.equal(await grid.getByRole('link', { name: 'Card payment', exact: true }).count(), 0);
+      assert.equal(await address(), byType);
+
+      // A page that is opened with the address of a search shows that search, and not the one that the account
+      // chose for Inventory. Closing the search leaves Inventory without one.
+      await hostedPage.goto(`${origin}/host-test/`);
+      await mountHostedSession(hostedPage, `#/inventory?search=${services}`);
+      await workspace.getByRole('button', { name: 'Search: Services and plateaus', exact: true }).waitFor();
+      await addressed(`#/inventory?search=${services}`);
+      await grid.getByRole('link', { name: 'Card payment', exact: true }).waitFor();
+      await showSearches(workspace);
+      await panel.getByRole('button', { name: 'Close search', exact: true }).click();
+      await panel.getByText('Closed Services and plateaus. Inventory shows every element again.', { exact: true }).waitFor();
+      await addressed('#/inventory');
+      await closePanel();
+      await grid.getByRole('link', { name: 'Payments', exact: true }).waitFor();
+      assert.equal((await button.textContent()).trim(), 'Searches');
+
+      // A page that is opened with the address of a search that the account does not see says so. It opens no
+      // other search in its place, and its address names none.
+      await hostedPage.goto(`${origin}/host-test/`);
+      await mountHostedSession(hostedPage, '#/inventory?search=99999999-0000-4000-8000-000000000000');
+      await notice.getByText('This search does not exist, or it is not shared with you.', { exact: true }).waitFor();
+      await addressed('#/inventory');
+      await grid.getByRole('link', { name: 'Payments', exact: true }).waitFor();
+      assert.equal((await button.textContent()).trim(), 'Searches');
     } finally {
       await hostedPage.close();
     }

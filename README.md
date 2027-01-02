@@ -92,7 +92,10 @@ newer kernel may not load a set an earlier one loaded. **New branch** starts a b
 Review shows the branch's published and working branches in Git, with **Publish to Git** and **Submit Git
 changes for review** for a change made in a modeller. In **Reports**, the members who can open the whole
 model find its **Shared reports**: an editor shares a saved definition with **Share report**, and its author
-or a curator removes it. Each says who shared it, by name.
+or a curator removes it. Each says who shared it, by name. In **Inventory**, the platform keeps the **Searches**
+for the model. Every member who can open the whole model keeps searches of their own. An analyst, an editor, a
+curator or an administrator shares one with the other members, and a curator or an administrator also changes,
+stops sharing or removes a search that another member shared.
 [Platform source setup](docs/embedding.md#platform-source)
 
 Build the Workspace, then run `make qualify-workspace-oidc WORKSPACE_CHECKOUT=../linked-archi-workspace`
@@ -136,7 +139,8 @@ subclasses, even when the taxonomy places a subtype in another group. Each count
 Use **Add filter…** beside search to find a type, relationship or SHACL field. Search relationship targets
 by their labels or IRIs. Select a filter chip to revise it, or use its remove button. **Clear all filters**
 restores the full result set. The rail keeps frequently used facets and opens from **Filters** on narrow screens.
-Private saved views restore the field conditions and show when the current settings differ from the saved view.
+A search that you keep restores the field conditions, and the **Searches** button shows **Modified** when the
+filters or the columns have changed since.
 The virtual grid supports keyboard navigation. The Columns chooser adds fields from the current result types'
 SHACL shapes and supports sorting, width, order and one frozen column. In **Spreadsheet**, **Export CSV**
 and **Export Excel** use the filtered rows, sort and visible columns. Identity exports use the full IRI.
@@ -225,10 +229,16 @@ An organisation can use the ADMS property in a Studio-authored field. [ADMS stat
 The **Source** facet appears when model RDF identifies origins for elements or their current values. It shows the
 source names recorded in RDF and counts each matching element once per source.
 After validation, use **Elements with findings** to show elements with any finding or narrow the inventory by
-SHACL severity. Use **Saved views** to name and restore filters, including tag, status, source and severity choices,
-along with columns and sort settings privately in the browser.
-**Save as catalog** adds an RDF catalog of the current matching elements to the draft. la-gram can open it
-from the saved model.
+SHACL severity. Use **Searches** to keep the filters under a name, including tag, status, source and severity
+choices, along with the columns and the sort. **Save as…** keeps a new search, **Save** changes the open one,
+and **Close search** shows every element again. For a local file, the searches stay in the browser and nobody
+else sees them. On a hosted platform, the platform keeps them for the model: a search is yours alone until you
+**Share** it with everybody who reads the model. There you also mark favourites, which **Jump to** lists,
+choose the search that Inventory opens with, and use **Copy address** to send a search to somebody. When two
+people change one search, the second **Save** is refused and says so. Inventory names the filters that nothing
+in the model matches, for example a type that the model no longer has.
+The form behind **Save as…** also has **Save as catalog**, which adds an RDF catalog of the current matching
+elements to the draft. la-gram can open it from the saved model.
 The browser benchmark exercises scrolling and filtering on 10,000 elements, including elements outside
 diagrams. Open time includes preparing the local kernel's query store.
 Use Tab to enter the inventory grid and the arrow keys to move within it. In selection mode, press Up Arrow

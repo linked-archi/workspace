@@ -11,9 +11,10 @@ const router = useRouter();
 const trigger = ref<HTMLButtonElement>();
 const dialog = ref<HTMLDialogElement>();
 const search = ref<HTMLInputElement>();
-const list = ref<HTMLUListElement>();
+const lists = ref<HTMLElement>();
 const titleId = useId();
 const statusId = useId();
+const searchesId = useId();
 const query = ref('');
 const text = computed(() => query.value.trim());
 const available = computed(() => session.status === 'open' && !!session.openModel);
@@ -21,6 +22,8 @@ const results = computed(() => text.value ? session.jumpResults(text.value).map(
   ...result,
   image: imageUrl(result.glyph, dialog.value?.ownerDocument.baseURI),
 })) : []);
+// The account's favourite searches of Inventory, under the elements (Req 4.2, 6.7).
+const searches = computed(() => session.jumpSearches(text.value));
 
 let workspace: HTMLElement | null = null;
 let opener: HTMLElement | undefined;
@@ -69,6 +72,12 @@ function select(iri: string) {
   void router.push({ name: 'element', query: { iri } });
 }
 
+function openSearch(id: string) {
+  restoreFocus = false;
+  dialog.value?.close();
+  void router.push({ name: 'inventory', query: { search: id } });
+}
+
 function navigate(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing) return;
   if (event.key === 'Escape') {
@@ -80,15 +89,15 @@ function navigate(event: KeyboardEvent) {
   const input = search.value;
   if (event.target === input && event.key === 'Enter') {
     const first = results.value[0];
-    if (first) {
-      event.preventDefault();
-      select(first.iri);
-    }
+    const search = searches.value[0];
+    if (first || search) event.preventDefault();
+    if (first) select(first.iri);
+    else if (search) openSearch(search.id);
     return;
   }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
 
-  const buttons = Array.from(list.value?.querySelectorAll('button') ?? []);
+  const buttons = Array.from(lists.value?.querySelectorAll('button') ?? []);
   const from = buttons.indexOf(event.target as HTMLButtonElement);
   if (from < 0 && event.target !== input) return;
   const next = event.key === 'ArrowDown' ? buttons[from + 1] : buttons[from - 1] ?? input;
@@ -113,17 +122,28 @@ function navigate(event: KeyboardEvent) {
       <input ref="search" v-model="query" type="search" :aria-label="t('jump.search')" :placeholder="t('jump.placeholder')"
         :aria-controls="statusId" autocomplete="off" autofocus>
       <p :id="statusId" class="law-jump-message" role="status" aria-atomic="true">
-        {{ text ? (results.length ? t('jump.showing', { count: results.length }) : t('jump.empty')) : '' }}
+        {{ !text ? '' : results.length ? t('jump.showing', { count: results.length })
+          : searches.length ? t('jump.onlySearches', { count: searches.length }) : t('jump.empty') }}
       </p>
-      <ul v-if="results.length" ref="list" class="law-jump-results" :aria-label="t('jump.results')">
-        <li v-for="result in results" :key="result.iri">
-          <button type="button" class="law-jump-result" @click="select(result.iri)">
-            <img v-if="result.image" :src="result.image" alt="" width="20" height="20" decoding="async" referrerpolicy="no-referrer">
-            <span>{{ result.label }}</span>
-            <small>{{ result.typeLabel }}</small>
-          </button>
-        </li>
-      </ul>
+      <div ref="lists">
+        <ul v-if="results.length" class="law-jump-results" :aria-label="t('jump.results')">
+          <li v-for="result in results" :key="result.iri">
+            <button type="button" class="law-jump-result" @click="select(result.iri)">
+              <img v-if="result.image" :src="result.image" alt="" width="20" height="20" decoding="async" referrerpolicy="no-referrer">
+              <span>{{ result.label }}</span>
+              <small>{{ result.typeLabel }}</small>
+            </button>
+          </li>
+        </ul>
+        <template v-if="searches.length">
+          <h3 :id="searchesId">{{ t('jump.searches') }}</h3>
+          <ul class="law-jump-results" :aria-labelledby="searchesId">
+            <li v-for="search in searches" :key="search.id">
+              <button type="button" class="law-jump-result" @click="openSearch(search.id)">{{ search.name }}</button>
+            </li>
+          </ul>
+        </template>
+      </div>
     </dialog>
   </div>
 </template>

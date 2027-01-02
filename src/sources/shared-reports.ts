@@ -1,5 +1,6 @@
 import { readReportDefinition, type ReportDefinition } from '../model/report-definition';
 import { AUTHOR_NAME_LENGTH, isShownName } from './account';
+import { canonicalJson } from './canonical-json';
 
 /** The longest name the platform keeps for a shared definition. */
 export const SHARED_REPORT_NAME_LENGTH = 120;
@@ -72,14 +73,8 @@ export function canRemoveSharedReport(access: SharedReportAccess | undefined, re
   return !!access && (access.manage || (access.add && report.own));
 }
 
-/** JSON with each object's keys in order, so that two records compare whatever order a store kept them in. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key, part: unknown) => part && typeof part === 'object' && !Array.isArray(part)
-    ? Object.fromEntries(Object.entries(part).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : part);
-}
-
 export function sameReportDefinition(a: ReportDefinition | undefined, b: ReportDefinition | undefined): boolean {
-  return !!a && !!b && canonical(a) === canonical(b);
+  return !!a && !!b && canonicalJson(a) === canonicalJson(b);
 }
 
 /** The platform's list. Text in it is another account's: it is checked here and rendered as text. */

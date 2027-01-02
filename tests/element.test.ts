@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defineLaWorkspace, type LaWorkspaceElement, type WorkspaceConfig } from '@linked.archi/workspace';
 import { createStubSource } from '@linked.archi/workspace/testing';
 import { urlRoutingOwner } from '../src/element/routing-owner';
+import { EDITOR, actor, searchServer, searchSource } from './search-server';
 
 /** Lets microtasks, the router's navigation and the stub source's promises run. */
 async function settle(): Promise<void> {
@@ -90,6 +91,31 @@ describe('<la-workspace>', () => {
     await settle();
     expect(heading(second.element)).toBe('Reports');
     expect(location.hash).toBe('#/inventory');
+  });
+
+  it('offers the address of a search only in the instance that routes through the address (Req 4.3, 6.7)', async () => {
+    const account = searchServer().account(actor('a'), 'Ada Example', EDITOR);
+    await account.searches.add({ name: 'Orders', definition: {
+      kind: 'inventory', version: 1, search: 'order', columns: { order: ['name', 'type'] },
+    } });
+    const first = workspace({ routing: 'hash' }, { source: searchSource(account).source });
+    const second = workspace({ routing: 'hash' }, { source: searchSource(account).source });
+    await settle();
+    /** Shows the actions of the search in the panel of Inventory, and returns their names. */
+    const actions = async (element: LaWorkspaceElement) => {
+      (shadow(element).querySelector('nav a[href$="/inventory"]') as HTMLAnchorElement).click();
+      await settle();
+      shadow(element).querySelector<HTMLButtonElement>('.law-inventory-search-button')!.click();
+      await settle();
+      shadow(element).querySelector<HTMLButtonElement>('[data-search] [data-part=actions]')!.click();
+      await settle();
+      return [...shadow(element).querySelectorAll('.law-inventory-search-actions button')].map(button => button.textContent?.trim());
+    };
+
+    expect(await actions(first.element)).toEqual(['Rename…', 'Share', 'Copy address', 'Use when Inventory opens', 'Remove']);
+    // The second instance did not get the address of the page, so a search in it has no address to copy.
+    expect(second.events.find(event => event.type === 'la-error')?.detail).toMatchObject({ code: 'routing-taken' });
+    expect(await actions(second.element)).toEqual(['Rename…', 'Share', 'Use when Inventory opens', 'Remove']);
   });
 
   it('keeps two instances independent (Req 1.8, WD-3)', async () => {

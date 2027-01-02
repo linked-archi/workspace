@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useWorkspace } from '../../app/context';
 import { useCount } from '../../app/formats';
 import { imageUrl } from '../../app/image-url';
 import type { ElementRow } from '../../sources/model-source';
+import type { InventorySearchOutcome } from '../../stores/inventory-searches';
 import { useSessionStore } from '../../stores/session';
 import type { ViewDraft } from '../../model/view-draft';
 import CreateViewDialog from '../diagrams/CreateViewDialog.vue';
@@ -14,7 +15,7 @@ import InventoryColumns from './InventoryColumns.vue';
 import InventoryFacetGroup from './InventoryFacetGroup.vue';
 import InventoryFilterPicker from './InventoryFilterPicker.vue';
 import InventoryGrid from './InventoryGrid.vue';
-import InventorySavedViews from './InventorySavedViews.vue';
+import InventorySearches from './InventorySearches.vue';
 import InventorySpreadsheetImport from './InventorySpreadsheetImport.vue';
 import InventoryTypeOptions from './InventoryTypeOptions.vue';
 import { flattenInventoryTypes, matchesFilterText, visibleInventoryTypes, type InventoryFilterRequest } from './inventory-filter-choices';
@@ -24,9 +25,10 @@ const session = useSessionStore();
 // The counts of the list and of the filters are written as the account's settings say (Req 15.3).
 const count = useCount();
 const route = useRoute();
+const router = useRouter();
 const name = ref('');
 const type = ref('');
-type Panel = 'filters' | 'columns' | 'views' | 'spreadsheet' | 'create';
+type Panel = 'filters' | 'columns' | 'searches' | 'spreadsheet' | 'create';
 const panel = ref<Panel>();
 const filterRequest = shallowRef<InventoryFilterRequest>({ kind: 'all' });
 let panelOpener: HTMLElement | undefined;
@@ -41,7 +43,7 @@ const bulkButton = ref<HTMLButtonElement>();
 const draftView = shallowRef<ViewDraft>();
 const viewButton = ref<HTMLButtonElement>();
 const columnPanelId = useId();
-const savedViewsPanelId = useId();
+const searchesPanelId = useId();
 const spreadsheetPanelId = useId();
 const filterPanelId = useId();
 const filterRailId = useId();
@@ -277,11 +279,113 @@ function importSpreadsheet() {
 watch([() => session.openModel, () => route.query], ([opened, query]) => {
   if (!opened || route.name !== 'inventory') return;
   if (query.type === undefined && query.findings === undefined) return;
+  // A link into Inventory that names a type or the findings asks for those elements, and not for the open search.
+  if (query.search === undefined) session.closeInventorySearch();
   const types = Array.isArray(query.type) ? query.type : [query.type];
   session.selectedTypes = [...new Set(types.filter((type): type is string => !!type))];
   session.setInventoryFindings(query.findings === '1' && !!session.validation);
   session.search = '';
 }, { immediate: true });
+
+/** Why the search that the address names, or the one that Inventory opens with, was not opened. */
+const notOpened = ref<Exclude<InventorySearchOutcome, 'done'>>();
+const notOpenedWord = computed(() => {
+  const why = notOpened.value;
+  return why === 'gone' || why === 'unreadable' || why === 'findings' ? why : 'failed';
+});
+let addressRequest = 0;
+/**
+ * The number of the call of `openSearchInAddress` that ended last, as `addressRequest` counts the calls. While a
+ * later call is on its way, the address may name a search that is still to be opened.
+ */
+let addressSettled = 0;
+
+function searchInAddress(): string {
+  const wanted = route.query.search;
+  return typeof wanted === 'string' ? wanted : '';
+}
+
+/** Resolves when no change to the searches is on its way. */
+function searchesIdle(): Promise<void> {
+  if (!session.inventorySearchesBusy) return Promise.resolve();
+  return new Promise(resolve => {
+    const stop = watch(() => session.inventorySearchesBusy, busy => {
+      if (busy) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
+/**
+ * Puts the open search into the address of the screen, so that the address can be kept and sent (Req 6.7). The
+ * address follows the search that is open, and names none when none is open. Only a search that the source keeps
+ * has an address. One that the browser keeps would mean nothing to anybody else.
+ */
+function showSearchInAddress() {
+  if (route.name !== 'inventory') return;
+  const open = session.inventorySearchesKept === 'source' ? session.activeInventorySearch?.id ?? '' : '';
+  if (open === searchInAddress()) return;
+  // While the searches are being read, or the search of the address is being opened, the address may name a search
+  // that is still to be opened.
+  if (!open && (session.inventorySearchesStatus !== 'ready' || addressSettled !== addressRequest)) return;
+  // A type or the findings in the address were applied when the address was opened. The filters are the search's now.
+  const others = Object.fromEntries(Object.entries(route.query).filter(([key]) => !['search', 'type', 'findings'].includes(key)));
+  void router.replace({ name: 'inventory', query: open ? { ...others, search: open } : others });
+}
+
+/**
+ * Opens the search that the address names. If the address names none, opens the search that the account chose for
+ * Inventory to open with, the first time that Inventory is shown for the model (Req 6.7). Says why a search was not
+ * opened, and puts the address back to the search that is open.
+ *
+ * `fresh` says that the list of searches was read just now. Otherwise the function reads the list again before it
+ * opens the search of the address. Somebody may have shared or changed that search after this page read the list,
+ * and then sent its address.
+ */
+async function openSearchInAddress(fresh: boolean) {
+  const request = ++addressRequest;
+  const status = session.inventorySearchesStatus;
+  if (route.name !== 'inventory' || !session.openModel || status === 'unavailable' || status === 'loading') return;
+  await searchesIdle();
+  if (request !== addressRequest || route.name !== 'inventory') return;
+  const wanted = searchInAddress();
+  let outcome: InventorySearchOutcome | undefined;
+  if (!wanted) {
+    outcome = await session.openFirstInventorySearch(route.query.type === undefined && route.query.findings === undefined);
+  } else {
+    // An address that names a search leaves no room for the search that Inventory opens with.
+    void session.openFirstInventorySearch(false);
+    // The browser's own searches have no address, so an address names none of them.
+    if (session.inventorySearchesKept !== 'source') outcome = status === 'ready' ? 'gone' : 'failed';
+    else if (wanted !== session.activeInventorySearch?.id) {
+      if (!fresh && status === 'ready') {
+        await session.loadInventorySearches();
+        // A change to the searches may have been sent while the list was read. No search is opened beside a change.
+        await searchesIdle();
+        if (request !== addressRequest || route.name !== 'inventory') return;
+      }
+      outcome = await session.openInventorySearch(wanted);
+    }
+  }
+  if (request !== addressRequest) return;
+  if (outcome && outcome !== 'done') notOpened.value = outcome;
+  addressSettled = request;
+  showSearchInAddress();
+}
+
+// What was said about a search of one model says nothing of the next model.
+watch(() => session.openModel, () => { notOpened.value = undefined; });
+// The address decides when it changes, and when the searches of a model have been read. Otherwise the open search
+// decides, and the address follows it. The list is fresh at the moment that its reading ends. The first call has no
+// earlier status, so it does not take the list for fresh.
+watch([() => session.openModel, () => session.inventorySearchesStatus, searchInAddress], (now, before) => {
+  void openSearchInAddress(before?.[1] !== undefined && before[1] !== 'ready' && now[1] === 'ready');
+}, { immediate: true });
+watch(() => session.activeInventorySearch?.id, open => {
+  if (open) notOpened.value = undefined;
+  showSearchInAddress();
+});
 
 watch(() => session.types, types => {
   if (!types.some(item => item.iri === type.value)) type.value = types[0]?.iri ?? '';
@@ -321,11 +425,11 @@ function clearTypes() {
                 : t('inventory.filteredResults', { count: count(session.rows.length), total: count(session.inventoryTotal) }) }}
             </p>
           </div>
-          <button v-if="session.savedInventoryViewsStatus !== 'unavailable'" type="button" class="law-inventory-view-button"
-            :aria-expanded="panel === 'views'" :title="session.activeInventoryView?.name"
-            :aria-controls="panel === 'views' ? savedViewsPanelId : undefined" @click="togglePanel('views', $event)">
-            {{ session.activeInventoryView ? t('inventory.currentView', { name: session.activeInventoryView.name }) : t('inventory.savedViews') }}
-            <small v-if="session.activeInventoryView?.modified">{{ t('inventory.viewModified') }}</small>
+          <button v-if="session.inventorySearchesStatus !== 'unavailable'" type="button" class="law-inventory-search-button"
+            :aria-expanded="panel === 'searches'" :title="session.activeInventorySearch?.name"
+            :aria-controls="panel === 'searches' ? searchesPanelId : undefined" @click="togglePanel('searches', $event)">
+            {{ session.activeInventorySearch ? t('inventory.currentSearch', { name: session.activeInventorySearch.name }) : t('inventory.searches') }}
+            <small v-if="session.activeInventorySearch?.modified">{{ t('inventory.searchModified') }}</small>
           </button>
         </div>
         <div class="law-filters law-inventory-toolbar">
@@ -353,6 +457,10 @@ function clearTypes() {
               :disabled="!session.canWrite || !session.editor">{{ t('action.create') }}</button>
           </div>
         </div>
+        <p v-if="notOpened" class="law-alert law-inventory-search-notice" role="alert">
+          <span>{{ t(`inventory.searchNotOpened.${notOpenedWord}`) }}</span>
+          <button type="button" @click="notOpened = undefined">{{ t('inventory.searchNotOpenedDismiss') }}</button>
+        </p>
         <InventoryActiveFilters @cleared="clearFacetSearches" @search="focusSearch" @edit="openFilter" />
         <div v-if="panel" class="law-inventory-overlay-anchor">
           <InventoryFilterPicker v-if="panel === 'filters'" :panel-id="filterPanelId" :request="filterRequest" @close="closePanel()" />
@@ -361,8 +469,8 @@ function clearTypes() {
             :widths="session.inventoryView.widths" :sort="visibleSort" :frozen="session.inventoryView.frozen"
             @toggle="toggleColumn" @move="moveColumn" @resize="(id, width) => session.inventoryView.widths[id] = width"
             @sort="sort => session.inventoryView.sort = sort" @freeze="id => session.inventoryView.frozen = id" />
-          <InventorySavedViews v-else-if="panel === 'views'" class="law-inventory-popover law-inventory-settings"
-            :panel-id="savedViewsPanelId" @close="closePanel()" />
+          <InventorySearches v-else-if="panel === 'searches'" class="law-inventory-popover law-inventory-settings"
+            :panel-id="searchesPanelId" @close="closePanel()" />
           <section v-else-if="panel === 'spreadsheet'" :id="spreadsheetPanelId"
             class="law-panel law-inventory-popover law-inventory-spreadsheet"
             :aria-label="t('inventory.spreadsheetActions')">

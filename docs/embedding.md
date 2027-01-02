@@ -102,8 +102,8 @@ set before the script has loaded is picked up when the element is defined. If yo
 sources, give each a stable ID, for example `{ kind: 'local', sourceId: 'architecture-sandbox' }`. An unnamed
 local source still offers recovery from its existing checkpoints.
 
-Saved inventory views and report definitions use the source ID and model IRI to scope private
-browser storage. Anonymous custom sources retain these settings for the page lifetime.
+The searches that Inventory keeps in the browser, and report definitions, use the source ID and model IRI to
+scope private browser storage. Anonymous custom sources retain these settings for the page lifetime.
 
 ## Platform source
 
@@ -353,6 +353,36 @@ definitions with **Share report** and removes what it shared; with `manage` it r
 opens like a saved one: with the metamodel assets it was made with, on the version that is open. The list is
 the platform's; the workspace keeps nothing of it and reads the account's access with it each time. A
 definition whose kind this version of the workspace does not read is listed and cannot be opened.
+
+When the platform's editing access reports `searches`, and the host sets no `access` limit, the platform keeps
+the **Searches** of Inventory for the model, and the browser keeps none. A search holds the filters, the columns
+and the sort under a name. It is its author's alone until the author shares it. Every member who reads the whole
+model sees a shared search, which says who shared it. The three rights in `searches` decide what the panel
+offers:
+
+- with `add`, the account keeps searches of its own, marks favourites and chooses the search that Inventory
+  opens with. The top bar's **Jump to** lists the favourites. An account without `add` opens the shared searches
+  and changes nothing;
+- with `share`, the account shares a search of its own, and changes or removes it while it is shared;
+- with `manage`, the account changes, stops sharing or removes the shared search of another member.
+
+A search is changed in place, so its identifier stays the same. While a search is open, the address of Inventory
+names it, as in `/portal/#/inventory?search=<id>` with hash routing, and `la-navigate` reports
+`{ path: '/inventory?search=<id>' }`. **Copy address** copies the address, where the workspace routes through
+the address bar. When the address of an open page changes to a search, the workspace reads the searches again
+first. So the address opens the search as it is now, also if it was shared after the page was loaded. Whoever
+opens the address of a search that was removed, or that is not shared with them, reads that the search does not
+exist or is not shared with them. A link into Inventory that names a type or the findings closes the open
+search.
+
+**Save** changes the search as this person opened it. If another member changed the search in the meantime,
+the platform refuses the first **Save**, and the panel says so. A second **Save** replaces the other member's
+version, and **Save as…** keeps both. A search whose definition this version of the workspace does not read is
+listed and cannot be opened. An account that reads only a part of the model has no searches.
+
+Without `searches` in the editing access, with an `access` limit, and with bearer credentials, Inventory keeps
+the searches in the browser, as it does for a local file: under the `sourceId`, or until the page is closed if
+the source has none. Nobody else sees those searches, and they have no address.
 
 Default access is `read`. Use `propose` for an editor or `publish` for a curator inspecting proposals in the branch review list.
 The server checks bearer permissions on each operation. Set an optional, non-secret and account-specific
@@ -702,6 +732,24 @@ workspace offers:
   lists the model's shared report definitions. The capability's `add` and `manage` say whether the user shares
   definitions and removes other users'. Each change carries the revision of the list it was prepared against
   and answers with the list as it is afterwards (`src/sources/shared-reports.ts`);
+- with `searches` among the capabilities (`SearchAccess`) and a `searches` API on the open model's `platform`
+  (`ModelSearches`, `src/sources/model-searches.ts`), Inventory keeps its searches at the source and not in the
+  browser. `list()` answers the shared searches of the model and the account's own. The workspace calls it when
+  the model is opened, each time that the panel is shown, before it opens a search from an address in a page
+  that is already open, and after a refusal that leaves the list in doubt. It calls `list()` once more when a
+  change to a search ended while a list was on its way, because that list may be from before the change. Each
+  search has an `id` that is a UUID in lower case, a `revision` of 64 hexadecimal digits in lower case, a
+  `name`, a `definition`, and says whether it is `shared`, the account's `own`, a `favourite` and the one that
+  Inventory `opensFirst`. The source keeps the definition as it is given: JSON with a `kind`, which the
+  workspace writes and reads. `add`, `change` and `remove` keep, change and remove one search, and `mark` sets
+  or clears one of the account's two marks. A change and a removal carry the revision that the account saw.
+  `change` answers the search as it is afterwards, or nothing when the account no longer sees the search,
+  because it stopped the sharing of another account's search. An error with a `status` of 412 says that the
+  search has changed since that revision, and can carry the search as it is now as `search`. A `status` of 400
+  says that the source refuses the name, the description or the definition, 404 that the search is gone or is
+  not shared with the account, and 403 that the account may not make the change. A `status` of 409 has the
+  `code` `search_exists` for a name that is taken, or `search_limit` when the source keeps no more searches. A
+  session that reads only a part of the model has no searches, whatever the source offers;
 - with a `modelChoices()` function on the source, the model's name in the top bar opens a list of the models that
   the account can open, when the host also gives [`modelAddress`](#the-list-of-models). The function answers the
   workspaces with their models (`WorkspaceModels`). Each model has an `id`, a `label` when the source knows its
@@ -738,10 +786,10 @@ The local source also accepts `InventoryQuery.properties`. Each condition specif
 picker is available where the local session loads the model's shapes.
 
 Give the adapter a stable, non-secret `sourceId` unique to that source within the embedding site's origin
-to retain drafts and private inventory views after a reload. Draft recovery requires the same model IRI,
-base and metamodel asset pins. Private inventory views follow the model IRI across versions. Without a
-`sourceId`, the draft and private inventory views stay in memory for the lifetime of the adapter object on
-the page.
+to retain drafts and the searches of Inventory after a reload. Draft recovery requires the same model IRI,
+base and metamodel asset pins. The searches follow the model IRI across versions. Without a
+`sourceId`, the draft and the searches stay in memory for the lifetime of the adapter object on
+the page. An adapter that keeps the searches itself, with the `searches` capability, needs no `sourceId` for them.
 
 An adapter for a service with sign-in can keep the draft by account instead. Give it a function `draftScope()` that
 returns the address of the service, an id of the account and the address of the model, once the account is known. The
