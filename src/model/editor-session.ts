@@ -22,6 +22,7 @@ import { OxigraphViewManager } from '@linked.archi/kernel/model-manager/view-man
 import { ModelSession } from '@linked.archi/kernel/model-manager/model-session.js';
 import { ModelIO, MODEL_FORMATS, formatInfo, parseModelText, partitionGraphs, type ModelFormat } from '@linked.archi/kernel/import-export/model-io.js';
 import { snapshotOf, quadsOf, diffSnapshots } from '@linked.archi/kernel/model-manager/version-history.js';
+import { mergeSnapshots } from '@linked.archi/kernel/model-manager/model-merge.js';
 import { diffByElement } from '@linked.archi/kernel/model-manager/model-diff.js';
 import { findModelIri, modelQuads, readModelContents, labelOf, typeClosure } from '@linked.archi/kernel/model-manager/model-queries.js';
 import { readModelNamespace } from '@linked.archi/kernel/model-manager/model-namespace.js';
@@ -231,11 +232,14 @@ export class EditableModel {
   }
   snapshot(): string[] { return (this.snapshotCache ??= snapshotOf(modelQuads(this.store))).slice(); }
   changes() { return diffSnapshots(this.base, this.snapshot()); }
-  compareVersions(before: readonly string[], after: readonly string[]) {
-    this.reviewCardinality ??= SingleValued.from({
+  /** The properties that take one value, by the loaded metamodels. */
+  private singleValued(): SingleValued {
+    return this.reviewCardinality ??= SingleValued.from({
       getQuads: (s, p, o) => this.store.getQuads(s, p, o).filter(q => q.graph.termType !== 'DefaultGraph'),
     });
-    const diff = diffByElement(before, after, { language: this.locale, singleValued: this.reviewCardinality });
+  }
+  compareVersions(before: readonly string[], after: readonly string[]) {
+    const diff = diffByElement(before, after, { language: this.locale, singleValued: this.singleValued() });
     return { before, after, diff };
   }
   draftComparison(showContactDetails: boolean) {
@@ -624,6 +628,32 @@ export class EditableModel {
     // declaration made at opening (Req 14.6), would stand beside the saved ones otherwise. One step, which undo takes back.
     const diff=diffSnapshots(this.snapshot(),checkpoint.current);
     this.edit('Recover draft',()=>this.store.withoutStamps(()=>this.store.applyDiff({removed:quadsOf(diff.removed),added:quadsOf(diff.added)})));
+  }
+  /**
+   * Puts the changes of a draft into the model as one step that undo takes back. `base` is the snapshot of the version
+   * that the draft was made on. The open version can be a newer one, and it can have edits of its own: the kernel merges
+   * the draft with both (WD-95).
+   *
+   * Returns `conflict` and changes nothing if the draft and the open model changed the same thing. Returns `unchanged`
+   * if the open model already has all the changes.
+   *
+   * The merge does not count how often a property may occur. If both sides added a value, validation reports the
+   * property that has too many.
+   */
+  applyDraft(draft: { readonly added: readonly string[]; readonly removed: readonly string[] },
+    base: readonly string[] = this.base): 'applied' | 'unchanged' | 'conflict' {
+    this.assertCompleteModel();
+    const removed = new Set(draft.removed);
+    const edited = [...new Set([...base.filter(line => !removed.has(line)), ...draft.added])].sort();
+    const current = this.snapshot();
+    const result = mergeSnapshots(base, edited, current, { singleValued: this.singleValued() });
+    if (result.conflicts.length) return 'conflict';
+    const diff = diffSnapshots(current, result.merged);
+    if (!diff.added.length && !diff.removed.length) return 'unchanged';
+    // The draft has the records of its own edits, so the store adds none for this step.
+    this.edit('Recover draft', () => this.store.withoutStamps(() =>
+      this.store.applyDiff({ removed: quadsOf(diff.removed), added: quadsOf(diff.added) })));
+    return 'applied';
   }
   changeSet(id: string): string {
     this.assertCompleteModel();

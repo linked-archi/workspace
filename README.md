@@ -30,6 +30,8 @@ Each proposal names its origin, and its author when it is your own (**You**) or 
 name. Home lists the branch's proposals waiting for review, your own with their state, the latest published
 and your draft, each opening in Review, and the top bar shows the address you signed in with. Home also lists
 the fact sheets you subscribe to, where a subscriber in the model has that address.
+The browser keeps your draft until you sign out, so it is offered again after the page is loaded again, also on
+a newer version of the branch ([embedding](docs/embedding.md#hosted-sign-in)).
 Where the host gives the models' addresses, the model's name in the top bar opens a list of the models you can
 read, by workspace, and choosing one opens it.
 A fact sheet's **History** lists the branch's versions that changed the element or its relationships, newest

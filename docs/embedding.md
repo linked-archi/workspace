@@ -145,8 +145,29 @@ source: {
 The platform session cookie authenticates API calls. The source obtains the current CSRF header and
 token for each POST and shows the actions the server offers for this model. An optional `access`
 setting can narrow the available actions. The server checks its current grants and review policy at
-each operation. If the signed-in account changes, reload the host page to mount a new source. Draft
-recovery for this session mode stays within the page.
+each operation. If the signed-in account changes, reload the host page to mount a new source.
+
+The browser keeps the draft of the signed-in account until the account signs out, so it is still there after the
+page is loaded again or the session has expired:
+
+- **What is kept.** The browser's IndexedDB has the statements that the draft adds and removes, the version that
+  the draft was made on and the time of the last change. It does not have the rest of the model. The draft is
+  stored under the id that the platform gives the account, without the e-mail address.
+- **Recovering.** When the branch is opened again, a bar above the page says that there is a draft. **Recover
+  draft** puts its changes into the model as one step, which can be undone, and **Discard draft** deletes it. If
+  several pages left a draft, the bar shows them one after the other.
+- **A newer version.** If a newer version of the branch has been published since then, the changes are put on that
+  version. If the draft and the newer version change the same thing, the draft cannot be recovered there. It stays
+  in the browser until it is discarded, and **Download change set** saves its changes as a file.
+- **Other metamodels.** A draft that was adopting a metamodel set can be recovered after the set has been adopted
+  again.
+- **Signing out** in the workspace deletes the drafts of the account in this browser, on all models of the tenant.
+  The workspace [asks first](#signing-out). A session that expires, or that ends on another page, deletes nothing.
+  Another tab that is still open writes its draft again at the next edit. So on a computer that several people use,
+  close the other tabs and sign out in the workspace. The drafts of an account are not offered to other accounts.
+
+If the platform does not name the account, or the browser has no IndexedDB, the draft is lost when the page is
+loaded again.
 
 To offer **Sign out** in the top bar, give the workspace the host's sign-out function, as
 [Signing out](#signing-out) describes. To let people open another model from the top bar, give it a function
@@ -455,8 +476,11 @@ workspace.config = {
   second time when the browser leaves the page.
 - **The draft.** Before the workspace calls the function, it waits until the draft has been saved for
   recovery. A draft that is kept in the browser is offered again the next time the same version of the model
-  is opened. A draft that is kept only for the lifetime of the page, as with
-  [hosted sign-in](#hosted-sign-in), is lost when the browser leaves the page.
+  is opened.
+- **The draft with hosted sign-in.** With [hosted sign-in](#hosted-sign-in), signing out deletes the drafts that the
+  browser keeps for the account. If there are any, on this or on another model, the question says how many: *You have
+  a draft that is not submitted. Signing out deletes it. Sign out anyway?* The workspace deletes them before it calls
+  the function, and puts them back if the function fails.
 - **Failure.** If the function throws or its promise rejects, the workspace shows *Could not sign out. Try
   again.* and enables the button again. The workspace does not show the error's own text and dispatches no
   `la-error`.
@@ -673,6 +697,11 @@ to retain drafts and private inventory views after a reload. Draft recovery requ
 base and metamodel asset pins. Private inventory views follow the model IRI across versions. Without a
 `sourceId`, the draft and private inventory views stay in memory for the lifetime of the adapter object on
 the page.
+
+An adapter for a service with sign-in can keep the draft by account instead. Give it a function `draftScope()` that
+returns the address of the service, an id of the account and the address of the model, once the account is known. The
+open model needs a `platform` with its branch. The draft is then kept until sign-out, as
+[Hosted sign-in](#hosted-sign-in) describes.
 
 The stub source, `createStubSource()` from `@linked.archi/workspace/testing`, is a small example. It is meant for
 tests and demonstrations, not as a template for data handling. The interface is a draft until W05.
