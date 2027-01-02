@@ -1216,9 +1216,10 @@ async function qualifyInventoryCatalog(workspaceUrl, modellerUrl, original) {
     const facets = work.getByRole('complementary', { name: 'Inventory filters' });
     await facets.locator(`input[type="checkbox"][value="${AM4}ApplicationComponent"]`).check();
     await work.getByText('2 of 10 results', { exact: true }).waitFor();
-    await work.getByRole('button', { name: 'Saved views', exact: true }).click();
-    const views = work.getByRole('region', { name: 'Saved views', exact: true });
-    await views.getByRole('textbox', { name: 'View name', exact: true }).fill(label);
+    await work.getByRole('button', { name: 'Searches', exact: true }).click();
+    const views = work.getByRole('region', { name: 'Searches', exact: true });
+    await views.getByRole('button', { name: 'Save as…', exact: true }).click();
+    await views.getByRole('textbox', { name: 'Name', exact: true }).fill(label);
     await views.getByRole('button', { name: 'Save as catalog', exact: true }).click();
     await views.getByText(`Added ${label} to the draft.`, { exact: true }).waitFor();
 

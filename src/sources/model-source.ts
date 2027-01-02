@@ -2,6 +2,7 @@ import type { WorkspaceMembers } from './workspace-members';
 import type { WorkspaceModelRegister } from './workspace-models';
 import type { WorkspaceServicePrincipals } from './workspace-service-principals';
 import type { SharedReportAccess, SharedReports } from './shared-reports';
+import type { ModelSearches, SearchAccess } from './model-searches';
 import type { MetamodelSetAccess, MetamodelSets, PublishedSet } from './metamodel-sets';
 import type { OwnAccount } from './account';
 import type { EditableModel } from '../model/editor-session';
@@ -109,6 +110,11 @@ export interface SourceCapabilities {
   readonly manageServicePrincipals?: boolean;
   /** Present when this user reads the hosted model's shared report definitions: what else it may do (Req 12.15). */
   readonly sharedReports?: SharedReportAccess;
+  /**
+   * What the account may do with the searches of the open model, beyond reading the shared ones. Present when the
+   * source keeps searches for the model and the account reads them (Req 6.7).
+   */
+  readonly searches?: SearchAccess;
   /** Present when the hosted workspace lists the metamodel sets it published: what else this user may do (Req 14.5). */
   readonly metamodelSets?: MetamodelSetAccess;
   /** The open model's `history()` lists what each version changed in an element (Req 7.7). */
@@ -404,6 +410,8 @@ export interface PlatformBranchSession {
   readonly models?: WorkspaceModelRegister;
   /** The model's shared report definitions, where the platform keeps them and the session reads the whole model (Req 12.15). */
   readonly sharedReports?: SharedReports;
+  /** The searches of the model, where the source keeps them and the session reads the whole model (Req 6.7). */
+  readonly searches?: ModelSearches;
   /** The metamodel sets the model's workspace published, where the platform keeps them (Req 14.5). */
   readonly metamodelSets?: MetamodelSets;
   readonly assetBundle: { readonly id: string; readonly sha256: string };

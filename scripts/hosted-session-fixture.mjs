@@ -1,6 +1,7 @@
 // A hosted session for the host test page, without a platform: this file answers the workspace's requests in the browser
 // test. It has the one model of the kernel's fixture, and its administrator can add, change and remove models. Only what the
-// checks of Administration and of kept drafts need is here. The platform repository's own runs use the real service.
+// checks of Administration, of kept drafts, of the account and of Inventory's searches need is here. The platform
+// repository's own runs use the real service.
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
@@ -10,6 +11,7 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const API = '/platform/api/v1';
 const TENANT = `${API}/tenants/team`;
 const MODELS = `${TENANT}/workspaces/architecture/models`;
+const SEARCHES = `${TENANT}/models/shop/searches`;
 const roles = ['model', 'semantic', 'views', 'provenance'];
 
 /** The digests of the build's metamodel files by path, and the digest that names them together, as the platform pins them. */
@@ -37,8 +39,13 @@ async function bundledSet(assets) {
  * `account` has the `name` and the `email` that the sign-in gave. With it, the session keeps the account's own name and
  * settings as the platform does, and `accountChanges` has the changes that were saved. Without it, the session is that of
  * an earlier platform, which has no address for them.
+ *
+ * `searches` says what the account may do with the searches of the model, as the platform's editing access says it:
+ * `{ add, share, manage }`. With it, the session keeps searches as the platform does, and `searches` of the result
+ * stands for the other members: `share` keeps a shared search of another member, and `change` changes a search as
+ * somebody else would. Without it, the session is that of an earlier platform, which keeps no searches.
  */
-export async function serveHostedSession(page, { root, turtle, imported = [], actorId, account }) {
+export async function serveHostedSession(page, { root, turtle, imported = [], actorId, account, searches }) {
   const { files, pin } = await bundledSet(join(root, 'dist/assets'));
   const quads = new Parser().parse(turtle);
   const modelIri = quads.find(quad => quad.object.value === 'https://meta.linked.archi/core#Model').subject.value;
@@ -63,10 +70,39 @@ export async function serveHostedSession(page, { root, turtle, imported = [], ac
   const own = { chosenName: undefined, settings: {} };
   const ownName = () => own.chosenName ?? account?.name;
   const ownRevision = () => sha256(JSON.stringify([own.chosenName ?? null, own.settings]));
+  // The searches of the model (PD-32). The account of the session is `me`. Every other author is another member.
+  const me = actorId ?? `oidc-${'1'.repeat(64)}`;
+  const keptSearches = [];
+  const favourites = new Set();
+  let opensFirst;
+  let searchNumber = 0;
+  let searchRevision = 0;
+  const revise = search => Object.assign(search, { revision: sha256(`${search.id} ${++searchRevision}`), changedAt: '2027-01-02T10:00:00Z' });
+  const keep = (authorId, { name, description, definition, shared = false, authorName }) => {
+    const search = revise({ id: `${String(++searchNumber).padStart(8, '0')}-0000-4000-8000-000000000000`, name,
+      ...(description ? { description } : {}), definition, shared, authorId, ...(authorName ? { authorName } : {}),
+      createdAt: '2027-01-02T09:00:00Z' });
+    keptSearches.push(search);
+    return search;
+  };
+  const seen = search => search.shared || search.authorId === me;
+  const shown = ({ authorId, ...search }) => ({ ...search, authorId, own: authorId === me, favourite: favourites.has(search.id),
+    opensFirst: opensFirst === search.id });
+  // A name is used once among the shared searches, and once among the searches that an account keeps to itself.
+  const nameTaken = (name, shared, authorId, except) => keptSearches.some(other => other !== except
+    && other.name.toLowerCase() === name.toLowerCase() && (shared ? other.shared : !other.shared && other.authorId === authorId));
+  const taken = { status: 409, json: { code: 'search_exists', message: 'A search with this name exists.' } };
   const session = {
     additions: [],
     changes: [],
     accountChanges: [],
+    searches: {
+      /** The requests that changed a search or a mark, as their method and what follows the address of the searches. */
+      requests: [],
+      list: () => keptSearches.map(search => ({ ...search })),
+      share: search => keep(`oidc-${'2'.repeat(64)}`, { authorName: 'Robin Example', ...search, shared: true }).id,
+      change: (id, change) => { revise(Object.assign(keptSearches.find(search => search.id === id), change)); },
+    },
     publish: (id, from, to) => {
       const { rdf } = versions[branch.headVersion];
       if (!rdf.includes(from)) throw new Error(`The model has no text ${from}.`);
@@ -106,7 +142,15 @@ export async function serveHostedSession(page, { root, turtle, imported = [], ac
         ...(own.chosenName ? { chosenName: own.chosenName } : {}), settings: own.settings } };
     },
     [`${TENANT}/models/shop/editing-access`]: () => ({ json: { propose: true, publish: true, workspaceId: 'architecture', reviewPolicy: 'optional',
-      manageReviewPolicy: true, directSave: true, manageMembers: true } }),
+      manageReviewPolicy: true, directSave: true, manageMembers: true, ...(searches ? { searches } : {}) } }),
+    [SEARCHES]: request => {
+      if (!searches) return { status: 404, json: { code: 'not_found', message: 'The hosted session of this test has no such address.' } };
+      if (request.method() === 'GET') return { json: { searches: keptSearches.filter(seen).map(shown) } };
+      const body = request.postDataJSON();
+      session.searches.requests.push('POST');
+      if (nameTaken(body.name, body.shared === true, me)) return taken;
+      return { status: 201, json: shown(keep(me, body)) };
+    },
     [`${TENANT}/models/shop/branches`]: () => ({ json: { branches: [branch] } }),
     [`${TENANT}/models/shop/branches/main`]: () => ({ json: branch }),
     [`${TENANT}/models/shop/branches/main/reviews`]: () => ({ json: { reviews: [] } }),
@@ -134,6 +178,38 @@ export async function serveHostedSession(page, { root, turtle, imported = [], ac
     readOnly.delete(id);
     return { json: { id, workspaceId: 'architecture', modelIri: stored[index].modelIri, editingEnabled: true, requireGraphGrants: true } };
   };
+  const SEARCH = `${SEARCHES}/`;
+  const manageSearch = request => {
+    const [id, mark] = new URL(request.url()).pathname.slice(SEARCH.length).split('/');
+    const search = keptSearches.find(item => item.id === id && seen(item));
+    if (!searches || !search) return { status: 404, json: { code: 'not_found', message: 'The search is not available.' } };
+    session.searches.requests.push(`${request.method()} ${mark ? `${search.name}/${mark}` : search.name}`);
+    if (mark) {
+      // A mark is the account's own. It leaves the search and its revision as they are.
+      const set = request.method() === 'PUT';
+      if (mark === 'favourite') favourites[set ? 'add' : 'delete'](id);
+      else if (set) opensFirst = id;
+      else if (opensFirst === id) opensFirst = undefined;
+      return { status: 204 };
+    }
+    // A change names the revision that it was prepared against. A refusal has the search as it is now.
+    if (request.headers()['if-match'] !== `"${search.revision}"`) {
+      return { status: 412, json: { code: 'search_changed', message: 'The search has changed.', search: shown(search) } };
+    }
+    if (request.method() === 'DELETE') {
+      keptSearches.splice(keptSearches.indexOf(search), 1);
+      return { status: 204 };
+    }
+    const change = request.postDataJSON();
+    const name = change.name ?? search.name;
+    const shared = change.shared ?? search.shared;
+    if ((name !== search.name || shared !== search.shared) && nameTaken(name, shared, search.authorId, search)) return taken;
+    Object.assign(search, { name, shared }, change.definition ? { definition: change.definition } : {});
+    if (change.description === null) delete search.description;
+    else if (change.description !== undefined) search.description = change.description;
+    revise(search);
+    return seen(search) ? { json: shown(search) } : { status: 204 };
+  };
   const VERSIONS = `${TENANT}/models/shop/versions/`;
   const readVersion = request => {
     const [id, part] = new URL(request.url()).pathname.slice(VERSIONS.length).split('/');
@@ -144,7 +220,7 @@ export async function serveHostedSession(page, { root, turtle, imported = [], ac
   await page.route(url => url.pathname.startsWith(API) || url.pathname === '/platform-assets.json', async route => {
     const { pathname } = new URL(route.request().url());
     const answer = answers[pathname] ?? (pathname.startsWith(`${MODELS}/`) ? manage
-      : pathname.startsWith(VERSIONS) ? readVersion : undefined);
+      : pathname.startsWith(SEARCH) ? manageSearch : pathname.startsWith(VERSIONS) ? readVersion : undefined);
     if (!answer) return route.fulfill({ status: 404, json: { code: 'not_found', message: 'The hosted session of this test has no such address.' } });
     const result = await answer(route.request());
     return result === undefined ? route.abort() : route.fulfill(result);

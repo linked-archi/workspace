@@ -693,8 +693,8 @@ describe('local RDF source', { timeout: 10_000 }, () => {
     }
   });
 
-  // The saved view must work with independently validated RDF before and after reopening.
-  it('restores a private findings view against a fresh SHACL report after reopening the model', async () => {
+  // The search must work with independently validated RDF before and after reopening.
+  it('restores a private findings search against a fresh SHACL report after reopening the model', async () => {
     const session = useSessionStore(createPinia());
     await session.start(new LocalModelSource({ ...options, sourceId: 'saved-findings-test' }));
     try {
@@ -702,25 +702,25 @@ describe('local RDF source', { timeout: 10_000 }, () => {
       expect(session.validation?.results).toHaveLength(3);
       session.findingsOnly = true;
       const expected = session.rows.map(row => row.iri);
-      expect(await session.saveInventoryView('Current findings')).toBe(true);
-      const saved = session.savedInventoryViews[0]!;
-      expect(saved.findingSeverities).toBeUndefined();
+      expect(await session.saveInventorySearchAs('Current findings')).toBe('done');
+      const saved = session.inventorySearches[0]!;
+      expect(saved.settings?.findingSeverities).toBeUndefined();
       session.setInventoryFindings(true, ['Info']);
-      expect(await session.saveInventoryView('Information only')).toBe(true);
-      const info = session.savedInventoryViews.find(view => view.name === 'Information only')!;
-      expect(info.findingSeverities).toEqual(['Info']);
+      expect(await session.saveInventorySearchAs('Information only')).toBe('done');
+      const info = session.inventorySearches.find(search => search.name === 'Information only')!;
+      expect(info.settings?.findingSeverities).toEqual(['Info']);
 
       await session.importFile(new File([text], 'reopened.trig'));
       expect(session.findingsOnly).toBe(false);
       expect(session.validation).toBeUndefined();
-      expect(session.savedInventoryViews[0]?.id).toBe(saved.id);
+      expect(session.inventorySearches[0]?.id).toBe(saved.id);
       const validating = session.validate();
-      expect(await session.applyInventoryView(info.id)).toBe(true);
+      expect(await session.openInventorySearch(info.id)).toBe('done');
       await validating;
       expect(session.findingsOnly).toBe(true);
       expect(session.selectedFindingSeverities).toEqual(['Info']);
       expect(session.rows.map(row => row.iri)).toEqual(expected);
-      expect(await session.applyInventoryView(saved.id)).toBe(true);
+      expect(await session.openInventorySearch(saved.id)).toBe('done');
       expect(session.selectedFindingSeverities).toEqual([]);
       expect(session.rows.map(row => row.iri)).toEqual(expected);
       expect(session.editor!.serialize('trig')).toBe(text);
@@ -745,7 +745,7 @@ describe('local RDF source', { timeout: 10_000 }, () => {
       expect(editor.values(catalog.iri, 'http://www.w3.org/2004/02/skos/core#prefLabel')).toEqual([
         expect.objectContaining({ value: 'Services du magasin', language: 'fr' }),
       ]);
-      expect(session.savedInventoryViews).toEqual([]);
+      expect(session.inventorySearches).toEqual([]);
       expect(editor.history).toHaveLength(1);
       const after = editor.serialize('trig');
       await session.undo();
@@ -994,9 +994,9 @@ describe('local RDF source', { timeout: 10_000 }, () => {
       }
       expect((await source.facets({ lifecycleStages: [pilot] })).lifecycleStages).toEqual({ [pilot]: 1, [live]: 1 });
       session.selectedLifecycleStages = [pilot];
-      expect(await session.saveInventoryView('Pilot applications')).toBe(true);
+      expect(await session.saveInventorySearchAs('Pilot applications')).toBe('done');
       session.selectedLifecycleStages = [];
-      expect(await session.applyInventoryView(session.savedInventoryViews[0]!.id)).toBe(true);
+      expect(await session.openInventorySearch(session.inventorySearches[0]!.id)).toBe('done');
       expect(session.selectedLifecycleStages).toEqual([pilot]);
       session.search = 'web shop';
       expect(session.rows).toEqual([]);
@@ -1089,9 +1089,9 @@ describe('local RDF source', { timeout: 10_000 }, () => {
         [review]: referenceRows([review]).length, [published]: referenceRows([published]).length,
       });
       session.selectedStatuses = [review];
-      expect(await session.saveInventoryView('Records in review')).toBe(true);
+      expect(await session.saveInventorySearchAs('Records in review')).toBe('done');
       session.selectedStatuses = [];
-      expect(await session.applyInventoryView(session.savedInventoryViews[0]!.id)).toBe(true);
+      expect(await session.openInventorySearch(session.inventorySearches[0]!.id)).toBe('done');
       expect(session.selectedStatuses).toEqual([review]);
       session.search = 'web shop';
       expect(session.rows).toEqual([]);
@@ -1179,10 +1179,13 @@ describe('local RDF source', { timeout: 10_000 }, () => {
         expect((await source.query({ tags })).items.map(row => row.iri).sort()).toEqual(expectedRows(tags));
       }
       expect((await source.facets({ tags: [cloud] })).tags).toEqual({ [cloud]: 1, [restricted]: 1, [spare]: 1 });
+      // Each chosen tag is checked by itself. One that no element has is named, beside one that finds elements.
+      session.selectedTags = [cloud, 'urn:test:retired#tag'];
+      expect([...session.emptyInventoryFilters]).toEqual(['tag:urn:test:retired#tag']);
       session.selectedTags = [cloud];
-      expect(await session.saveInventoryView('Cloud applications')).toBe(true);
+      expect(await session.saveInventorySearchAs('Cloud applications')).toBe('done');
       session.selectedTags = [];
-      expect(await session.applyInventoryView(session.savedInventoryViews[0]!.id)).toBe(true);
+      expect(await session.openInventorySearch(session.inventorySearches[0]!.id)).toBe('done');
       expect(session.selectedTags).toEqual([cloud]);
       session.search = 'web shop';
       expect(session.rows).toEqual([]);
@@ -1263,9 +1266,9 @@ describe('local RDF source', { timeout: 10_000 }, () => {
       expect((await opened.facets({ sourceOrigins: [billing] })).sourceOrigins).toEqual({ [billing]: 2, [operations]: 2 });
 
       session.selectedOrigins = [operations];
-      expect(await session.saveInventoryView('Operations sources')).toBe(true);
+      expect(await session.saveInventorySearchAs('Operations sources')).toBe('done');
       session.selectedOrigins = [];
-      expect(await session.applyInventoryView(session.savedInventoryViews[0]!.id)).toBe(true);
+      expect(await session.openInventorySearch(session.inventorySearches[0]!.id)).toBe('done');
       expect(session.selectedOrigins).toEqual([operations]);
       session.search = 'web shop';
       expect(session.rows.map(row => row.iri)).toEqual([shop + 'web-shop']);
@@ -1338,6 +1341,58 @@ describe('local RDF source', { timeout: 10_000 }, () => {
       expect(iris()).toEqual([]);
       editor.undo();
       expect(iris()).toEqual([shop + 'payments']);
+    } finally {
+      await session.stop();
+    }
+  });
+
+  it('names the filters that no element of the model can meet, and follows the model (Req 6.7)', async () => {
+    const am4 = 'https://meta.linked.archi/archimate4/onto#';
+    const shop = 'https://example.org/acme/shop/';
+    const session = useSessionStore(createPinia());
+    await session.start(new LocalModelSource(options));
+    try {
+      const editor = session.editor!;
+      const empty = () => [...session.emptyInventoryFilters].sort();
+      const field = session.inventoryFilterFields[0]!.path;
+      expect(empty()).toEqual([]);
+
+      // A type with elements finds something, and so does a more general type of theirs. A type that no element
+      // has finds nothing, whether the language has the type or not.
+      session.selectedTypes = [am4 + 'ApplicationComponent', am4 + 'ExternalBehaviorElement', am4 + 'Plateau', 'urn:test:retired#Type'];
+      expect(empty()).toEqual([`type:${am4}Plateau`, 'type:urn:test:retired#Type']);
+      expect(session.rows.length).toBeGreaterThan(0);
+
+      session.selectedTypes = [];
+      session.selectedLifecycleStages = ['urn:test:retired#stage'];
+      session.selectedOrigins = ['urn:test:retired#export'];
+      session.selectedTags = ['urn:test:retired#tag'];
+      session.selectedStatuses = ['urn:test:retired#status'];
+      expect(empty()).toEqual([
+        'lifecycle:urn:test:retired#stage', 'source:urn:test:retired#export', 'status:urn:test:retired#status',
+        'tag:urn:test:retired#tag',
+      ]);
+      expect(session.rows).toEqual([]);
+
+      // A condition has no identifier of its own, so it is named by its place among the conditions of its kind.
+      session.clearInventoryFilters();
+      const gift = { typeIri: am4 + 'Realization', target: { kind: 'element', iri: shop + 'gift-wrapping' } } as const;
+      session.relationFilters = [
+        gift, { typeIri: am4 + 'Realization', target: { kind: 'element', iri: shop + 'removed-service' } },
+        { typeIri: 'urn:test:retired#Relationship', target: { kind: 'type', iri: am4 + 'Service' } },
+      ];
+      session.propertyFilters = [{ path: field, test: 'any' }, { path: 'urn:test:retired#field', test: 'none' }];
+      expect(empty()).toEqual(['property:1', 'relation:1', 'relation:2']);
+
+      // The model changes under the open search: a condition that found something finds nothing, and back.
+      session.propertyFilters = [];
+      session.relationFilters = [gift];
+      expect(empty()).toEqual([]);
+      editor.unrelate(shop + 'payments-realizes-gift-wrapping');
+      expect(empty()).toEqual(['relation:0']);
+      editor.undo();
+      expect(empty()).toEqual([]);
+      expect(editor.serialize('trig')).toBe(text);
     } finally {
       await session.stop();
     }

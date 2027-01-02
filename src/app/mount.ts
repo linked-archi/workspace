@@ -69,7 +69,8 @@ export function mountWorkspace(container: Element, config: ResolvedConfig, emit:
     if (!failure && alive) emit('la-navigate', { path: to.fullPath });
   });
   app.use(router);
-  app.provide(WorkspaceKey, { config, emit, t });
+  // The context has the routing that is in effect, so that a screen offers an address only if the page has one.
+  app.provide(WorkspaceKey, { config: routing === config.routing ? config : { ...config, routing }, emit, t });
 
   const stopDirtyWatch = watch(() => session.draftChanges, (now, before) => {
     if ((now > 0) !== (before > 0) && alive) emit('la-dirty', { dirty: now > 0, changes: now });

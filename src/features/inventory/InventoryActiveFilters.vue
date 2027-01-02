@@ -16,6 +16,8 @@ const list = ref<HTMLUListElement>();
 interface FilterChip {
   key: string;
   label: string;
+  /** No element of the open model can meet the filter (Req 6.7). */
+  empty: boolean;
   request?: InventoryFilterRequest;
   removeLabel?: string;
   remove(): void;
@@ -23,8 +25,11 @@ interface FilterChip {
 
 const chips = computed(() => {
   const active: FilterChip[] = [];
-  function add(key: string, label: string, remove: () => void, request?: InventoryFilterRequest, removeLabel?: string) {
-    active.push({ key, label, remove, request, removeLabel });
+  const empty = session.emptyInventoryFilters;
+  // `condition` is the name that the session has for the filter, where it checks whether the model can meet it.
+  function add(key: string, label: string, remove: () => void, request?: InventoryFilterRequest, removeLabel?: string,
+    condition = key) {
+    active.push({ key, label, empty: empty.has(condition), remove, request, removeLabel });
   }
   if (session.search.trim()) {
     add('search', t('inventory.facetChip', { facet: t('inventory.search'), value: session.search.trim() }),
@@ -62,7 +67,7 @@ const chips = computed(() => {
       ?? session.labelOf(filter.target.iri);
     add(`relation:${JSON.stringify(filter)}`, `${relation} → ${target}`,
       () => { session.relationFilters.splice(index, 1); }, { kind: 'relation', filter },
-      t('inventory.removeRelationFilter', { relation, target }));
+      t('inventory.removeRelationFilter', { relation, target }), `relation:${index}`);
   }
   for (const [index, filter] of session.propertyFilters.entries()) {
     const field = session.inventoryFilterFields.find(option => option.path === filter.path)?.label ?? session.labelOf(filter.path);
@@ -73,10 +78,12 @@ const chips = computed(() => {
       })
       : t('inventory.propertyChip', { field, test });
     add(`property:${JSON.stringify(filter)}`, label, () => { session.propertyFilters.splice(index, 1); },
-      { kind: 'property', filter });
+      { kind: 'property', filter }, undefined, `property:${index}`);
   }
   return active;
 });
+// A filter that the model cannot meet gives an empty list, or adds nothing to it. The line says which ones do.
+const emptyFilters = computed(() => chips.value.filter(chip => chip.empty).map(chip => chip.label).join('; '));
 
 async function remove(chip: FilterChip, index: number) {
   chip.remove();
@@ -100,7 +107,8 @@ function clear() {
 <template>
   <div v-if="chips.length" class="law-inventory-active-filters">
     <ul ref="list" :aria-label="t('inventory.activeFilters')">
-      <li v-for="(chip, index) in chips" :key="chip.key" class="law-inventory-filter-chip">
+      <li v-for="(chip, index) in chips" :key="chip.key" class="law-inventory-filter-chip"
+        :class="{ 'law-inventory-filter-chip-empty': chip.empty }">
         <button type="button" :aria-label="t('inventory.editFilter', { filter: chip.label })"
           :title="chip.label" @click="edit(chip, $event)">{{ chip.label }}</button>
         <button type="button" data-remove-filter
@@ -109,5 +117,6 @@ function clear() {
       </li>
     </ul>
     <button type="button" class="law-inventory-clear-filters" @click="clear">{{ t('inventory.clearFilters') }}</button>
+    <p v-if="emptyFilters" class="law-inventory-empty-filters" role="status">{{ t('inventory.emptyFilters', { filters: emptyFilters }) }}</p>
   </div>
 </template>

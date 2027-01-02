@@ -64,17 +64,23 @@ import { relationshipGraph, mostSpecificType } from '@linked.archi/kernel/model-
 import { typeClosure } from '@linked.archi/kernel/model-manager/model-queries.js';
 import { derivationDetails } from '@linked.archi/kernel/model-manager/derivations.js';
 import { digest, LocalModelSource, rowsFor } from '../sources/local-source';
-import { inventoryRelationTypes } from '../sources/inventory-relations';
+import { inventoryRelationTypes, matchingRelationSources } from '../sources/inventory-relations';
 import { inventoryFieldOptions, inventoryFieldsByType, inventoryPropertyValueLabel, inventoryPropertyValues } from '../sources/inventory-properties';
 import { inventoryLifecycleStages, matchingLifecycleElements, type InventoryLifecycleStage } from '../sources/inventory-lifecycle';
 import { elementOrigins, inventoryOrigins, matchingOriginElements, type InventoryOrigin } from '../sources/inventory-origins';
 import { inventoryStatuses as statusOptions, matchingStatusElements, type InventoryStatus } from '../sources/inventory-status';
 import { inventoryTagGroups, matchingTaggedElements, type InventoryTagGroup } from '../sources/inventory-tags';
-import { inventoryTypeCounts, inventoryTypeFacets, inventoryTypeMatcher, type InventoryTypeFacetGroup } from '../sources/inventory-types';
+import { inventoryTypeCounts, inventoryTypeFacets, inventoryTypeMatcher, inventoryTypesInUse, type InventoryTypeFacetGroup } from '../sources/inventory-types';
+import { canChangeSearch, SEARCH_DESCRIPTION_LENGTH, SEARCH_NAME_LENGTH, type SearchMark } from '../sources/model-searches';
 import { AccountDrafts, canKeepDrafts, type KeptDraft } from './account-drafts';
 import { draftStorageForSource } from './draft-storage';
 import { defaultInventoryView } from './inventory-columns';
-import { copyInventoryViewSettings, DuplicateInventoryViewNameError, savedInventoryViewsForModel, type SavedInventoryView } from './saved-inventory-views';
+import { sameSearchSettings } from './inventory-search-definition';
+import {
+  browserSearches, fitsSearchText, inventorySearchRefusal, sortedSearches, sourceSearches,
+  type InventorySearch, type InventorySearchChange, type InventorySearchOutcome, type InventorySearchStore, type SearchesKept,
+} from './inventory-searches';
+import { copyInventoryViewSettings, savedInventoryViewsForModel, type InventoryViewSettings } from './saved-inventory-views';
 import { savedReportsForModel, type SavedReportScope } from './saved-reports';
 
 export type SessionStatus='idle'|'opening'|'open'|'error';
@@ -93,8 +99,14 @@ export interface ElementHistory {
   /** Why the last page could not be read. */
   readonly error?: string;
 }
-type SavedInventoryViewsStatus = 'unavailable' | 'loading' | 'ready' | 'error';
-type SavedInventoryViewsError = '' | 'name' | 'duplicate' | 'storage' | 'findings';
+type InventorySearchesStatus = 'unavailable' | 'loading' | 'ready' | 'error';
+/** The state of a search that this session opened or last saved. Changes to the open search are measured against it. */
+interface OpenedSearch {
+  readonly id: string;
+  /** The revision of that state, for a search that a source keeps. */
+  readonly revision?: string;
+  readonly settings: InventoryViewSettings;
+}
 interface DraftTarget {
   readonly opened: OpenModel;
   readonly model: EditableModel;
@@ -282,20 +294,31 @@ export const useSessionStore=defineStore('session',()=>{
   const modelLabel = computed(() => { revision.value; return openModel.value?.label ?? ''; });
   const canRenameModel = computed(() => canWrite.value && editor.value?.canRenameModel === true);
   const canSaveInventoryCatalog = computed(() => !!editor.value && canWrite.value);
-  const savedInventoryViews = shallowRef<readonly SavedInventoryView[]>([]);
-  const activeInventoryViewId = ref('');
-  const activeInventoryView = computed(() => {
-    const saved = savedInventoryViews.value.find(view => view.id === activeInventoryViewId.value);
-    if (!saved) return undefined;
-    return {
-      id: saved.id, name: saved.name,
-      modified: JSON.stringify(inventoryViewSettings()) !== JSON.stringify(copyInventoryViewSettings(saved)),
-    };
+  // The searches of Inventory for the open model, in the order of their list (Req 6.7, WD-97).
+  const inventorySearches = shallowRef<readonly InventorySearch[]>([]);
+  const inventorySearchesStatus = ref<InventorySearchesStatus>('unavailable');
+  /** Who keeps the searches of the open model: this browser, this page until it is closed, or the source. */
+  const inventorySearchesKept = ref<SearchesKept>('page');
+  const inventorySearchesBusy = ref(false);
+  // The open search, in the state that this session opened or last saved. "Modified" and a save are measured
+  // against this state and not against the latest one in the list. A save on top of a change that somebody else
+  // made in the meantime is then refused by the source, and not made without a word (WD-97).
+  const openedSearch = shallowRef<OpenedSearch>();
+  /**
+   * The search that Inventory shows, as the list has it.
+   * - `modified`: the filters or the columns on the screen differ from the state of the search that this session
+   *   opened or last saved.
+   * - `outdated`: the list has a later state of the search than the one that this session opened, because somebody
+   *   changed the search since. Inventory still shows the earlier state.
+   */
+  const activeInventorySearch = computed(() => {
+    const opened = openedSearch.value;
+    const listed = opened && inventorySearches.value.find(item => item.id === opened.id);
+    return opened && listed ? {
+      ...listed, modified: !sameSearchSettings(inventoryViewSettings(), opened.settings),
+      outdated: listed.revision !== opened.revision,
+    } : undefined;
   });
-  const savedInventoryViewsStatus = ref<SavedInventoryViewsStatus>('unavailable');
-  const savedInventoryViewsDurable = ref(false);
-  const savedInventoryViewsError = ref<SavedInventoryViewsError>('');
-  const savedInventoryViewsBusy = ref(false);
   const savedReportScope = shallowRef<SavedReportScope>();
   const validating = computed(() => !!editor.value && validationRun.value?.model === editor.value);
   const contents=computed(()=>{revision.value;return editor.value?.contents();});
@@ -668,7 +691,15 @@ export const useSessionStore=defineStore('session',()=>{
   let ownDrafts: AccountDrafts | undefined;
   const ownDraftId = crypto.randomUUID();
   let ownDraftFailed = false;
-  let savedViewsStorage: ReturnType<typeof savedInventoryViewsForModel> | undefined;
+  // Whoever keeps the searches of the open model: the browser or the source (WD-97).
+  let searchStore: InventorySearchStore | undefined;
+  let searchesAtSource = false;
+  let searchRequest = 0;
+  // The reading of the list of searches that was started last. A reading that it replaced ends with it (WD-97).
+  let searchReading: Promise<void> | undefined;
+  // True from the opening of a model until Inventory is first shown for it. The search that the account chose for
+  // Inventory to open with applies then, and not again (Req 6.7).
+  let firstSearchDue = false;
   let key='';let assetPin='';let markStarted:()=>void=()=>undefined;const started=new Promise<void>(r=>markStarted=r);
   function fail(failure:unknown){if(!stopped){error.value=toWorkspaceError(failure,'source-failed');status.value='error';}markStarted();}
   function updateValidation(report?: ValidationReport) {
@@ -740,34 +771,89 @@ export const useSessionStore=defineStore('session',()=>{
     return work;
   }
 
-  function setSavedInventoryViewScope(owner?: ModelSource, modelIri?: string) {
-    const storage = owner && modelIri ? savedInventoryViewsForModel(owner, modelIri) : undefined;
-    savedViewsStorage = storage;
-    savedInventoryViews.value = [];
-    activeInventoryViewId.value = '';
-    savedInventoryViewsBusy.value = false;
-    savedInventoryViewsError.value = '';
-    savedInventoryViewsDurable.value = false;
-    savedInventoryViewsStatus.value = storage ? 'loading' : 'unavailable';
-    if (!storage) return;
-    void storage.list().then(views => {
-      if (savedViewsStorage !== storage) return;
-      savedInventoryViews.value = views;
-      savedInventoryViewsDurable.value = storage.durable;
-      savedInventoryViewsStatus.value = 'ready';
-    }).catch(() => {
-      if (savedViewsStorage !== storage) return;
-      savedInventoryViewsError.value = 'storage';
-      savedInventoryViewsStatus.value = 'error';
+  /**
+   * Chooses who keeps the searches of a model, and reads them (WD-97). The source keeps them if it offers to and
+   * says what the account may do with them. Otherwise the browser keeps them. An account that reads only a part of
+   * the model has no searches. Without a model, there are none.
+   *
+   * `offered` is what the source offers for the model. The caller has just read it.
+   */
+  function setInventorySearchScope(owner?: ModelSource, opened?: OpenModel | null,
+    offered: SourceCapabilities | null = capabilities.value) {
+    const kept = offered?.searches ? opened?.platform?.searches : undefined;
+    let store: InventorySearchStore | undefined;
+    if (owner && opened && opened.platform?.visibleGraphRoles === undefined) {
+      store = kept ? sourceSearches(kept) : browserSearches(savedInventoryViewsForModel(owner, opened.ref.iri));
+    }
+    searchStore = store;
+    searchesAtSource = !!store && !!kept;
+    searchRequest++;
+    inventorySearches.value = [];
+    openedSearch.value = undefined;
+    inventorySearchesBusy.value = false;
+    inventorySearchesKept.value = store?.kept ?? 'page';
+    inventorySearchesStatus.value = store ? 'loading' : 'unavailable';
+    if (store) void loadInventorySearches(false);
+  }
+  // What the account may do with the searches is read again with their list. If the source then no longer offers
+  // searches, or offers them now, the list moves to whoever keeps them from then on.
+  watch(() => !!capabilities.value?.searches && !!openModel.value?.platform?.searches, atSource => {
+    if (searchStore && atSource !== searchesAtSource) setInventorySearchScope(source, openModel.value);
+  }, { flush: 'sync' });
+  /**
+   * Reads the searches of the open model again (Req 6.7). The list on the screen stays until the new one is there,
+   * and also if the new one cannot be read. With `access`, what the account may do with the searches is read again
+   * as well, because its role may have changed since.
+   *
+   * Resolves when the list on the screen is at least as new as this call, or when that list could not be read. A
+   * later reading replaces a reading that is on its way, so the earlier call ends with the later one. A change to
+   * the searches that ends meanwhile replaces the reading too. The list is then read once more, because the answer
+   * that was on its way may be from before the change (WD-97).
+   */
+  function loadInventorySearches(access = true): Promise<void> {
+    const reading: Promise<void> = readInventorySearches(access).then(replaced => {
+      if (!replaced) return undefined;
+      return searchReading === reading ? loadInventorySearches(access) : searchReading;
     });
+    searchReading = reading;
+    return reading;
+  }
+  /**
+   * Reads the list of searches once. Returns whether something took the place of this reading, so that its list was
+   * not used: a later reading, a change to the searches, or the searches of another model.
+   */
+  async function readInventorySearches(access: boolean): Promise<boolean> {
+    const store = searchStore;
+    if (!store || stopped) return false;
+    const request = ++searchRequest;
+    const current = () => !stopped && searchStore === store && request === searchRequest;
+    if (inventorySearchesStatus.value !== 'ready') inventorySearchesStatus.value = 'loading';
+    try {
+      const [list] = await Promise.all([store.list(), access && store.kept === 'source' ? refreshReviewSettings() : undefined]);
+      if (current()) {
+        inventorySearches.value = sortedSearches(list);
+        // A search that is no longer listed was removed, or is no longer shared with the account.
+        const opened = openedSearch.value;
+        if (opened && !list.some(item => item.id === opened.id)) openedSearch.value = undefined;
+        inventorySearchesKept.value = store.kept;
+        inventorySearchesStatus.value = 'ready';
+      }
+    } catch {
+      if (current()) inventorySearchesStatus.value = 'error';
+    }
+    return request !== searchRequest;
   }
 
   /**
    * `endsDraft`: the model replaces a draft that ends with it, the draft of an adoption (WD-76). That draft is
    * given up when the replacement is ready and not before, so that a replacement that fails leaves it open.
    * The function says, at that moment, whether the draft is still the one to give up.
+   *
+   * `offered` is what the source offers for the model, from a caller that has just read it and puts it on the
+   * screen only after the model is open. Without it, what the session already knows of the source applies.
    */
-  async function attach(opened: OpenModel, request: number, owner: ModelSource, endsDraft?: () => boolean) {
+  async function attach(opened: OpenModel, request: number, owner: ModelSource, endsDraft?: () => boolean,
+    offered?: SourceCapabilities) {
     if (!isCurrent(request)) {
       if (opened !== openModel.value) await release(opened);
       return;
@@ -819,7 +905,8 @@ export const useSessionStore=defineStore('session',()=>{
       selected.value = '';
       clearInventoryFilters();
       inventoryView.value = defaultInventoryView();
-      setSavedInventoryViewScope(projection ? undefined : owner, opened.ref.iri);
+      setInventorySearchScope(owner, opened, offered ?? capabilities.value);
+      firstSearchDue = true;
       savedReportScope.value = opened.editor && !projection
         ? { assets, reports: savedReportsForModel(owner, opened.ref.iri) }
         : undefined;
@@ -855,14 +942,14 @@ export const useSessionStore=defineStore('session',()=>{
       let available: readonly ModelSummary[];
       if (given instanceof LocalModelSource) {
         const { opened, summary } = await given.openCurrent(wanted.model ? { iri: wanted.model } : undefined, version);
-        await attach(opened, request, given);
+        await attach(opened, request, given, undefined, offered);
         available = [summary];
       } else {
         available = await given.listModels();
         if (!isCurrent(request)) return;
         const summary = wanted.model ? available.find(model => model.ref.iri === wanted.model) : available[0];
         if (wanted.model && !summary) throw new WorkspaceError('source-failed', `The source has no model ${wanted.model}.`);
-        if (summary) await attach(await given.open(summary.ref, version), request, given);
+        if (summary) await attach(await given.open(summary.ref, version), request, given, undefined, offered);
       }
       if (!isCurrent(request)) return;
       capabilities.value = offered;
@@ -933,26 +1020,6 @@ export const useSessionStore=defineStore('session',()=>{
       await attach(opened, request, currentSource);
     });
   }
-  async function updateSavedInventoryViews(operation: (storage: NonNullable<typeof savedViewsStorage>) => Promise<SavedInventoryView[]>): Promise<boolean> {
-    const storage = savedViewsStorage;
-    if (!storage || savedInventoryViewsStatus.value !== 'ready' || savedInventoryViewsBusy.value) return false;
-    savedInventoryViewsBusy.value = true;
-    savedInventoryViewsError.value = '';
-    try {
-      const views = await operation(storage);
-      if (savedViewsStorage !== storage) return false;
-      savedInventoryViews.value = views;
-      savedInventoryViewsDurable.value = storage.durable;
-      return true;
-    } catch (error) {
-      if (savedViewsStorage === storage) {
-        savedInventoryViewsError.value = error instanceof DuplicateInventoryViewNameError ? 'duplicate' : 'storage';
-      }
-      return false;
-    } finally {
-      if (savedViewsStorage === storage) savedInventoryViewsBusy.value = false;
-    }
-  }
   function inventoryViewSettings() {
     return copyInventoryViewSettings({
       search: search.value, types: selectedTypes.value, relations: relationFilters.value,
@@ -964,37 +1031,180 @@ export const useSessionStore=defineStore('session',()=>{
       findingsOnly: findingsOnly.value, findingSeverities: selectedFindingSeverities.value, columns: inventoryView.value,
     });
   }
-  async function saveInventoryView(name: string): Promise<boolean> {
-    const label = name.trim();
-    if (!label) {
-      savedInventoryViewsError.value = 'name';
-      return false;
-    }
-    const id = crypto.randomUUID();
-    const settings = inventoryViewSettings();
-    const saved = await updateSavedInventoryViews(storage => storage.save({ id, name: label, ...settings }));
-    if (saved) activeInventoryViewId.value = id;
-    return saved;
+  /** Puts a search into the list on the screen, in place of the one with its identifier. */
+  function listInventorySearch(listed: InventorySearch) {
+    inventorySearches.value = sortedSearches([...inventorySearches.value.filter(item => item.id !== listed.id), listed]);
   }
-  function removeInventoryView(id: string): Promise<boolean> {
-    return updateSavedInventoryViews(storage => storage.remove(id));
+  /** Takes a search off the list on the screen. It is then not the open one either. */
+  function unlistInventorySearch(id: string) {
+    inventorySearches.value = inventorySearches.value.filter(item => item.id !== id);
+    if (openedSearch.value?.id === id) openedSearch.value = undefined;
   }
-  async function applyInventoryView(id: string): Promise<boolean> {
-    const saved = savedInventoryViews.value.find(view => view.id === id);
-    const storage = savedViewsStorage;
-    if (!saved || !storage || savedInventoryViewsBusy.value) return false;
-    savedInventoryViewsBusy.value = true;
-    savedInventoryViewsError.value = '';
+  /** Makes a search the open one, in the state that `listed` has. A search that cannot be read is never the open one. */
+  function openAs(listed: InventorySearch) {
+    openedSearch.value = listed.settings ? { id: listed.id, revision: listed.revision, settings: listed.settings } : undefined;
+  }
+  /**
+   * What the account may do with a search where the searches are kept (Req 6.7):
+   * - `add`: keep a new search of its own;
+   * - `change`: save to the search, rename it and remove it;
+   * - `share` and `unshare`: start and stop its sharing;
+   * - `mark`: mark it as a favourite, and as the search that Inventory opens with.
+   *
+   * The browser keeps no marks and shares nothing. A source says what the account may do.
+   */
+  function inventorySearchRights(listed: Pick<InventorySearch, 'shared' | 'own'>) {
+    if (inventorySearchesKept.value !== 'source') return { add: true, change: true, share: false, unshare: false, mark: false };
+    const access = capabilities.value?.searches;
+    const change = canChangeSearch(access, listed);
+    return {
+      add: access?.add === true, change, share: change && !listed.shared && access?.share === true,
+      unshare: change && listed.shared, mark: access?.add === true,
+    };
+  }
+  /**
+   * Sends one change to whoever keeps the searches, applies the answer with `apply`, and says how the change ended
+   * (WD-97). A refusal that has the search as it is now puts that search into the list, and `refused` gets it. After
+   * another refusal which shows that the list or the account's role is not what the screen showed, both are read
+   * again.
+   */
+  async function changeInventorySearches<Answer>(send: (store: InventorySearchStore) => Promise<Answer>,
+    apply: (answer: Answer) => void, refused?: (latest: InventorySearch) => void): Promise<InventorySearchOutcome> {
+    const store = searchStore;
+    if (!store || inventorySearchesStatus.value !== 'ready' || inventorySearchesBusy.value) return 'failed';
+    const current = () => !stopped && searchStore === store;
+    inventorySearchesBusy.value = true;
     try {
-      if (saved.findingsOnly && !validation.value) {
-        await validate();
-        if (savedViewsStorage !== storage) return false;
-        if (!validation.value) {
-          savedInventoryViewsError.value = 'findings';
-          return false;
-        }
+      const answer = await send(store);
+      if (current()) {
+        // A list that was asked for before this change must not put the earlier state back on the screen.
+        searchRequest++;
+        apply(answer);
+        inventorySearchesKept.value = store.kept;
       }
-      const settings = copyInventoryViewSettings(saved);
+      return 'done';
+    } catch (failure) {
+      const { outcome, current: latest } = inventorySearchRefusal(failure);
+      if (current()) {
+        if (latest) {
+          searchRequest++;
+          listInventorySearch(latest);
+          refused?.(latest);
+        } else if (outcome === 'changed' || outcome === 'gone' || outcome === 'forbidden') await loadInventorySearches();
+      }
+      return outcome;
+    } finally {
+      if (current()) inventorySearchesBusy.value = false;
+    }
+  }
+  /**
+   * Keeps the filters, the columns and the sort of Inventory as a new search of the account's own, and makes it the
+   * open search (Req 6.7). A source also keeps the description. The browser keeps none.
+   */
+  async function saveInventorySearchAs(name: string, description = ''): Promise<InventorySearchOutcome> {
+    const title = name.trim();
+    const about = description.trim();
+    if (!fitsSearchText(title, SEARCH_NAME_LENGTH) || (about !== '' && !fitsSearchText(about, SEARCH_DESCRIPTION_LENGTH))) return 'invalid';
+    const settings = inventoryViewSettings();
+    return changeInventorySearches(store => store.add(title, settings, about || undefined), added => {
+      listInventorySearch(added);
+      openAs(added);
+    });
+  }
+  /**
+   * Saves the filters, the columns and the sort of Inventory to the open search. The search is changed in place, so
+   * that its address stays (Req 6.7). The change is sent against the state of the search that this session opened.
+   * If somebody else changed the search since, the source refuses, the list gets their version, and the next save
+   * is measured against it.
+   */
+  async function saveInventorySearch(): Promise<InventorySearchOutcome> {
+    const opened = openedSearch.value;
+    const listed = opened && inventorySearches.value.find(item => item.id === opened.id);
+    if (!opened || !listed || !inventorySearchRights(listed).change) return 'failed';
+    const settings = inventoryViewSettings();
+    return changeInventorySearches(store => store.change({ ...listed, revision: opened.revision }, { settings }), saved => {
+      if (!saved) return unlistInventorySearch(opened.id);
+      listInventorySearch(saved);
+      openAs(saved);
+    }, openAs);
+  }
+  /**
+   * Renames a search, changes its description, or starts or stops its sharing (Req 6.7). What the search looks for
+   * stays as it is. `description: null`, or an empty one, takes the description away.
+   */
+  async function changeInventorySearch(id: string, change: Omit<InventorySearchChange, 'settings'>): Promise<InventorySearchOutcome> {
+    const listed = inventorySearches.value.find(item => item.id === id);
+    if (!listed) return 'gone';
+    const name = change.name?.trim();
+    const description = change.description === undefined ? undefined : change.description?.trim() || null;
+    if ((name !== undefined && !fitsSearchText(name, SEARCH_NAME_LENGTH))
+        || (typeof description === 'string' && !fitsSearchText(description, SEARCH_DESCRIPTION_LENGTH))) return 'invalid';
+    const wanted: Omit<InventorySearchChange, 'settings'> = {
+      ...(name === undefined || name === listed.name ? {} : { name }),
+      ...(description === undefined || description === (listed.description ?? null) ? {} : { description }),
+      ...(change.shared === undefined || change.shared === listed.shared ? {} : { shared: change.shared }),
+    };
+    if (!Object.keys(wanted).length) return 'done';
+    return changeInventorySearches(store => store.change(listed, wanted), changed => {
+      // The account stopped the sharing of somebody else's search, which it then no longer sees.
+      if (!changed) return unlistInventorySearch(id);
+      listInventorySearch(changed);
+      // The open search stays measured against the state that this session opened. Its revision follows only if
+      // that state was the one that this change was made to.
+      const opened = openedSearch.value;
+      if (opened?.id === id && opened.revision === listed.revision) openedSearch.value = { ...opened, revision: changed.revision };
+    });
+  }
+  /** Keeps a listed search as a new search of the account's own, under `name` (Req 6.7). The open search stays. */
+  async function copyInventorySearch(id: string, name: string): Promise<InventorySearchOutcome> {
+    const listed = inventorySearches.value.find(item => item.id === id);
+    if (!listed) return 'gone';
+    const { settings, description } = listed;
+    if (!settings) return 'unreadable';
+    const title = name.trim();
+    if (!fitsSearchText(title, SEARCH_NAME_LENGTH)) return 'invalid';
+    return changeInventorySearches(store => store.add(title, settings, description), listInventorySearch);
+  }
+  async function removeInventorySearch(id: string): Promise<InventorySearchOutcome> {
+    const listed = inventorySearches.value.find(item => item.id === id);
+    if (!listed) return 'gone';
+    return changeInventorySearches(store => store.remove(listed), () => unlistInventorySearch(id));
+  }
+  /**
+   * Sets or clears one of the account's own marks on a search: a favourite, or the search that Inventory opens with
+   * (Req 6.7). Inventory opens with one search, so choosing one takes that mark off the search that had it.
+   */
+  async function markInventorySearch(id: string, mark: SearchMark, set: boolean): Promise<InventorySearchOutcome> {
+    const listed = inventorySearches.value.find(item => item.id === id);
+    if (!listed) return 'gone';
+    return changeInventorySearches(async store => {
+      if (!store.mark) throw new Error('The browser keeps no marks on a search.');
+      await store.mark(listed, mark, set);
+    }, () => {
+      inventorySearches.value = inventorySearches.value.map(item => item.id === id ? { ...item, [mark]: set }
+        : mark === 'opensFirst' && set && item.opensFirst ? { ...item, opensFirst: false } : item);
+    });
+  }
+  /**
+   * Shows a search in Inventory: its filters, its columns and its sort (Req 6.7). The model is validated first for
+   * a search that filters by validation findings. Says why the search was not opened otherwise: `gone` for a search
+   * that is not in the list, `unreadable` for one that this version of the workspace cannot read, and `findings` if
+   * the model could not be validated.
+   */
+  async function openInventorySearch(id: string): Promise<InventorySearchOutcome> {
+    const store = searchStore;
+    if (!store || inventorySearchesBusy.value) return 'failed';
+    const listed = inventorySearches.value.find(item => item.id === id);
+    if (!listed) return inventorySearchesStatus.value === 'ready' ? 'gone' : 'failed';
+    if (!listed.settings) return 'unreadable';
+    inventorySearchesBusy.value = true;
+    try {
+      if (listed.settings.findingsOnly && !validation.value) {
+        await validate();
+        if (searchStore !== store) return 'failed';
+        if (!validation.value) return 'findings';
+      }
+      const settings = copyInventoryViewSettings(listed.settings);
       search.value = settings.search;
       selectedTypes.value = [...settings.types];
       relationFilters.value = [...settings.relations];
@@ -1005,12 +1215,86 @@ export const useSessionStore=defineStore('session',()=>{
       selectedStatuses.value = [...(settings.statuses ?? [])];
       setInventoryFindings(settings.findingsOnly, settings.findingSeverities);
       inventoryView.value = settings.columns;
-      activeInventoryViewId.value = id;
-      return true;
+      openAs(listed);
+      return 'done';
     } finally {
-      if (savedViewsStorage === storage) savedInventoryViewsBusy.value = false;
+      if (searchStore === store) inventorySearchesBusy.value = false;
     }
   }
+  /**
+   * Opens the search that the account chose for Inventory to open with (Req 6.7). It is opened the first time that
+   * Inventory is shown for the open model and the searches are read, and never later. `plain` says that the address
+   * of the screen names no search and no filter. The search is not opened if the address names one, if a search is
+   * open, or if a filter or a column was changed already.
+   *
+   * Returns how opening ended, or `undefined` if no search was to be opened.
+   */
+  async function openFirstInventorySearch(plain: boolean): Promise<InventorySearchOutcome | undefined> {
+    if (!firstSearchDue || inventorySearchesStatus.value !== 'ready') return;
+    firstSearchDue = false;
+    const first = inventorySearches.value.find(item => item.opensFirst);
+    const untouched = sameSearchSettings(inventoryViewSettings(),
+      { search: '', types: [], relations: [], findingsOnly: false, columns: defaultInventoryView() });
+    if (!plain || !first || openedSearch.value || !untouched) return;
+    return openInventorySearch(first.id);
+  }
+  /**
+   * Closes the open search (Req 6.7). The filters and the columns of Inventory then belong to no search. With
+   * `reset`, Inventory also goes back to no filters and to its own columns. Does nothing while a change to the
+   * searches is on its way, because the answer to a save makes the saved search the open one.
+   */
+  function closeInventorySearch(reset = false) {
+    if (inventorySearchesBusy.value || !openedSearch.value) return;
+    openedSearch.value = undefined;
+    if (!reset) return;
+    clearInventoryFilters();
+    inventoryView.value = defaultInventoryView();
+  }
+  /**
+   * The favourite searches that *Jump to…* offers under the elements: those whose name has the text, or all of them
+   * if there is no text (Req 4.2, 6.7). A search that this version of the workspace cannot read is left out.
+   */
+  function jumpSearches(text: string, limit = 8) {
+    const wanted = text.trim().toLocaleLowerCase();
+    return inventorySearches.value
+      .filter(item => item.favourite && item.settings && (!wanted || item.name.toLocaleLowerCase().includes(wanted)))
+      .slice(0, limit).map(({ id, name }) => ({ id, name }));
+  }
+  /**
+   * The filters that no element of the open model can meet, whatever the other filters are (Req 6.7): a type, a
+   * lifecycle stage, a tag, a status or a source that no element has, a relationship that the model does not have,
+   * and a property that no type of the model has. A search can have such a filter if it was made for an earlier
+   * state of the model.
+   *
+   * Each is named by its facet and its IRI, such as `type:<IRI>`. A relationship or property filter is named by its
+   * place among the filters of its kind, such as `relation:0`.
+   */
+  const emptyInventoryFilters = computed(() => {
+    revision.value;
+    const model = editor.value;
+    const empty = new Set<string>();
+    const typesInUse = model ? inventoryTypesInUse(model) : new Set(sourceRows.value.map(row => row.type));
+    for (const iri of selectedTypes.value) if (!typesInUse.has(iri)) empty.add(`type:${iri}`);
+    if (!model) return empty;
+    const facets = [
+      ['lifecycle', selectedLifecycleStages.value, matchingLifecycleElements],
+      ['source', selectedOrigins.value, matchingOriginElements],
+      ['tag', selectedTags.value, matchingTaggedElements],
+      ['status', selectedStatuses.value, matchingStatusElements],
+    ] as const;
+    for (const [facet, chosen, matching] of facets) {
+      for (const iri of chosen) if (!matching(model, [iri]).size) empty.add(`${facet}:${iri}`);
+    }
+    relationFilters.value.forEach((filter, index) => {
+      if (!matchingRelationSources(model, [filter]).size) empty.add(`relation:${index}`);
+    });
+    if (propertyFilters.value.length) {
+      const paths = new Set(inventoryFieldOptions(inventoryFieldsByType(model, allRows.value), field => field.maxCount !== 0)
+        .map(field => field.path));
+      propertyFilters.value.forEach((filter, index) => { if (!paths.has(filter.path)) empty.add(`property:${index}`); });
+    }
+    return empty;
+  });
   async function saveInventoryCatalog(name: string): Promise<boolean> {
     const model = editor.value;
     if (!model || !canSaveInventoryCatalog.value || busy.value) return false;
@@ -1330,7 +1614,7 @@ export const useSessionStore=defineStore('session',()=>{
     try {
       const offered = await owner.capabilities();
       if (!isCurrent(request)) return;
-      await attach(await owner.open(ref), request, owner, endsDraft);
+      await attach(await owner.open(ref), request, owner, endsDraft, offered);
       if (isCurrent(request)) capabilities.value = offered;
     } catch (failure) {
       if (!isCurrent(request) || !isPlatformAccessLost(failure)) throw failure;
@@ -1352,7 +1636,7 @@ export const useSessionStore=defineStore('session',()=>{
       elementCount.value = null;
       draftChanges.value = 0;
       clearInventoryFilters();
-      setSavedInventoryViewScope();
+      setInventorySearchScope();
       savedReportScope.value = undefined;
       recovery.value = undefined;
       keptDrafts.value = [];
@@ -1482,7 +1766,8 @@ export const useSessionStore=defineStore('session',()=>{
   async function refreshReviewSettings() {
     const model = openModel.value;
     if (!model?.platform || !source || (!reviewSettings.value && !capabilities.value?.manageMembers &&
-        !capabilities.value?.manageServicePrincipals && !capabilities.value?.sharedReports && !capabilities.value?.metamodelSets)) return;
+        !capabilities.value?.manageServicePrincipals && !capabilities.value?.sharedReports && !capabilities.value?.metamodelSets &&
+        !capabilities.value?.searches)) return;
     const request = ++settingsRequest;
     const offered = await source.capabilities();
     if (!stopped && model === openModel.value && request === settingsRequest) capabilities.value = offered;
@@ -2543,15 +2828,19 @@ export const useSessionStore=defineStore('session',()=>{
     if (openModel.value) owned.push(openModel.value);
     pending.clear();
     openModel.value = null;
-    setSavedInventoryViewScope();
+    setInventorySearchScope();
     savedReportScope.value = undefined;
     stopping = Promise.all([checkpoint, ...owned.map(release)]).then(() => undefined);
     return stopping;
   }
   return {status,capabilities,models,openModel,metamodels,elementCount,draftChanges,error,canWrite,editor,revision,busy,actionError,notice,search,selectedTypes,relationFilters,relationTypes,selectedLifecycleStages,lifecycleStages,selectedOrigins,inventorySources,selectedTags,tagGroups,selectedStatuses,inventoryStatuses,findingsOnly,selectedFindingSeverities,inventoryFindingSeverities,setInventoryFindings,selected,selectedSourceRow,recovery,validation,validating,contents,rows,inventoryFields,inventoryValue,inventoryEditField,inventoryValues,inventoryBulkFields,inventoryBulkTagFields,inventoryBulkArchiveFields,inventoryView,types,typeLabels,typeFacets,modelTypeGroups,views,fields,elementLabel,fieldGroups,dirty,canUndo,canRedo,
     propertyFilters, inventoryFilterFields, inventoryFilterValues, inventoryFilterValueLabel, clearInventoryFilters,
-    inventoryTotal, activeInventoryView,
-    canSaveInventoryCatalog,savedInventoryViews,savedInventoryViewsStatus,savedInventoryViewsDurable,savedInventoryViewsError,savedInventoryViewsBusy,
+    inventoryTotal, emptyInventoryFilters,
+    canSaveInventoryCatalog,
+    inventorySearches, inventorySearchesStatus, inventorySearchesKept, inventorySearchesBusy, activeInventorySearch,
+    inventorySearchRights, loadInventorySearches, openInventorySearch, openFirstInventorySearch, closeInventorySearch,
+    saveInventorySearchAs,
+    saveInventorySearch, changeInventorySearch, copyInventorySearch, removeInventorySearch, markInventorySearch, jumpSearches,
     savedReportScope, reportBindings, exportReportImage,
     sharedReportAccess, sharedReports, sharedReportStatus, sharedReportBusy, loadSharedReports, shareReport, removeSharedReport,
     listsMetamodelSets, metamodelSets, metamodelSetStatus, metamodelSetBusy, loadMetamodelSets, publishMetamodelSet,
@@ -2579,5 +2868,5 @@ export const useSessionStore=defineStore('session',()=>{
     canResolveHostedMerge,platformResolutionOptions,resolveHostedMerge,
     start,stop,fail,whenStarted:()=>started,act,unsavedWork,signingOut,signOut,countAccountDrafts,
     keptDrafts, conflictingDraft, keptDraftFit, recoverKept, discardKept, downloadKept,
-    importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryView,applyInventoryView,removeInventoryView,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
+    importFile,select,jumpResults,create,rename,setValues,setInventoryValues,previewInventoryBulkEdit,previewInventoryArchive,applyInventoryBulkEdit,previewSpreadsheet,applySpreadsheet,saveInventoryCatalog,prepareInventoryView,prepareReportView,createDraftView,changeType,typeChangeConflicts,remove,relate,unrelate,values,propertyStatements,nestedField,addNested,removeNested,classReferences,undo,redo,discard,recover,save,validate,downloadOriginal,downloadChanges,exportCsv,exportInventory,labelOf,metamodelInventory,placements,rdf,questions,runQuestion,visualReport};
 });

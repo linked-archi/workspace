@@ -114,7 +114,7 @@ function duplicate<T>(values: readonly T[], next: T, original?: T): boolean {
 
 function applyClause<T>(values: T[], next: T, original?: T) {
   if (duplicate(values, next, original)) return;
-  // Saved views and quick facets can replace the arrays. Only edit a clause that is still applied.
+  // An opened search and the quick facets can replace the arrays. Only edit a clause that is still applied.
   const index = original === undefined ? values.length
     : values.findIndex(value => JSON.stringify(value) === JSON.stringify(original));
   if (index >= 0) values.splice(index, 1, next);

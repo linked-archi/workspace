@@ -32,14 +32,25 @@ changelog says which build each of its releases holds.
 - **Your own settings.** On the platform, the mark in the top bar opens your name, your address and **Settings**.
   There you set the name that the other members see, the model that opens first, and how dates and numbers are
   written. The platform keeps them, so they are the same in every browser.
+- **Shared searches in Inventory.** On the platform, a search of Inventory is kept for the model and not in the
+  browser. It is yours alone until you share it with everybody who reads the model. You mark favourites, which
+  **Jump to** lists, choose the search that Inventory opens with, and copy the address of a search to send it.
+  When two people change one search, the second **Save** is refused and says so.
+- **Filters that find nothing.** Inventory names the filters that nothing in the model matches, for example a type
+  that the model no longer has.
 - **For a source of your own:** `identity.address`, the account's e-mail address beside its `name`, and `account`,
   which reads and changes the account's name and settings. Reviews, versions and shared report definitions can
-  carry an `authorName`, and members a `name`.
+  carry an `authorName`, and members a `name`. With the capability `searches` and a `searches` API on the open
+  model, the source keeps the searches of Inventory.
 - **CSV files with semicolons or tabs** can be imported, as Excel saves them in most of Europe.
 - **The licences of the packages in the build**, in `third-party-licences.txt`.
 
 ### Changed
 
+- **Saved views are now Searches.** In Inventory, the **Searches** button takes the place of **Saved views**. A
+  search keeps the filters, the columns and the sort under a name, and the views that a browser keeps for a local
+  file are listed as searches. **Save** changes the open search, **Save as…** keeps a new one or a catalog, and
+  **Close search** shows every element again.
 - **Dates and counts follow the account's settings.** With a hosted account that has settings, dates and times are
   written in the format that the account chose, and as the browser writes them when it chose none. They no longer
   follow `locale` there. The counts on Home and in Inventory are written in the same format, so ten thousand is
@@ -67,6 +78,8 @@ changelog says which build each of its releases holds.
 
 ### To do when upgrading
 
+- On a platform that keeps searches, Inventory no longer lists the views that a browser kept for a model of that
+  platform. This concerns a page that gives its platform source a `sourceId`. Keep them again as searches.
 - Serve the new folder `metamodel-studio/` beside `la-workspace.js`, with the policy that
   [Embedding the workspace](https://github.com/linked-archi/workspace/blob/main/docs/embedding.md) gives. Without it,
   Administration cannot open the Metamodel Studio.

@@ -442,8 +442,9 @@
 .law-inventory-heading {justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;}
 .law-inventory-title {display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;}
 .law-inventory-heading .law-lede {margin:0;}
-.law-inventory-view-button {min-width:0;max-width:min(100%,26rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.law-inventory-view-button small {margin-inline-start:6px;color:var(--law-text-muted);}
+.law-inventory-search-button {min-width:0;max-width:min(100%,26rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.law-inventory-search-button small {margin-inline-start:6px;color:var(--law-text-muted);}
+.law-inventory-search-notice {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-block:0 12px;}
 .law-inventory-toolbar {justify-content:space-between;align-items:center;gap:8px;margin:10px 0;}
 .law-inventory-query {display:flex;flex:1 1 17rem;gap:6px;min-width:0;max-width:34rem;}
 .law-inventory-query input {flex:1;min-width:0;}
@@ -492,6 +493,8 @@
 .law-inventory-filter-chip button {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:transparent;}
 .law-inventory-filter-chip button[data-remove-filter] {flex:none;border-inline-start:1px solid var(--law-border);border-radius:0 5px 5px 0;}
 .law-inventory-active-filters .law-inventory-clear-filters {border-color:transparent;background:transparent;}
+.law-inventory-filter-chip-empty {border-style:dashed;}
+.law-inventory-empty-filters {flex-basis:100%;margin:0;color:var(--law-text-muted);}
 .law-inventory-selection-bar {
   display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 8px;color:var(--law-text-muted);
 }
@@ -506,11 +509,23 @@
 .law-inventory-column-list button {padding-inline:5px;}
 .law-inventory-column-controls {display:flex;flex-wrap:wrap;gap:12px;flex-basis:100%;}
 .law-inventory-column-controls label {min-width:0;max-width:100%;}
-.law-inventory-saved-views {display:grid;gap:10px;padding:12px;}
-.law-inventory-saved-views > p {margin:0;}
-.law-inventory-saved-controls {display:flex;align-items:end;flex-wrap:wrap;gap:8px 12px;}
-.law-inventory-saved-controls label {flex:1 1 12rem;min-width:0;max-width:26rem;}
-.law-inventory-saved-controls select {min-width:0;}
+/* The searches of Inventory: what is open, then the list with the actions of each entry under it (Req 6.7). */
+.law-inventory-searches {display:grid;gap:10px;padding:12px;}
+.law-inventory-searches p {margin:0;}
+.law-inventory-searches h2 {margin:0 0 4px;font-size:13px;color:var(--law-text-muted);}
+.law-inventory-searches ul {display:grid;gap:6px;margin:0;padding:0;list-style:none;}
+.law-inventory-search {display:grid;gap:3px;min-width:0;}
+.law-inventory-search-line {display:flex;align-items:start;gap:6px;min-width:0;}
+.law-inventory-search-line .law-inventory-search-name {
+  flex:1;min-width:0;justify-content:start;text-align:start;white-space:normal;overflow-wrap:anywhere;
+}
+.law-inventory-search-name[aria-current="true"],.law-inventory-searches button[aria-pressed="true"] {
+  background:var(--law-accent-soft);border-color:var(--law-link);
+}
+.law-inventory-search-actions {display:grid;gap:8px;padding-block:4px 6px;}
+.law-inventory-search-form {display:flex;align-items:end;flex-wrap:wrap;gap:8px 12px;}
+.law-inventory-search-form label {flex:1 1 12rem;min-width:0;max-width:26rem;}
+.law-inventory-search-form p {flex-basis:100%;}
 .law-inventory-results {grid-area:results;min-width:0;padding:0 24px 24px;}
 .law-inventory-facets {
   grid-area:facets;min-width:0;max-block-size:85vh;overflow:auto;
@@ -729,7 +744,7 @@
 .law-host .law-jump-result:hover, .law-host .law-jump-result:focus-visible { background: var(--law-accent-soft); }
 
 /* The list of models: each entry has the model's name, its identifier under it, and at the end which one is open (Req 4.6). */
-.law-models-dialog h3 { margin: 14px 0 4px; font-size: 1em; color: var(--law-text-muted); }
+.law-jump-dialog h3, .law-models-dialog h3 { margin: 14px 0 4px; font-size: 1em; color: var(--law-text-muted); }
 .law-models-list { list-style: none; padding: 0; margin: 0; }
 .law-models-choice {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 8px;
